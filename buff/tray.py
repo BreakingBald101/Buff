@@ -19,7 +19,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from buff import profiles, status
-from buff.ui import SERVICE, battery_text, driver_active, systemctl
+from buff.ui import SERVICE, battery_text, driver_active, players_text, systemctl
 
 GREEN, YELLOW, RED, GREY = "#66bb6a", "#f2c94c", "#eb5757", "#8b949e"
 
@@ -73,9 +73,12 @@ class Tray:
             return "Buff: driver paused"
         if not note.get("connected"):
             return "Buff: controller off"
-        parts = ["Buff", "cable" if note.get("connection") == "wired" else "wireless"]
-        if battery_text(note):
-            parts.append(f"battery {battery_text(note)}")
+        if players_text(note):
+            parts = ["Buff", players_text(note)]
+        else:
+            parts = ["Buff", "cable" if note.get("connection") == "wired" else "wireless"]
+            if battery_text(note):
+                parts.append(f"battery {battery_text(note)}")
         parts.append(note.get("profile_name") or "All games (default)")
         if note.get("desktop"):
             parts.append("desktop mode (Player + G4 to stop)")
@@ -84,8 +87,11 @@ class Tray:
     def refresh(self) -> None:
         note = status.read()
         running = bool(note) or driver_active()
-        self.icon.setIcon(gauge(note.get("battery"),
-                                note.get("charging") == status.CHARGING,
+        # With several controllers the gauge shows whichever battery is lowest.
+        low = min((c for c in note.get("controllers") or [] if c.get("battery") is not None),
+                  key=lambda c: c["battery"], default=note)
+        self.icon.setIcon(gauge(low.get("battery"),
+                                low.get("charging") == status.CHARGING,
                                 running and bool(note.get("connected"))))
         self.icon.setToolTip(self.summary(note, running))
 

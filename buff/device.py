@@ -54,8 +54,16 @@ GAMEPAD_USAGE = bytes([0x05, 0x01, 0x09, 0x05])  # Usage Page (Generic Desktop),
 
 
 def gamepad_hidraw() -> str | None:
-    """The /dev/hidraw node carrying the receiver's full gamepad message, if connected."""
-    for h in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+    """The /dev/hidraw node carrying a controller's full gamepad message, if one is on."""
+    nodes = gamepad_hidraws()
+    return nodes[0] if nodes else None
+
+
+def gamepad_hidraws() -> list[str]:
+    """Every connected controller's gamepad node (one per receiver or cable)."""
+    found = []
+    for h in sorted(glob.glob("/sys/class/hidraw/hidraw*"),
+                    key=lambda h: int(h.rsplit("hidraw", 1)[1] or 0)):
         try:
             with open(os.path.join(h, "device", "uevent")) as f:
                 uevent = f.read().upper()
@@ -64,8 +72,8 @@ def gamepad_hidraw() -> str | None:
         except OSError:
             continue
         if any(c in uevent for c in CONNECTED) and GAMEPAD_USAGE in desc:
-            return "/dev/" + os.path.basename(h)
-    return None
+            found.append("/dev/" + os.path.basename(h))
+    return found
 
 
 CORSAIR_PAGE = bytes([0x06, 0x42, 0xFF])  # Usage Page 0xff42: the command channel

@@ -271,7 +271,8 @@ def outputs(pressed: set[str], c: Config) -> set[str]:
     return out
 
 
-LIGHT_MODES = ("controller", "colour", "off")
+LIGHT_MODES = ("controller", "colour", "player", "off")
+PLAYER_COLOURS = ((79, 195, 247), (235, 87, 87), (111, 207, 116), (242, 201, 76))  # 1-4
 
 
 def parse_colour(text: str) -> tuple[int, int, int] | None:
@@ -284,13 +285,16 @@ def parse_colour(text: str) -> tuple[int, int, int] | None:
         return None
 
 
-def light_rgb(c: Config) -> tuple[int, int, int] | None:
+def light_rgb(c: Config, player: int = 1) -> tuple[int, int, int] | None:
     """The colour to show, or None to leave the controller's own lighting alone."""
     if c.light_mode == "controller":
         return None
     if c.light_mode == "off":
         return (0, 0, 0)
-    r, g, b = parse_colour(c.light_colour) or (79, 195, 247)
+    if c.light_mode == "player":
+        r, g, b = PLAYER_COLOURS[(player - 1) % len(PLAYER_COLOURS)]
+    else:
+        r, g, b = parse_colour(c.light_colour) or (79, 195, 247)
     k = c.light_brightness
     return round(r * k), round(g * k), round(b * k)
 

@@ -86,12 +86,29 @@ def battery_text(note: dict) -> str:
     return f"{level}%{state}"
 
 
+def players_text(note: dict) -> str:
+    """'' with one controller; 'P1 wireless 95% · P2 cable' with several."""
+    players = note.get("controllers") or []
+    if len(players) < 2:
+        return ""
+    bits = []
+    for c in players:
+        bit = f"P{c['player']} {'cable' if c.get('connection') == 'wired' else 'wireless'}"
+        if battery_text(c):
+            bit += f" {battery_text(c)}"
+        bits.append(bit)
+    return " · ".join(bits)
+
+
 def controller_summary(note: dict) -> str:
     if not note.get("connected"):
         return " · controller off"
-    text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
-    if battery_text(note):
-        text += f" · battery {battery_text(note)}"
+    if players_text(note):
+        text = f" · {len(note['controllers'])} controllers: {players_text(note)}"
+    else:
+        text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
+        if battery_text(note):
+            text += f" · battery {battery_text(note)}"
     if note.get("profile"):
         text += f" · profile: {note.get('profile_name')}"
     return text
@@ -458,7 +475,9 @@ class SettingsPage(QWidget):
         f = QFormLayout(box)
         self.light_mode = QComboBox()
         for value, label in (("controller", "The controller's own lighting"),
-                             ("colour", "One colour"), ("off", "Off")):
+                             ("colour", "One colour"),
+                             ("player", "Player number (blue, red, green, yellow)"),
+                             ("off", "Off")):
             self.light_mode.addItem(label, value)
         self.light_mode.currentIndexChanged.connect(lambda _i: self.show_light())
         self.light_colour = "#4fc3f7"
@@ -478,7 +497,7 @@ class SettingsPage(QWidget):
     def show_light(self) -> None:
         own = self.light_mode.currentData() == "controller"
         self.colour_button.setEnabled(self.light_mode.currentData() == "colour")
-        self.light_bright.setEnabled(self.light_mode.currentData() == "colour")
+        self.light_bright.setEnabled(self.light_mode.currentData() in ("colour", "player"))
         self.colour_button.setText(self.light_colour.upper())
         self.colour_button.setStyleSheet(
             "" if own else f"background: {self.light_colour}; color: #111; font-weight: bold;")

@@ -44,8 +44,18 @@ def remove_fd(name: str) -> bool:
     return notify(f"FDSTOREREMOVE=1\nFDNAME={name}")
 
 
+_handed: dict[str, int] | None = None
+
+
 def stored_fds() -> dict[str, int]:
-    """File descriptors systemd handed back to this process, by name."""
+    """File descriptors systemd handed back to this process, by name (safe to ask twice)."""
+    global _handed
+    if _handed is None:
+        _handed = _read_handed()
+    return dict(_handed)
+
+
+def _read_handed() -> dict[str, int]:
     try:
         if int(os.environ.get("LISTEN_PID", "0")) != os.getpid():
             return {}

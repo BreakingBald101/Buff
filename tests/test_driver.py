@@ -1,7 +1,12 @@
+import os
+import select as _select
+import signal
+
 from evdev import ecodes as E
 
 from buff import report, tuning
-from buff.pad import VirtualPad
+from buff import driver
+from buff.pad import VirtualKeyboard, VirtualPad
 
 # Real messages recorded from the receiver.
 REST = bytes.fromhex("06000000000000000000008000000000")
@@ -87,6 +92,9 @@ class FakeUI:
 
     def syn(self):
         self.syns += 1
+
+    def close(self):
+        pass
 
 
 def test_pad_sends_only_changes():
@@ -330,6 +338,7 @@ def _session_with(cfg):
     s.state, s.shift_down, s.macros_down = None, set(), set()
     s.player, s.mouse, s.desktop = extras.MacroPlayer(), None, None
     s.active, s.buzz_until, s.wake = "default", 0.0, False
+    s.player_no, s.many = 1, False
     return s
 
 
@@ -434,3 +443,117 @@ def test_desktop_mode_moves_and_clicks():
     rel = [e for e in mouse.ui.events if e[0] == E.EV_REL]
     assert rel and rel[0][1] == E.REL_X and rel[0][2] > 0
     assert (E.EV_KEY, E.BTN_LEFT, 1) in mouse.ui.events and keys == {E.KEY_UP}
+
+
+def test_shared_keyboard_holds_every_players_keys():
+    kbd = VirtualKeyboard(FakeUI())
+    keys = driver.SharedKeys(kbd)
+    one, two = keys.view(1), keys.view(2)
+    one.show({E.KEY_F5})
+    two.show({E.KEY_R})
+    one.show(set())  # player 1 letting go mustn't release player 2's key
+    assert kbd.down == {E.KEY_R}
+
+
+def test_players_come_and_go(monkeypatch):
+    """Two controllers, a disconnect, a newcomer: run the real main loop on fakes."""
+    import types
+    pipes = []
+
+    def pipe_fd():
+        r, w = os.pipe()
+        pipes.append((r, w))
+        return r, w
+
+    class Pad:
+        made = []
+
+        def __init__(self, *a, **k):
+            self.fd, self.w = pipe_fd()
+            self.closed = False
+            Pad.made.append(self)
+
+        def neutral(self): pass
+        def service_ff(self, mixer): os.read(self.fd, 1)
+        def close(self): self.closed = True
+
+    nodes = ["/dev/hidrawA"]
+    gone = set()
+    made = {}
+
+    class FakeSession:
+        def __init__(self, node, pad, cfg, kbd=None, mouse=None, others=False):
+            self.node, self.pad, self.kind, self.hidden = node, pad, "wireless", True
+            self.fd, self.w = pipe_fd()
+            self.battery, self.charge, self.desktop, self.soft = 80, 2, None, False
+            self.shown_light, self.wake, self.many, self.player_no = None, False, False, 1
+            self.closed = False
+            made[node] = self
+
+        def check_eco(self): pass
+        def apply_lights(self): pass
+        def poll_battery(self, now): pass
+        def idle_check(self, now): pass
+        def busy(self): return False
+        def render(self, now): pass
+        def rumble(self, level): pass
+        def close(self): self.closed = True
+
+        def read(self):
+            os.read(self.fd, 1)
+            if self.node in gone:
+                raise OSError("gone")
+
+    clock = [0.0]
+    steps = []
+    real_select = _select.select
+    during = []
+
+    def fake_select(r, w, x, timeout):
+        clock[0] += 1.1
+        steps.append(1)
+        n = len(steps)
+        if n == 3:
+            nodes.append("/dev/hidrawB")
+        if n == 6:  # A switches off
+            nodes.remove("/dev/hidrawA"); gone.add("/dev/hidrawA")
+            os.write(made["/dev/hidrawA"].w, b"x")
+        if n == 9:
+            nodes.append("/dev/hidrawC")
+        if n == 12:  # B switches off
+            nodes.remove("/dev/hidrawB"); gone.add("/dev/hidrawB")
+            os.write(made["/dev/hidrawB"].w, b"x")
+        if n == 21:
+            during.append([pad.closed for pad in Pad.made])
+        if n == 22:
+            os.kill(os.getpid(), signal.SIGINT)
+        return [fd for fd in r if real_select([fd], [], [], 0)[0]], [], []
+
+    notes = []
+    first = Pad()
+    monkeypatch.setattr(driver, "make_devices", lambda m: (first, VirtualKeyboard(FakeUI()),
+                                                           types.SimpleNamespace(release=lambda: None,
+                                                                                 close=lambda: None), False))
+    monkeypatch.setattr(driver, "VirtualPad", Pad)
+    monkeypatch.setattr(driver, "Session", FakeSession)
+    monkeypatch.setattr(driver.device, "gamepad_hidraws", lambda: list(nodes))
+    monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(driver, "load_config", lambda path=None: tuning.Config())
+    monkeypatch.setattr(driver.profiles, "running_appid", lambda proc=None: None)
+    monkeypatch.setattr(driver.status, "write", lambda note: notes.append(note))
+    monkeypatch.setattr(driver.status, "clear", lambda: None)
+    monkeypatch.setattr(driver.status, "choice", lambda path=None: driver.status.AUTO)
+    monkeypatch.setattr(driver.sdnotify, "notify", lambda msg: False)
+    monkeypatch.setattr(driver, "select", types.SimpleNamespace(select=fake_select))
+    try:
+        assert driver.main() == 0
+    finally:
+        for r, w in pipes:
+            os.close(r); os.close(w)
+    players = lambda note: {(c["player"]) for c in note["controllers"]}
+    seen = [players(n) for n in notes]
+    assert {1} in seen and {1, 2} in seen   # A is player 1, B player 2
+    assert {2} in seen                      # A gone: B stays player 2
+    assert seen[-1] == {1}                  # C took the free player 1 slot, then B left
+    assert made["/dev/hidrawC"].pad is first
+    assert during == [[False, True]]  # player 2's pad unplugged after B left; player 1's stays

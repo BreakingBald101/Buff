@@ -1,4 +1,5 @@
-"""The driver: reads the controller's raw message and drives one clean virtual Xbox pad.
+"""The driver: reads each controller's raw message and drives a clean virtual Xbox pad
+for each (up to four players).
 
 Run with:  python3 -m buff.driver
 While it runs, games see only the virtual pad: the controller's own half-decoded
@@ -28,20 +29,81 @@ SHIFT_KEYS = ("G1", "G2", "G3", "G4")
 IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
 
 
-EFFECTS_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-effects.json")
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+EFFECTS_PATH = os.path.join(RUNTIME, "buff-effects.json")
+MAX_PLAYERS = 4
+GONE_GRACE = 5.0  # seconds a vanished player 2-4 keeps its pad, in case it's straight back
 
 
-def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, extras.VirtualMouse, bool]:
-    """The virtual pad and keyboard: the ones systemd kept for us across a restart, or new
-    ones. The last value says whether systemd is holding them for future restarts."""
-    kept = sdnotify.stored_fds()
-    if "pad" in kept:
-        pad = VirtualPad.adopt(kept["pad"])
+def effects_path(player: int) -> str:
+    return EFFECTS_PATH if player == 1 else os.path.join(RUNTIME, f"buff-effects-{player}.json")
+
+
+def fd_name(player: int) -> str:
+    return "pad" if player == 1 else f"pad{player}"
+
+
+class SharedKeys:
+    """One virtual keyboard shared by every controller: each holds its own keys, and the
+    keyboard shows them all together."""
+
+    def __init__(self, kbd: VirtualKeyboard):
+        self.kbd = kbd
+        self.held: dict[int, set[int]] = {}
+
+    def view(self, owner: int) -> "_KeysView":
+        return _KeysView(self, owner)
+
+    def set(self, owner: int, keys: set[int]) -> None:
+        self.held[owner] = set(keys)
+        self.kbd.show(set().union(*self.held.values()))
+
+
+class _KeysView:
+    def __init__(self, shared: SharedKeys, owner: int):
+        self.shared, self.owner = shared, owner
+
+    def show(self, keys: set[int]) -> None:
+        self.shared.set(self.owner, keys)
+
+    def release_all(self) -> None:
+        self.shared.set(self.owner, set())
+
+
+class Slot:
+    """One player: a virtual pad (with its own rumble) and, while it's on, a controller."""
+
+    def __init__(self, player: int, pad: VirtualPad, mixer: Mixer):
+        self.player, self.pad, self.mixer = player, pad, mixer
+        self.session: Session | None = None
+        self.gone_at: float | None = None
+        self.rumbling = False
+        self.quiet_until = 0.0
+
+
+def make_pad(player: int, mixer: Mixer, kept: dict[str, int], held: bool) -> VirtualPad:
+    """Player N's pad: the one systemd kept across a restart, or a new one."""
+    name = fd_name(player)
+    if name in kept:
+        pad = VirtualPad.adopt(kept[name])
         try:
-            with open(EFFECTS_PATH) as f:
+            with open(effects_path(player)) as f:
                 mixer.restore(json.load(f))
         except (OSError, ValueError, TypeError):
             pass
+        return pad
+    pad = VirtualPad()
+    if held:
+        sdnotify.store_fd(pad.fd, name)
+    return pad
+
+
+def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, extras.VirtualMouse, bool]:
+    """Player 1's pad, the keyboard and the mouse: the ones systemd kept for us across a
+    restart, or new ones. The last value says whether systemd is holding them."""
+    kept = sdnotify.stored_fds()
+    if "pad" in kept:
+        pad = make_pad(1, mixer, kept, True)
         log.info("kept the same virtual Xbox pad across the restart")
         held = True
     else:
@@ -93,7 +155,8 @@ class Session:
     """One connection to the controller: from switch-on (or plug-in) to switch-off."""
 
     def __init__(self, hidraw: str, pad: VirtualPad, cfg: tuning.Config,
-                 kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None):
+                 kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None,
+                 others: bool = False):
         self.node = hidraw
         self.kind = device.connection(hidraw)
         self.fd = os.open(hidraw, os.O_RDONLY | os.O_NONBLOCK)
@@ -111,7 +174,7 @@ class Session:
                 self.commands = control.Commands(cmd_node, control.LINK[self.kind])
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
-        self.hidden = device.find_gamepad(hidraw) or device.find_gamepad()
+        self.hidden = device.find_gamepad(hidraw) or (None if others else device.find_gamepad())
         if self.hidden:
             try:
                 self.hidden.grab()  # games stop seeing the half-decoded pad
@@ -135,6 +198,8 @@ class Session:
         self.shown_light: tuple[int, int, int] | None = None
         self.last_input = time.monotonic()
         self.resting = False  # handed back to the controller after a quiet spell
+        self.many = False  # more than one controller connected (for messages)
+        self.player_no = 1  # which player this controller is (set by the main loop)
         self.battery: int | None = None
         self.charge = 0
         self.warned: int | None = None
@@ -155,8 +220,9 @@ class Session:
         message, self.warned = status.battery_warning(
             level, charge in (status.CHARGING, status.FULL) or self.kind == "wired", self.warned)
         if message:
-            log.info(message)
-            status.notify("Buff: controller battery low", message, urgent=level <= 5)
+            who = f"player {self.player_no}'s controller" if self.many else "controller"
+            log.info("%s: %s", who, message)
+            status.notify(f"Buff: {who} battery low", message, urgent=level <= 5)
         return changed
 
     def check_eco(self) -> None:
@@ -176,7 +242,7 @@ class Session:
     def apply_lights(self) -> None:
         """Show the settings' light colour (software mode), or give the controller its own
         lighting back (hardware mode). Never raises."""
-        want = None if self.resting else tuning.light_rgb(self.cfg)
+        want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no)
         if not self.commands:
             return
         try:
@@ -373,6 +439,14 @@ def main() -> int:
                   "to /dev/uinput: run install.sh, then log out and back in. If /dev/uinput "
                   "doesn't exist, load the module with:  sudo modprobe uinput", e)
         return 1
+    keys = SharedKeys(kbd)
+    slots: dict[int, Slot] = {1: Slot(1, pad, mixer)}
+    kept = sdnotify.stored_fds() if held else {}
+    for n in range(2, MAX_PLAYERS + 1):  # players 2-4 kept across a restart
+        if fd_name(n) in kept:
+            m = Mixer()
+            slots[n] = Slot(n, make_pad(n, m, kept, True), m)
+            slots[n].gone_at = time.monotonic()
     appid = profiles.running_appid()
     path = chosen_path(appid)
     cfg = load_config(path)
@@ -380,14 +454,24 @@ def main() -> int:
     next_note = 0.0
     stamp = config_stamp(path)
     next_game = 0.0
-    mixer.gain, mixer.min_ms = cfg.rumble, cfg.min_ms
-    session: Session | None = None
-    rumbling = False
-    quiet_until = 0.0
+    for sl in slots.values():
+        sl.mixer.gain, sl.mixer.min_ms = cfg.rumble, cfg.min_ms
     next_look = 0.0
     next_check = 0.0
     waiting_said = False
     denied = 0
+
+    def sessions() -> list[Session]:
+        return [sl.session for sl in slots.values() if sl.session]
+
+    def drop(sl: Slot, now: float) -> None:
+        log.info("player %d's controller disconnected", sl.player)
+        sl.session.close()
+        sl.session = None
+        sl.mixer.stop_all()
+        if sl.player > 1:
+            sl.gone_at = now
+
     sdnotify.notify("READY=1")
     try:
         while not stopping:
@@ -408,22 +492,35 @@ def main() -> int:
                 if config_stamp(path) != stamp:
                     stamp = config_stamp(path)
                     cfg = load_config(path)
-                    mixer.gain, mixer.min_ms = cfg.rumble, cfg.min_ms
-                    if session:
-                        session.cfg = cfg
-                        session.check_eco()
-                        session.apply_lights()
+                    for sl in slots.values():
+                        sl.mixer.gain, sl.mixer.min_ms = cfg.rumble, cfg.min_ms
+                    for se in sessions():
+                        se.cfg = cfg
+                        se.check_eco()
+                        se.apply_lights()
                     log.info("settings reloaded")
-            if session is None and now >= next_look:
+            if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
-                node = device.gamepad_hidraw()
-                if node is None:
-                    if not waiting_said:
-                        log.info("controller off or asleep; waiting")
-                        waiting_said = True
-                else:
+                open_nodes = {se.node for se in sessions()}
+                new = [n for n in device.gamepad_hidraws() if n not in open_nodes]
+                if not new and not open_nodes and not waiting_said:
+                    log.info("controller off or asleep; waiting")
+                    waiting_said = True
+                for node in new:
+                    free = [n for n in range(1, MAX_PLAYERS + 1)
+                            if n not in slots or slots[n].session is None]
+                    if not free:
+                        log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
+                        continue
+                    n = free[0]
+                    if n not in slots:
+                        m = Mixer()
+                        m.gain, m.min_ms = cfg.rumble, cfg.min_ms
+                        slots[n] = Slot(n, make_pad(n, m, {}, held), m)
+                    sl = slots[n]
                     try:
-                        session = Session(node, pad, cfg, kbd, mouse)
+                        se = Session(node, sl.pad, cfg, keys.view(n), mouse,
+                                     others=bool(open_nodes))
                     except PermissionError as e:
                         # Normal for a second after the controller appears, while the
                         # permission rule is applied; only worth a word if it lasts.
@@ -431,39 +528,63 @@ def main() -> int:
                         if denied == 5:
                             log.warning("still can't open %s (%s): is the permission rule "
                                         "installed? Run install.sh, or see the README", node, e)
-                        next_look = now + 1
+                        continue
                     except OSError as e:
                         log.warning("couldn't open %s: %s", node, e)
                         next_look = now + 2
-                    else:
-                        waiting_said = False
-                        denied = 0
-                        log.info("controller connected, %s (%s)%s", session.kind, node,
-                                 "" if session.hidden else " - its own gamepad is NOT hidden")
-                        session.check_eco()
-                        session.apply_lights()
-            if session:
-                session.poll_battery(now)
-                session.idle_check(now)
-                session.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
-                if session.wake:  # a Player + G shortcut changed the choice
-                    session.wake = False
+                        continue
+                    se.player_no = n
+                    sl.session, sl.gone_at = se, None
+                    open_nodes.add(node)
+                    waiting_said = False
+                    denied = 0
+                    log.info("player %d's controller connected, %s (%s)%s", n, se.kind, node,
+                             "" if se.hidden else " - its own gamepad is NOT hidden")
+                    se.check_eco()
+                    se.apply_lights()
+            for n in [n for n, sl in slots.items()  # players 2-4 gone for good: unplug pad
+                      if n > 1 and sl.session is None and sl.gone_at is not None
+                      and now - sl.gone_at > GONE_GRACE]:
+                sl = slots.pop(n)
+                sdnotify.remove_fd(fd_name(n))
+                sl.pad.close()
+                try:
+                    os.remove(effects_path(n))
+                except OSError:
+                    pass
+            many = len(sessions()) > 1
+            for se in sessions():
+                se.many = many
+                se.poll_battery(now)
+                se.idle_check(now)
+                se.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
+                if se.wake:  # a Player + G shortcut changed the choice
+                    se.wake = False
                     next_game = next_note = 0.0
             if now >= next_note:  # tell the app and tray what changed
                 next_note = now + 1
+                players = [{
+                    "player": sl.player,
+                    "connection": sl.session.kind,
+                    "battery": sl.session.battery,
+                    "charging": sl.session.charge,
+                } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
+                first = players[0] if players else {}
+                lead = sessions()[0] if sessions() else None
                 note = {
-                    "connected": session is not None,
-                    "connection": session.kind if session else None,
-                    "battery": session.battery if session else None,
-                    "charging": session.charge if session else None,
+                    "connected": bool(players),
+                    "connection": first.get("connection"),
+                    "battery": first.get("battery"),
+                    "charging": first.get("charging"),
+                    "controllers": players,
                     "profile": None if path == tuning.CONFIG_PATH else path.stem,
                     "profile_name": ("All games (default)" if path == tuning.CONFIG_PATH else
                                      profiles.profiles().get(path.stem, path.stem)),
                     "choice": status.choice(),
                     "game": appid,
-                    "desktop": bool(session and session.desktop),
-                    "light": ("#%02x%02x%02x" % session.shown_light
-                              if session and session.soft and session.shown_light else None),
+                    "desktop": any(se.desktop for se in sessions()),
+                    "light": ("#%02x%02x%02x" % lead.shown_light
+                              if lead and lead.soft and lead.shown_light else None),
                 }
                 if note != shown:
                     shown = note
@@ -471,47 +592,54 @@ def main() -> int:
                         status.write(note)
                     except OSError as e:
                         log.debug("couldn't write the status note: %s", e)
-            fds = [pad.fd] + ([session.fd] if session else [])
-            busy = session is not None and session.busy()
-            ready, _, _ = select.select(fds, [], [], 0.008 if busy else 0.05)
-            if pad.fd in ready:
+            pads = {sl.pad.fd: sl for sl in slots.values()}
+            reading = {sl.session.fd: sl for sl in slots.values() if sl.session}
+            busy = {sl.player for sl in slots.values() if sl.session and sl.session.busy()}
+            ready, _, _ = select.select(list(pads) + list(reading), [], [],
+                                        0.008 if busy else 0.05)
+            for fd in ready:
+                if fd in pads:
+                    try:
+                        pads[fd].pad.service_ff(pads[fd].mixer)
+                    except Exception:  # noqa: BLE001 - a bad rumble request mustn't stop the pad
+                        log.exception("rumble request failed")
+            for sl in list(slots.values()):
+                se = sl.session
+                if se is None:
+                    continue
                 try:
-                    pad.service_ff(mixer)
-                except Exception:  # noqa: BLE001 - a bad rumble request must not stop the pad
-                    log.exception("rumble request failed")
-            if session:
-                try:
-                    if session.fd in ready:
-                        session.read()
-                    if busy:  # turbo, a macro, or the desktop pointer keeps going
-                        session.render(time.monotonic())
-                    level = mixer.level()
-                    if any(level) and not rumbling and now >= quiet_until:
-                        log.info("a game started rumble (heavy %d, light %d, %s)", *level,
-                                 f"{mixer.last_length} ms" if mixer.last_length else "no set length")
-                        quiet_until = now + 10  # at most one line per 10 s
-                    rumbling = any(level)
-                    session.rumble(level)
+                    if se.fd in ready:
+                        se.read()
+                    if sl.player in busy:  # turbo, a macro, or the desktop pointer
+                        se.render(time.monotonic())
+                    level = sl.mixer.level()
+                    if any(level) and not sl.rumbling and now >= sl.quiet_until:
+                        log.info("a game started rumble on player %d (heavy %d, light %d, %s)",
+                                 sl.player, *level, f"{sl.mixer.last_length} ms"
+                                 if sl.mixer.last_length else "no set length")
+                        sl.quiet_until = now + 10  # at most one line per 10 s
+                    sl.rumbling = any(level)
+                    se.rumble(level)
                 except OSError:
-                    log.info("controller disconnected")
-                    session.close()
-                    session = None
-                    mixer.stop_all()
+                    drop(sl, now)
     finally:
-        if session:
-            session.close()
+        for sl in slots.values():
+            if sl.session:
+                sl.session.close()
         if held:
-            # systemd keeps the pad open: a restart takes it back, a real stop removes it.
-            pad.neutral()
+            # systemd keeps the pads open: a restart takes them back, a real stop removes them.
+            for sl in slots.values():
+                sl.pad.neutral()
+                try:
+                    with open(effects_path(sl.player), "w") as f:
+                        json.dump(sl.mixer.dump(), f)
+                except OSError:
+                    pass
             kbd.release_all()
-            try:
-                with open(EFFECTS_PATH, "w") as f:
-                    json.dump(mixer.dump(), f)
-            except OSError:
-                pass
             mouse.release()
         else:
-            pad.close()
+            for sl in slots.values():
+                sl.pad.close()
             kbd.close()
             mouse.close()
         status.clear()
