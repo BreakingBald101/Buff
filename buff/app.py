@@ -28,6 +28,10 @@ from buff.mapping import STEPS, InputState, Reader, Session
 from buff.view import ControllerView
 
 STYLE = """
+QCheckBox::indicator { width: 16px; height: 16px; border: 2px solid #59606b;
+                       border-radius: 4px; background: #1d2025; }
+QCheckBox::indicator:checked { background: #4fc3f7; border-color: #4fc3f7; }
+QCheckBox::indicator:disabled { border-color: #30353c; }
 QWidget { background: #16181c; color: #c9d1d9; }
 QPushButton { background: #2b2f36; border: 1px solid #454b55; border-radius: 8px;
               padding: 9px 18px; font-size: 14px; }

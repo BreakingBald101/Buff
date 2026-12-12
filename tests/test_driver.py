@@ -326,6 +326,10 @@ def _session_with(cfg):
     s.commands, s.cfg = FakeCommands2(), cfg
     s.soft, s.shown_light, s.resting = False, None, False
     s.last_input = 0.0
+    from buff import extras
+    s.state, s.shift_down, s.macros_down = None, set(), set()
+    s.player, s.mouse, s.desktop = extras.MacroPlayer(), None, None
+    s.active, s.buzz_until, s.wake = "default", 0.0, False
     return s
 
 
@@ -349,3 +353,84 @@ def test_lights_hand_back_when_idle_and_return_on_input():
     s.decopier, s.g5_down, s.pad, s.kbd = report.Decopier(), False, VirtualPad(FakeUI()), None
     s.handle(bytes.fromhex("06000000000000000000006000000000"))
     assert not s.resting and s.commands.log[-3:] == ["software", "open", ("write", (0, 0, 0))]
+
+
+def _driving(cfg):
+    s = _session_with(cfg)
+    s.decopier, s.g5_down, s.kbd = report.Decopier(), False, None
+    s.pad = VirtualPad(FakeUI())
+    return s
+
+
+def test_turbo_flickers_while_held():
+    from buff import extras
+    s = _driving(tuning.Config(turbo=["A"], turbo_rate=10))
+    s.state = report.State(0, 0, 0, 0, 0, 0, {"A"})
+    on = [t for t in (0.0, 0.05, 0.10, 0.15) if extras.turbo_on(t, 10)]
+    assert on == [0.0, 0.10]  # down for 50 ms, up for 50 ms
+    assert s.busy()
+    s.render(0.0)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 1
+    s.render(0.05)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 0
+    s.render(0.10)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 1
+
+
+def test_macro_plays_its_steps_once():
+    s = _driving(tuning.Config(buttons={"PADDLE_L1": "macro:1"}, macros={"1": "A 50, B 50"}))
+    s.state = report.State(0, 0, 0, 0, 0, 0, {"PADDLE_L1"})
+    s.render(0.0)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 1
+    s.render(0.06)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 0 and s.pad.sent[(E.EV_KEY, E.BTN_B)] == 1
+    s.render(0.2)
+    assert s.pad.sent[(E.EV_KEY, E.BTN_B)] == 0 and not s.player.busy
+    s.render(0.3)  # still held: it doesn't repeat
+    assert s.pad.sent[(E.EV_KEY, E.BTN_A)] == 0
+
+
+def test_player_shortcuts_cycle_profiles(tmp_path, monkeypatch):
+    from buff import status, profiles
+    monkeypatch.setattr(status, "CHOICE_PATH", tmp_path / "choice")
+    monkeypatch.setattr(status, "notify", lambda *a, **k: None)
+    monkeypatch.setattr(status, "choice", lambda path=None: (tmp_path / "choice").read_text()
+                        if (tmp_path / "choice").exists() else status.AUTO)
+    monkeypatch.setattr(status, "choose", lambda v, path=None: (tmp_path / "choice").write_text(v))
+    monkeypatch.setattr(profiles, "profiles", lambda folder=None: {"39150": "Far Cry 4"})
+    s = _driving(tuning.Config())
+    s.shift("G3")
+    assert (tmp_path / "choice").read_text() == "39150" and s.wake
+    s.shift("G3")
+    assert (tmp_path / "choice").read_text() == status.DEFAULT
+    s.shift("G2")
+    assert (tmp_path / "choice").read_text() == "39150"
+
+
+def test_shift_keys_never_reach_the_game():
+    s = _driving(tuning.Config(buttons={"G1": "A"}))
+    s.shift = lambda g: None
+    held = bytearray(16); held[0] = 6
+    st = report.State(0, 0, 0, 0, 0, 0, {"PROFILE", "G1"})
+    s.decopier.apply = lambda x: x
+    report_parse = report.parse
+    report.parse = lambda d: st
+    try:
+        s.handle(bytes(held))
+    finally:
+        report.parse = report_parse
+    assert s.pad.sent.get((E.EV_KEY, E.BTN_A), 0) == 0
+
+
+def test_desktop_mode_moves_and_clicks():
+    from buff import extras
+
+    class FakeMouseUI(FakeUI):
+        pass
+    mouse = extras.VirtualMouse(FakeMouseUI())
+    d = extras.Desktop(mouse)
+    d.show(0, 0, 0, 0.0, set(), 1.0, 0.0)
+    keys = d.show(32767, 0, 0, 0.0, {"A", "DUP"}, 1.0, 0.05)
+    rel = [e for e in mouse.ui.events if e[0] == E.EV_REL]
+    assert rel and rel[0][1] == E.REL_X and rel[0][2] > 0
+    assert (E.EV_KEY, E.BTN_LEFT, 1) in mouse.ui.events and keys == {E.KEY_UP}

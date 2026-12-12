@@ -29,7 +29,7 @@ FACE = {  # id: (centre, letter colour)
 ROUND = {  # id: (centre, radius, label)
     "VIEW": ((362, 172), 13, "⧉"),
     "MENU": ((650, 178), 13, "≡"),
-    "HOME": ((505, 330), 22, "S"),
+    "HOME": ((505, 330), 22, ""),  # drawn with its logo below
 }
 STICKS = {"LS": (373, 334), "RS": (636, 334)}
 STICK_R = 48
@@ -123,7 +123,9 @@ class ControllerView(QWidget):
                 y = LIGHTS.top() + 14 + row * 16
                 if x < LIGHTS.right() - 8:
                     p.drawEllipse(QPointF(x, y), 6, 6)
-        self._rect(p, "PROFILE", PLAYER, 11, "▲")
+        self._rect(p, "PROFILE", PLAYER, 11, "")
+        self._home_logo(p)
+        self._player_logo(p)
         strip = QRectF(312, 437, 376, 36)
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(QColor("#15171b"))
@@ -144,6 +146,30 @@ class ControllerView(QWidget):
                        QPointF(strip.right() - 8, strip.bottom() - 2))
         for cid, r in G_KEYS.items():
             self._rect(p, cid, r, 8, cid)
+
+    def _ink(self, cid: str) -> QColor:
+        return QColor("#111") if cid in self.pressed else QColor("#8b949e")
+
+    def _home_logo(self, p: QPainter) -> None:
+        """The SCUF button's mark: a ring open at the top, with an 'i' inside."""
+        (x, y), _r, _l = ROUND["HOME"]
+        ink = self._ink("HOME")
+        p.setPen(QPen(ink, 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(x - 11, y - 9, 22, 22), 120 * 16, 300 * 16)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ink)
+        p.drawRect(QRectF(x - 2.2, y - 11, 4.4, 4))  # the i's dot
+        p.drawRect(QRectF(x - 2.2, y - 5, 4.4, 10))  # and its stem
+
+    def _player_logo(self, p: QPainter) -> None:
+        """The Player button's small person symbol."""
+        c = PLAYER.center()
+        ink = self._ink("PROFILE")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ink)
+        p.drawEllipse(QPointF(c.x(), c.y() - 3), 3, 3)
+        p.drawRoundedRect(QRectF(c.x() - 5.5, c.y() + 1, 11, 5), 2.5, 2.5)
 
     def _back_row(self, p: QPainter) -> None:
         f = QFont()

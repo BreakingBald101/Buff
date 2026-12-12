@@ -34,8 +34,30 @@ def key_code(target: str) -> int | None:
     return code if isinstance(code, int) else None
 
 
+MACROS = ("1", "2", "3")
+TURBO_ABLE = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
+              "DUP", "DDOWN", "DLEFT", "DRIGHT"]
+
+
 def is_target(target: str) -> bool:
-    return target in TARGETS or key_code(target) is not None
+    return (target in TARGETS or key_code(target) is not None
+            or target in {f"macro:{m}" for m in MACROS})
+
+
+def parse_macro(text: str) -> list[tuple[frozenset[str], int]] | None:
+    """'A 60, B+X 120' -> [({A}, 60), ({B, X}, 120)]; None if it doesn't make sense.
+    Each step's buttons are held for its milliseconds; a step with no buttons ("wait
+    200") just waits."""
+    steps = []
+    for part in [x.strip() for x in text.split(",") if x.strip()]:
+        bits = part.split()
+        if len(bits) != 2 or not bits[1].isdigit() or not 10 <= int(bits[1]) <= 5000:
+            return None
+        names = frozenset() if bits[0].lower() == "wait" else frozenset(bits[0].split("+"))
+        if any(not (n in TARGETS and n != "none" or key_code(n) is not None) for n in names):
+            return None
+        steps.append((names, int(bits[1])))
+    return steps
 
 
 STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
@@ -44,7 +66,7 @@ EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "S
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
 
 DEFAULT_TEXT = """\
-# Buff settings. Changes apply when the driver restarts.
+# Buff settings. Changes apply within a second, even mid-game.
 # Every value here is the default: the pad behaves exactly like the hardware.
 
 [sticks]
@@ -55,6 +77,7 @@ curve = 1.0          # 1 = straight; above 1 = finer control near the centre
 [triggers]
 start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
 end = 1.0            # 0.1-1: how far you pull to reach full
+hair = false         # true = hair triggers: the slightest pull counts as a full pull
 
 [rumble]
 strength = 1.0       # 0-5: scale games' rumble (0 = off, 2 = twice as strong; full stays full)
@@ -67,9 +90,31 @@ mode = "controller"  # "controller" (its own lighting), "colour", or "off"
 colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 
+[turbo]
+# Pad buttons that repeat while you hold them, e.g. ["RT", "A"].
+buttons = []
+rate = 10            # 2-30 presses a second
+
+[macros]
+# A macro is a list of steps, each some buttons held for some milliseconds, e.g.
+#   1 = "A 60, B 60, X+Y 120, key:F5 50"
+# Set an extra button to "macro:1" (or 2, 3) and pressing it plays the steps once.
+1 = ""
+2 = ""
+3 = ""
+
+[desktop]
+# Desktop mode (Player + G4 turns it on and off): left stick moves the mouse, right
+# stick scrolls, A / RT click, B right-clicks, X middle-clicks, the d-pad is the arrow
+# keys, Menu is Enter and View is Escape. Games get no input while it's on.
+speed = 1.0          # 0.2-3: how fast the pointer moves
+
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
 # or a keyboard key, written "key:" plus its Linux name: "key:R", "key:LEFTSHIFT", "key:F5"
+# or a macro: "macro:1", "macro:2", "macro:3"
+# The Player button also works as a shift: hold it and press G1 to follow the running
+# game's profile, G2 / G3 for the previous / next profile, G4 for desktop mode.
 [buttons]
 PADDLE_L1 = "none"
 PADDLE_L2 = "none"
@@ -96,6 +141,11 @@ class Config:
     rumble: float = 1.0
     min_ms: int = 0
     keep_eco_off: bool = True
+    hair: bool = False
+    turbo: list[str] = field(default_factory=list)
+    turbo_rate: float = 10.0
+    macros: dict[str, str] = field(default_factory=dict)
+    mouse_speed: float = 1.0
     light_mode: str = "controller"
     light_colour: str = "#4fc3f7"
     light_brightness: float = 1.0
@@ -131,6 +181,26 @@ def load(path: Path = CONFIG_PATH) -> Config:
     r = raw.get("rumble", {})
     c.rumble = _num(r, "strength", 1.0, 0.0, 5.0, c.problems)
     c.min_ms = int(_num(r, "min_ms", 0, 0, 300, c.problems))
+    hair = t.get("hair", False)
+    if isinstance(hair, bool):
+        c.hair = hair
+    else:
+        c.problems.append(f"triggers: hair = {hair!r} must be true or false")
+    tb = raw.get("turbo", {})
+    turbo = tb.get("buttons", [])
+    if isinstance(turbo, list) and all(x in TURBO_ABLE for x in turbo):
+        c.turbo = list(turbo)
+    else:
+        c.problems.append(f"turbo: buttons = {turbo!r}: use names from {', '.join(TURBO_ABLE)}")
+    c.turbo_rate = _num(tb, "rate", 10, 2, 30, c.problems)
+    mc = raw.get("macros", {})
+    for m in MACROS:
+        text = mc.get(m, "")
+        if isinstance(text, str) and parse_macro(text) is not None:
+            c.macros[m] = text
+        else:
+            c.problems.append(f"macros: {m} = {text!r} isn't like \"A 60, B+X 120\"")
+    c.mouse_speed = _num(raw.get("desktop", {}), "speed", 1.0, 0.2, 3.0, c.problems)
     lt = raw.get("lights", {})
     mode = lt.get("mode", "controller")
     if mode in LIGHT_MODES:
@@ -184,6 +254,8 @@ def _clamp16(v: float) -> int:
 def trigger(v: int, c: Config) -> float:
     """0-1023 raw to 0-1 after the start and end points."""
     share = v / 1023
+    if c.hair:  # the slightest pull is a full pull
+        return 1.0 if share > max(c.t_start, 0.03) else 0.0
     if share <= c.t_start:
         return 0.0
     return min(1.0, (share - c.t_start) / (c.t_end - c.t_start))
@@ -233,6 +305,12 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[rumble]", "strength", f"{c.rumble:g}")
     text = _swap(text, "[rumble]", "min_ms", str(c.min_ms))
     text = _swap(text, "[rumble]", "keep_eco_off", "true" if c.keep_eco_off else "false")
+    text = _swap(text, "[triggers]", "hair", "true" if c.hair else "false")
+    text = _swap(text, "[turbo]", "buttons", "[" + ", ".join(f'"{b}"' for b in c.turbo) + "]")
+    text = _swap(text, "[turbo]", "rate", f"{c.turbo_rate:g}")
+    for m in MACROS:
+        text = _swap(text, "[macros]", m, '"' + c.macros.get(m, "").replace('"', "") + '"')
+    text = _swap(text, "[desktop]", "speed", f"{c.mouse_speed:g}")
     text = _swap(text, "[lights]", "mode", f'"{c.light_mode}"')
     text = _swap(text, "[lights]", "colour", f'"{c.light_colour}"')
     text = _swap(text, "[lights]", "brightness", f"{c.light_brightness:g}")

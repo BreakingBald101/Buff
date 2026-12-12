@@ -17,11 +17,13 @@ import signal
 import sys
 import time
 
-from buff import control, device, profiles, report, sdnotify, status, tuning
+from buff import control, device, extras, profiles, report, sdnotify, status, tuning
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
 
 log = logging.getLogger("buff")
+
+SHIFT_KEYS = ("G1", "G2", "G3", "G4")
 
 IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
 
@@ -29,7 +31,7 @@ IDLE_HANDBACK = 600  # seconds without input before the controller gets its own 
 EFFECTS_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-effects.json")
 
 
-def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, bool]:
+def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, extras.VirtualMouse, bool]:
     """The virtual pad and keyboard: the ones systemd kept for us across a restart, or new
     ones. The last value says whether systemd is holding them for future restarts."""
     kept = sdnotify.stored_fds()
@@ -53,7 +55,13 @@ def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, bool]:
         kbd = VirtualKeyboard()
         if held:
             sdnotify.store_fd(kbd.fd, "kbd")
-    return pad, kbd, held
+    if "mouse" in kept:
+        mouse = extras.VirtualMouse.adopt(kept["mouse"])
+    else:
+        mouse = extras.VirtualMouse()
+        if held:
+            sdnotify.store_fd(mouse.fd, "mouse")
+    return pad, kbd, mouse, held
 
 
 def chosen_path(appid: str | None) -> Path:
@@ -85,7 +93,7 @@ class Session:
     """One connection to the controller: from switch-on (or plug-in) to switch-off."""
 
     def __init__(self, hidraw: str, pad: VirtualPad, cfg: tuning.Config,
-                 kbd: VirtualKeyboard | None = None):
+                 kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None):
         self.node = hidraw
         self.kind = device.connection(hidraw)
         self.fd = os.open(hidraw, os.O_RDONLY | os.O_NONBLOCK)
@@ -114,6 +122,15 @@ class Session:
                 self.hidden = None
         self.g5_down = False
         self.last = b""
+        self.state: report.State | None = None
+        self.shift_down: set[str] = set()
+        self.macros_down: set[str] = set()
+        self.player = extras.MacroPlayer()
+        self.mouse = mouse
+        self.desktop: extras.Desktop | None = None
+        self.active = "default"  # the profile in use (set by the main loop), for G2/G3
+        self.buzz_until = 0.0
+        self.wake = False  # a shortcut changed the profile choice: the main loop re-checks
         self.soft = False  # in software mode, showing Buff's light colour
         self.shown_light: tuple[int, int, int] | None = None
         self.last_input = time.monotonic()
@@ -197,13 +214,99 @@ class Session:
             self.check_eco()  # the controller itself toggles eco mode on a G5 press
         self.g5_down = g5
         st = self.decopier.apply(st)
-        lx, ly = tuning.stick(st.lx, st.ly, self.cfg)
-        rx, ry = tuning.stick(st.rx, st.ry, self.cfg)
-        outs = tuning.outputs(st.pressed, self.cfg)
-        self.pad.show(lx, ly, rx, ry, tuning.trigger(st.lt, self.cfg),
-                      tuning.trigger(st.rt, self.cfg), outs)
+        now = time.monotonic()
+        if "PROFILE" in st.pressed:  # Player is a shift: Player + G1-G4 are Buff's own
+            for g in SHIFT_KEYS:
+                if g in st.pressed and g not in self.shift_down:
+                    self.shift(g)
+            self.shift_down = {g for g in SHIFT_KEYS if g in st.pressed}
+            st.pressed -= set(SHIFT_KEYS) | {"G5"}
+        else:
+            self.shift_down = set()
+        self.state = st
+        self.render(now)
+
+    # ---- what the pad, keyboard and mouse show ---------------------------------------
+    def render(self, now: float) -> None:
+        st, cfg = self.state, self.cfg
+        if st is None:
+            return
+        if self.desktop:
+            self.pad.neutral()
+            keys = self.desktop.show(st.lx, st.ly, st.ry, st.rt / 1023, st.pressed,
+                                     cfg.mouse_speed, now)
+            if self.kbd:
+                self.kbd.show(keys)
+            return
+        outs = tuning.outputs(st.pressed, cfg)
+        held_macros = {o for o in outs if o.startswith("macro:")}
+        for m in held_macros - self.macros_down:  # a fresh press plays it from the start
+            steps = extras.macro_steps(cfg, m)
+            if steps:
+                self.player.start(steps, now)
+        self.macros_down = held_macros
+        outs -= held_macros
+        if self.player.busy:
+            outs |= self.player.current(now)
+        lt, rt = tuning.trigger(st.lt, cfg), tuning.trigger(st.rt, cfg)
+        if cfg.turbo and not extras.turbo_on(now, cfg.turbo_rate):
+            outs -= set(cfg.turbo)
+            if "LT" in cfg.turbo:
+                lt = 0.0
+            if "RT" in cfg.turbo:
+                rt = 0.0
+        lx, ly = tuning.stick(st.lx, st.ly, cfg)
+        rx, ry = tuning.stick(st.rx, st.ry, cfg)
+        self.pad.show(lx, ly, rx, ry, lt, rt, outs)
         if self.kbd:
             self.kbd.show({c for c in map(tuning.key_code, outs) if c is not None})
+
+    def busy(self) -> bool:
+        """Whether render() must keep running though nothing new arrived."""
+        st = self.state
+        if st is None:
+            return False
+        if self.desktop:
+            return self.desktop.busy(st.lx, st.ly, st.ry)
+        if self.player.busy:
+            return True
+        if self.cfg.turbo:
+            outs = tuning.outputs(st.pressed, self.cfg)
+            held = (outs & set(self.cfg.turbo)
+                    or ("LT" in self.cfg.turbo and st.lt > 30)
+                    or ("RT" in self.cfg.turbo and st.rt > 30))
+            if held:
+                return True
+        return False
+
+    # ---- Player + G-key shortcuts --------------------------------------------------
+    def shift(self, g: str) -> None:
+        if g == "G1":
+            status.choose(status.AUTO)
+            self.say("Following the running game's profile")
+        elif g in ("G2", "G3"):
+            order = [status.DEFAULT] + list(profiles.profiles())
+            current = status.choice()
+            if current not in order:  # following the game: start from what's in use
+                current = self.active if self.active in order else status.DEFAULT
+            pick = order[(order.index(current) + (1 if g == "G3" else -1)) % len(order)]
+            status.choose(pick)
+            self.say("All games (default)" if pick == status.DEFAULT
+                     else profiles.profiles().get(pick, pick))
+        elif g == "G4":
+            if self.desktop:
+                self.desktop.mouse.release()
+                self.desktop = None
+                self.say("Desktop mode off: the controller is a game pad again")
+            elif self.mouse:
+                self.desktop = extras.Desktop(self.mouse)
+                self.say("Desktop mode on: left stick moves the mouse (Player + G4 to stop)")
+        self.wake = True
+
+    def say(self, message: str) -> None:
+        log.info(message)
+        self.buzz_until = time.monotonic() + 0.15
+        status.notify("Buff", message)
 
     def read(self) -> None:
         """Handle the newest message waiting (OSError means the controller went away)."""
@@ -221,6 +324,8 @@ class Session:
                 self.handle(data)
 
     def rumble(self, level: tuple[int, int]) -> None:
+        if time.monotonic() < self.buzz_until:  # a short buzz confirms a shortcut
+            level = (max(level[0], 150), max(level[1], 150))
         if self.motors:
             try:
                 self.motors.set(*level)
@@ -230,6 +335,8 @@ class Session:
 
     def close(self) -> None:
         self.pad.neutral()
+        if self.desktop:
+            self.desktop.mouse.release()
         if self.kbd:
             self.kbd.release_all()
         if self.motors:
@@ -260,7 +367,7 @@ def main() -> int:
         signal.signal(sig, lambda *_: stopping.append(True))
     mixer = Mixer()
     try:
-        pad, kbd, held = make_devices(mixer)
+        pad, kbd, mouse, held = make_devices(mixer)
     except Exception as e:  # noqa: BLE001 - say what to do instead of a traceback
         log.error("can't create the virtual Xbox pad (%s). This account needs write access "
                   "to /dev/uinput: run install.sh, then log out and back in. If /dev/uinput "
@@ -316,7 +423,7 @@ def main() -> int:
                         waiting_said = True
                 else:
                     try:
-                        session = Session(node, pad, cfg, kbd)
+                        session = Session(node, pad, cfg, kbd, mouse)
                     except PermissionError as e:
                         # Normal for a second after the controller appears, while the
                         # permission rule is applied; only worth a word if it lasts.
@@ -338,6 +445,10 @@ def main() -> int:
             if session:
                 session.poll_battery(now)
                 session.idle_check(now)
+                session.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
+                if session.wake:  # a Player + G shortcut changed the choice
+                    session.wake = False
+                    next_game = next_note = 0.0
             if now >= next_note:  # tell the app and tray what changed
                 next_note = now + 1
                 note = {
@@ -350,6 +461,7 @@ def main() -> int:
                                      profiles.profiles().get(path.stem, path.stem)),
                     "choice": status.choice(),
                     "game": appid,
+                    "desktop": bool(session and session.desktop),
                     "light": ("#%02x%02x%02x" % session.shown_light
                               if session and session.soft and session.shown_light else None),
                 }
@@ -360,7 +472,8 @@ def main() -> int:
                     except OSError as e:
                         log.debug("couldn't write the status note: %s", e)
             fds = [pad.fd] + ([session.fd] if session else [])
-            ready, _, _ = select.select(fds, [], [], 0.05)
+            busy = session is not None and session.busy()
+            ready, _, _ = select.select(fds, [], [], 0.008 if busy else 0.05)
             if pad.fd in ready:
                 try:
                     pad.service_ff(mixer)
@@ -370,6 +483,8 @@ def main() -> int:
                 try:
                     if session.fd in ready:
                         session.read()
+                    if busy:  # turbo, a macro, or the desktop pointer keeps going
+                        session.render(time.monotonic())
                     level = mixer.level()
                     if any(level) and not rumbling and now >= quiet_until:
                         log.info("a game started rumble (heavy %d, light %d, %s)", *level,
@@ -394,9 +509,11 @@ def main() -> int:
                     json.dump(mixer.dump(), f)
             except OSError:
                 pass
+            mouse.release()
         else:
             pad.close()
             kbd.close()
+            mouse.close()
         status.clear()
         log.info("stopped")
     return 0

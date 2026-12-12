@@ -7,9 +7,12 @@ or not the driver is running, and shows every button, paddles included.
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
+import time
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor
@@ -19,6 +22,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QFormLayout,
     QGridLayout,
@@ -61,6 +65,7 @@ TARGET_NAMES = [
     ("RS", "Right stick click"), ("DUP", "D-pad up"), ("DDOWN", "D-pad down"),
     ("DLEFT", "D-pad left"), ("DRIGHT", "D-pad right"), ("VIEW", "View"),
     ("MENU", "Menu"), ("HOME", "Guide / home"),
+    ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
 ]
 
 
@@ -317,6 +322,8 @@ class SettingsPage(QWidget):
         f = QFormLayout(trig)
         f.addRow("Start registering after", self.t_start)
         f.addRow("Full at", self.t_end)
+        self.hair = QCheckBox("Hair triggers: the slightest pull counts as a full pull")
+        f.addRow(self.hair)
         rum = QGroupBox("Rumble")
         f = QFormLayout(rum)
         f.addRow("Strength (above 100% boosts games' lighter rumbles)", self.rumble)
@@ -363,6 +370,14 @@ class SettingsPage(QWidget):
         top.addWidget(self.profile, 1)
         top.addWidget(new)
         top.addWidget(self.remove)
+        share = QPushButton("Export…")
+        share.setToolTip("Save these settings to a file you can share")
+        share.clicked.connect(self.export_profile)
+        take = QPushButton("Import…")
+        take.setToolTip("Make a game profile from a file someone shared")
+        take.clicked.connect(self.import_profile)
+        top.addWidget(share)
+        top.addWidget(take)
         timer = QTimer(self)
         timer.timeout.connect(self.show_playing)
         timer.start(3000)
@@ -372,14 +387,70 @@ class SettingsPage(QWidget):
         col.addWidget(self.playing)
         col.addWidget(sticks)
         col.addWidget(trig)
+        col.addWidget(buttons)
         col.addWidget(rum)
         col.addWidget(self.lights_box())
-        col.addWidget(buttons)
+        col.addWidget(self.turbo_box())
+        col.addWidget(self.macros_box())
+        col.addWidget(self.desktop_box())
         col.addStretch(1)
         col.addLayout(row)
         self.fill_profiles(None)
         self.show_config(tuning.load())
         self.show_playing()
+
+    # ---- turbo, macros, desktop mode ----------------------------------------------------
+    def turbo_box(self) -> QGroupBox:
+        box = QGroupBox("Turbo: these buttons repeat while you hold them")
+        col = QVBoxLayout(box)
+        grid = QGridLayout()
+        self.turbo_checks: dict[str, QCheckBox] = {}
+        names = dict(TARGET_NAMES)
+        for i, name in enumerate(tuning.TURBO_ABLE):
+            box_ = QCheckBox(names.get(name, name).replace(" (full pull)", ""))
+            self.turbo_checks[name] = box_
+            grid.addWidget(box_, i // 7, i % 7)
+        col.addLayout(grid)
+        f = QFormLayout()
+        self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second")
+        f.addRow("Speed", self.turbo_rate)
+        col.addLayout(f)
+        return box
+
+    def macros_box(self) -> QGroupBox:
+        box = QGroupBox("Macros: set an extra button to \"Macro 1-3\" to play one")
+        f = QFormLayout(box)
+        self.macro_edits: dict[str, QLineEdit] = {}
+        for m in tuning.MACROS:
+            edit = QLineEdit()
+            edit.setPlaceholderText("e.g.  A 60, B+X 120, wait 200, key:F5 50")
+            edit.textChanged.connect(lambda t, e=edit: e.setStyleSheet(
+                "" if tuning.parse_macro(t) is not None else "border: 1px solid #eb5757;"))
+            self.macro_edits[m] = edit
+            f.addRow(f"Macro {m}", edit)
+        note = QLabel("Each step is some buttons (joined with +) held for some milliseconds; "
+                      "\"wait 200\" pauses. Buttons are pad names (A B X Y LB RB LT RT LS RS "
+                      "DUP DDOWN DLEFT DRIGHT VIEW MENU HOME) or keys like key:F5.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #8b949e;")
+        f.addRow(note)
+        return box
+
+    def desktop_box(self) -> QGroupBox:
+        box = QGroupBox("Shortcuts and desktop mode")
+        f = QFormLayout(box)
+        note = QLabel(
+            "Hold the <b>Player</b> button and press: <b>G1</b> follow the running game's "
+            "profile · <b>G2 / G3</b> previous / next profile · <b>G4</b> desktop mode on/off. "
+            "A short buzz confirms.<br>In <b>desktop mode</b> the left stick moves the mouse, "
+            "the right stick scrolls, A or RT clicks, B right-clicks, X middle-clicks, the "
+            "d-pad is the arrow keys, Menu is Enter and View is Escape. Games get no input "
+            "while it's on.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self.mouse_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
+        f.addRow("Pointer speed", self.mouse_speed)
+        return box
 
     # ---- lights ---------------------------------------------------------------------
     def lights_box(self) -> QGroupBox:
@@ -461,6 +532,43 @@ class SettingsPage(QWidget):
         self.show_config(tuning.load())
         self.say(f"Deleted the profile for {name}.", "#8b949e")
 
+    def export_profile(self) -> None:
+        name = self.profile.currentText()
+        safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in name).strip()
+        start = os.path.join(os.path.expanduser("~"), f"{safe or 'buff'} - Buff profile.toml")
+        path, _ = QFileDialog.getSaveFileName(self, "Export settings", start,
+                                              "Buff settings (*.toml)")
+        if not path:
+            return
+        tuning.save(self.gather(), Path(path))
+        Path(path).write_text(f"{profiles.NAME_LINE}{name}\n" + Path(path).read_text())
+        self.say(f"Exported the settings shown to {path}.", "#66bb6a")
+
+    def import_profile(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import settings", os.path.expanduser("~"),
+                                              "Buff settings (*.toml)")
+        if not path:
+            return
+        c = tuning.load(Path(path))
+        if c.problems and any(p.startswith("couldn't read") for p in c.problems):
+            self.say(f"That file isn't Buff settings: {c.problems[0]}", "#eb5757")
+            return
+        dialog = GameDialog(set(), self)
+        dialog.setWindowTitle("Which game are these settings for?")
+        if not dialog.exec() or not dialog.choice:
+            return
+        appid, name = dialog.choice
+        if appid in profiles.profiles():
+            ok = QMessageBox.question(self, "Replace profile",
+                                      f"{name} already has a profile. Replace it?")
+            if ok != QMessageBox.StandardButton.Yes:
+                return
+        profiles.save(c, appid, name)
+        self.fill_profiles(appid)
+        self.show_config(tuning.load(self.current_path()))
+        extra = f" (some settings were skipped: {'; '.join(c.problems)})" if c.problems else ""
+        self.say(f"Imported as the profile for {name}.{extra}", "#66bb6a")
+
     def show_playing(self) -> None:
         appid = profiles.running_appid()
         if not appid:
@@ -486,6 +594,13 @@ class SettingsPage(QWidget):
         self.light_mode.setCurrentIndex(max(0, self.light_mode.findData(c.light_mode)))
         self.light_colour = c.light_colour
         self.light_bright.set(c.light_brightness)
+        self.hair.setChecked(c.hair)
+        for name, box in self.turbo_checks.items():
+            box.setChecked(name in c.turbo)
+        self.turbo_rate.set(c.turbo_rate)
+        for m, edit in self.macro_edits.items():
+            edit.setText(c.macros.get(m, ""))
+        self.mouse_speed.set(c.mouse_speed)
         self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
@@ -518,12 +633,22 @@ class SettingsPage(QWidget):
                           keep_eco_off=self.keep_eco_off.isChecked(),
                           light_mode=self.light_mode.currentData(),
                           light_colour=self.light_colour,
-                          light_brightness=self.light_bright.value())
+                          light_brightness=self.light_bright.value(),
+                          hair=self.hair.isChecked(),
+                          turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
+                          turbo_rate=round(self.turbo_rate.value()),
+                          macros={m: e.text().strip() for m, e in self.macro_edits.items()},
+                          mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
         return c
 
     def save(self) -> None:
         c = self.gather()
+        for m, text in c.macros.items():
+            if tuning.parse_macro(text) is None:
+                self.say(f"Macro {m} isn't understood. Write steps like: A 60, B+X 120, "
+                         "wait 200, key:F5 50", "#eb5757")
+                return
         if c.t_end <= c.t_start:
             self.say("Triggers: 'Full at' must be above 'Start registering after'.", "#eb5757")
             return
@@ -549,6 +674,117 @@ class SettingsPage(QWidget):
         self.status.setWordWrap(True)
 
 
+class DriftCheck(QGroupBox):
+    """Measures how far each stick sits from centre when let go, and suggests a dead zone."""
+
+    WAIT, MEASURE = 3.0, 4.0
+
+    def __init__(self, main: QWidget) -> None:
+        super().__init__("Stick drift check")
+        self.main = main
+        self.text = QLabel("Drift is a stick that doesn't return exactly to the centre, so a "
+                           "game sees a small push you aren't making. This measures it.")
+        self.text.setWordWrap(True)
+        self.start_button = QPushButton("Check my sticks")
+        self.start_button.clicked.connect(self.start)
+        self.apply_button = QPushButton()
+        self.apply_button.setVisible(False)
+        self.apply_button.clicked.connect(self.apply)
+        row = QHBoxLayout()
+        row.addWidget(self.start_button)
+        row.addWidget(self.apply_button)
+        row.addStretch(1)
+        col = QVBoxLayout(self)
+        col.addWidget(self.text)
+        col.addLayout(row)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.fd: int | None = None
+        self.suggested = 0.0
+
+    def start(self) -> None:
+        node = device.gamepad_hidraw()
+        if node is None:
+            self.text.setText("The controller is off or asleep: switch it on and try again.")
+            return
+        try:
+            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            self.text.setText(f"Can't read the controller ({e.strerror}).")
+            return
+        self.began = time.monotonic()
+        self.worst = {"Left": 0.0, "Right": 0.0}
+        self.samples = 0
+        self.start_button.setEnabled(False)
+        self.apply_button.setVisible(False)
+        self.timer.start(20)
+
+    def tick(self) -> None:
+        elapsed = time.monotonic() - self.began
+        data = None
+        try:
+            while True:
+                chunk = os.read(self.fd, 64)
+                if not chunk:
+                    break
+                data = chunk
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.finish("The controller went away. Try again.")
+            return
+        if elapsed < self.WAIT:
+            self.text.setText(f"<b>Let go of both sticks</b> and put the controller down. "
+                              f"Measuring in {self.WAIT - elapsed:.0f}…")
+            return
+        st = report.parse(data) if data else None
+        if st:
+            self.samples += 1
+            for side, (x, y) in (("Left", (st.lx, st.ly)), ("Right", (st.rx, st.ry))):
+                self.worst[side] = max(self.worst[side], math.hypot(x, y) / 32768)
+        if elapsed < self.WAIT + self.MEASURE:
+            self.text.setText(f"Measuring… keep your hands off "
+                              f"({self.WAIT + self.MEASURE - elapsed:.0f})")
+            return
+        if self.samples < 20:
+            self.finish("The controller sent too little to measure. Is it switched on? Try again.")
+            return
+        worst = max(self.worst.values())
+        self.suggested = min(0.5, math.ceil((worst + 0.01) * 100) / 100)
+        result = (f"At rest, the left stick sits up to <b>{self.worst['Left']:.1%}</b> from "
+                  f"centre and the right up to <b>{self.worst['Right']:.1%}</b>. ")
+        if worst < 0.01:
+            result += "That's excellent: no dead zone is needed."
+            self.finish(result)
+            return
+        result += (f"A dead zone of <b>{self.suggested:.0%}</b> hides it (games apply their own "
+                   "too, so you may not need any).")
+        self.finish(result)
+        self.apply_button.setText(f"Use a {self.suggested:.0%} dead zone for all games")
+        self.apply_button.setVisible(True)
+
+    def finish(self, text: str) -> None:
+        self.timer.stop()
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        self.text.setText(text)
+        self.start_button.setEnabled(True)
+        self.start_button.setText("Check again")
+
+    def apply(self) -> None:
+        c = tuning.load()
+        c.deadzone = self.suggested
+        c.outer = max(c.outer, self.suggested + 0.1)
+        tuning.save(c)
+        settings = getattr(self.main, "settings", None)
+        if settings and settings.profile.currentData() is None:
+            settings.show_config(c)
+        self.apply_button.setVisible(False)
+        self.text.setText(self.text.text() + f"<br>Saved: the default settings now use a "
+                          f"{self.suggested:.0%} dead zone.")
+
+
 class AdvancedPage(QWidget):
     def __init__(self, main: MainWindow) -> None:
         super().__init__()
@@ -570,6 +806,7 @@ class AdvancedPage(QWidget):
         col.addWidget(b1)
         col.addWidget(b2)
         col.addWidget(self.rumble_box())
+        col.addWidget(DriftCheck(main))
         col.addStretch(1)
 
     def rumble_box(self) -> QGroupBox:
