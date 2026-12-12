@@ -10,7 +10,8 @@ from buff import linuxinput as evdev  # the few evdev calls Buff needs, in plain
 
 VENDOR = 0x1B1C
 # The receiver reports 3a09 with the controller off and 3a08 once it connects;
-# plugged in with a cable, the controller itself is 3a05.
+# plugged in with a cable, the controller itself is 3a05. With the switch on wireless, a
+# cable only charges it: it shows as 3a06, with no gamepad, and Buff leaves it alone.
 PRODUCTS = {0x3A05, 0x3A08, 0x3A09}
 CONNECTED = ("1B1C:00003A08", "1B1C:00003A05")  # HID_ID fragments with a live controller
 

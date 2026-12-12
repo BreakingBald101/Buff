@@ -37,7 +37,9 @@ the **rumble motors work** in games.
   stick moves the mouse, A clicks, the d-pad is the arrow keys).
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
-  light strip can show the player number.
+  light strip can show the player number. A cable plugged in while the controller's
+  switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
+  it stays one player.
 - **Stick drift check** that measures your sticks at rest and suggests a dead zone.
 - **Export and import** settings, to share a game's profile.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
