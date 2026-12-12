@@ -28,10 +28,9 @@ def key_code(target: str) -> int | None:
     """The Linux key code for a "key:NAME" target, or None if it isn't one."""
     if not target.startswith(KEY_PREFIX):
         return None
-    from evdev import ecodes  # only needed for keyboard targets
+    from buff import ecodes
 
-    code = ecodes.ecodes.get("KEY_" + target[len(KEY_PREFIX):].upper())
-    return code if isinstance(code, int) else None
+    return ecodes.code("KEY_" + target[len(KEY_PREFIX):].upper())
 
 
 MACROS = ("1", "2", "3")

@@ -36,17 +36,16 @@ if ! systemctl --user show-environment >/dev/null 2>&1; then
     exit 1
 fi
 
-hint() {
-    echo "  Fedora / Nobara:  sudo dnf install python3-evdev python3-pyside6"
-    echo "  Debian / Ubuntu:  sudo apt install python3-evdev python3-pyside6.qtwidgets"
-    echo "  Arch:             sudo pacman -S python-evdev pyside6"
-    echo "  Anything else:    pip install --user evdev PySide6"
-}
-if ! "$PY" -c 'import evdev' 2>/dev/null; then
-    echo "Buff needs python-evdev, which isn't installed. For example:"
-    hint
-    exit 1
+STEAMOS=false
+if grep -qs '^ID=steamos' /etc/os-release; then
+    STEAMOS=true
 fi
+
+hint() {
+    echo "  Fedora / Nobara:  sudo dnf install python3-pyside6"
+    echo "  Debian 13+:       sudo apt install python3-pyside6.qtwidgets"
+    echo "  Arch:             sudo pacman -S pyside6"
+}
 # The app needs PySide6. Some distros (Ubuntu, Mint, Pop!_OS) don't package it, so Buff
 # can fetch it into a folder of its own, next to the system's Python, touching nothing else.
 APP_PY="$PY"
@@ -55,8 +54,10 @@ if [[ -x "$APP_ENV/bin/python" ]] && "$APP_ENV/bin/python" -c 'import PySide6' 2
     APP_PY="$APP_ENV/bin/python"
 elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
     echo "The Buff app needs PySide6, which isn't installed. (The driver works without it.)"
-    echo "If your distro packages it, install that instead and run this again:"
-    hint
+    if ! $STEAMOS; then
+        echo "If your distro packages it, install that instead and run this again:"
+        hint
+    fi
     echo
     read -r -p "Or download PySide6 into Buff's own folder now (about 250 MB)? [y/N] " yn
     if [[ "$yn" =~ ^[Yy] ]]; then
@@ -72,6 +73,10 @@ elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
 fi
 
 echo "1/4  Permission rule (needs your password)"
+if $STEAMOS && ! sudo -n true 2>/dev/null; then
+    echo "(Steam Deck: if you've never set a password, press Ctrl+C, run  passwd  to set"
+    echo " one, then run this installer again.)"
+fi
 sudo install -m 644 "$HERE/udev/70-buff.rules" "$RULE"
 # An earlier hand-made rule from Buff's first tests, if present.
 if [[ -f /etc/udev/rules.d/70-scuf-envision.rules ]] && grep -q 1b1c /etc/udev/rules.d/70-scuf-envision.rules; then

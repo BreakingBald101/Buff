@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import ctypes
-import os
-
-from evdev import AbsInfo, UInput
-from evdev import ecodes as E
-from evdev import uinput as _uinput_mod
-
+from buff import ecodes as E
+from buff.linuxinput import EV_UINPUT, UI_FF_ERASE, UI_FF_UPLOAD, AbsInfo, UInput
 from buff.rumble import Effect, Mixer
 
 NAME = "Microsoft X-Box 360 pad (Buff)"
@@ -25,16 +20,8 @@ HATI = AbsInfo(value=0, min=-1, max=1, fuzz=0, flat=0, resolution=0)
 
 
 def adopt_uinput(fd: int, name: str) -> UInput:
-    """Wrap an already-created uinput device's open file as a python-evdev UInput."""
-    ui = UInput.__new__(UInput)
-    ui.fd = fd
-    ui.device = None
-    ui.name = name
-    ui.dll = ctypes.CDLL(_uinput_mod._uinput.__file__)
-    ui.dll._uinput_begin_upload.restype = ctypes.c_int
-    ui.dll._uinput_end_upload.restype = ctypes.c_int
-    os.set_blocking(fd, False)
-    return ui
+    """Wrap an already-created virtual device's open /dev/uinput file."""
+    return UInput.adopt(fd, name)
 
 
 class VirtualPad:
@@ -91,7 +78,7 @@ class VirtualPad:
         """Answer the games' rumble requests. Must run promptly even with no controller:
         a game uploading an effect waits until it's answered."""
         for ev in self.ui.read():
-            if ev.type == E.EV_UINPUT and ev.code == E.UI_FF_UPLOAD:
+            if ev.type == EV_UINPUT and ev.code == UI_FF_UPLOAD:
                 upload = self.ui.begin_upload(ev.value)
                 upload.retval = -22  # EINVAL unless it's a rumble we take
                 try:
@@ -103,7 +90,7 @@ class VirtualPad:
                         upload.retval = 0
                 finally:
                     self.ui.end_upload(upload)  # the game waits until this is answered
-            elif ev.type == E.EV_UINPUT and ev.code == E.UI_FF_ERASE:
+            elif ev.type == EV_UINPUT and ev.code == UI_FF_ERASE:
                 erase = self.ui.begin_erase(ev.value)
                 try:
                     mixer.erase(erase.effect_id)

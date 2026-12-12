@@ -5,8 +5,8 @@ from __future__ import annotations
 import glob
 import os
 
-import evdev
-from evdev import ecodes as E
+from buff import ecodes as E
+from buff import linuxinput as evdev  # the few evdev calls Buff needs, in plain Python
 
 VENDOR = 0x1B1C
 # The receiver reports 3a09 with the controller off and 3a08 once it connects;

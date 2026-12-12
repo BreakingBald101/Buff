@@ -2,7 +2,7 @@ import os
 import select as _select
 import signal
 
-from evdev import ecodes as E
+from buff import ecodes as E
 
 from buff import report, tuning
 from buff import driver

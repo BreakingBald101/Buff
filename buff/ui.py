@@ -280,12 +280,10 @@ class KeyDialog(QDialog):
         self.resize(380, 140)
 
     def keyPressEvent(self, event) -> None:  # every key, Esc too, is a choice here
-        from evdev import ecodes
+        from buff import ecodes
 
         name = ecodes.KEY.get(event.nativeScanCode() - 8)  # X11/Wayland: evdev code + 8
-        if isinstance(name, list):
-            name = name[0]
-        if name:
+        if name and name.startswith("KEY_"):
             self.target = tuning.KEY_PREFIX + name.removeprefix("KEY_")
             self.accept()
 

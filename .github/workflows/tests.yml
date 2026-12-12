@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           allow-prereleases: true
-      - run: pip install evdev pytest pyflakes "tomli; python_version < '3.11'"
+      - run: pip install pytest pyflakes "tomli; python_version < '3.11'"
       - run: python -m pyflakes buff tests
       - run: python -m pytest -q
       - run: bash -n install.sh && bash -n uninstall.sh

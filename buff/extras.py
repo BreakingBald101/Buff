@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import math
 
-from evdev import UInput
-from evdev import ecodes as E
-
+from buff import ecodes as E
 from buff import tuning
+from buff.linuxinput import UInput
 
 
 def turbo_on(now: float, rate: float) -> bool:

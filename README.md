@@ -57,23 +57,32 @@ mode for battery life.
 
 ## Install
 
-You need a Linux system with systemd (nearly all desktops), Python 3.10 or newer,
-`python-evdev`, and PySide6 for the app:
+You need a Linux system with systemd (nearly all desktops) and Python 3.10 or newer.
+The driver needs nothing else: it talks to Linux's input system in plain Python. The
+app needs PySide6; if your system doesn't package it, the installer offers to download
+it into Buff's own folder.
 
 ```sh
 # Fedora / Nobara
-sudo dnf install python3-evdev python3-pyside6
+sudo dnf install python3-pyside6
 # Debian 13+
-sudo apt install python3-evdev python3-pyside6.qtwidgets
-# Ubuntu 24.04, Linux Mint 22, Pop!_OS 24.04 (no PySide6 package: the installer offers to fetch it)
-sudo apt install python3-evdev python3-venv
+sudo apt install python3-pyside6.qtwidgets
+# Ubuntu 24.04, Linux Mint 22, Pop!_OS 24.04 (no PySide6 package: the installer fetches it)
+sudo apt install python3-venv
 # Ubuntu 22.04, Linux Mint 21, Pop!_OS 22.04 (likewise, plus tomli for Python 3.10)
-sudo apt install python3-evdev python3-venv python3-tomli
+sudo apt install python3-venv python3-tomli
 # Arch, CachyOS, EndeavourOS
-sudo pacman -S python-evdev pyside6
+sudo pacman -S pyside6
+# Steam Deck (SteamOS), Bazzite and other read-only systems: nothing to install first
 ```
 
 Tested on Fedora 43, Nobara, Debian 13, Ubuntu 22.04 and 24.04, and Arch.
+
+**Steam Deck:** switch to Desktop Mode, open Konsole, and run the installer from there
+(get Buff with `git clone` or the green Code → Download ZIP button on GitHub). The
+installer asks you to set a password if you haven't, because adding the permission rule
+needs one. Answer "y" when it offers to download PySide6 for the app. The driver then
+runs in Game Mode too. Not yet tested on a real Deck: reports welcome.
 
 Then, from this folder, as your normal user:
 
