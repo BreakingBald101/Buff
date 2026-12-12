@@ -41,14 +41,12 @@ from buff.view import ControllerView
 
 SERVICE = "buff"
 
-EXTRA_CHIPS = [("G1", "G1"), ("G2", "G2"), ("G3", "G3"), ("G4", "G4"), ("G5", "G5"),
-               ("PROFILE", "Player"), ("PADDLE_L1", "L1"), ("PADDLE_L2", "L2"),
-               ("PADDLE_R1", "R1"), ("PADDLE_R2", "R2"), ("SAX_L", "Side L"),
-               ("SAX_R", "Side R")]
+# Names as printed on the controller: paddles P1-P4 (left to right as you hold it),
+# side buttons S1 (left) and S2 (right).
 EXTRA_NAMES = {
-    "PADDLE_L1": "Back paddle L1", "PADDLE_L2": "Back paddle L2",
-    "PADDLE_R1": "Back paddle R1", "PADDLE_R2": "Back paddle R2",
-    "SAX_L": "Left side button", "SAX_R": "Right side button",
+    "PADDLE_L1": "Paddle P1 (back, left outer)", "PADDLE_L2": "Paddle P2 (back, left inner)",
+    "PADDLE_R1": "Paddle P3 (back, right inner)", "PADDLE_R2": "Paddle P4 (back, right outer)",
+    "SAX_L": "S1 (left side)", "SAX_R": "S2 (right side)",
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
     "PROFILE": "Player button (below the SCUF button)",
 }
@@ -105,9 +103,7 @@ class TestPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.view = ControllerView()
-        self.view.extras = list(EXTRA_CHIPS)
-        self.view.extras_title = "G-keys, player button, back paddles and side buttons"
-        self.view.extras_done = False
+        self.view.back_row = True
         self.note = QLabel()
         self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         col = QVBoxLayout(self)

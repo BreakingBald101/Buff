@@ -17,28 +17,37 @@ PART = QColor("#2b2f36")
 PART_EDGE = QColor("#59606b")
 TEXT = QColor("#c9d1d9")
 
+# Positions follow the SCUF Envision Pro V2: d-pad top left, face buttons top right, the
+# two sticks side by side below them, the SCUF button between the sticks with the Player
+# button under it, and the G1-G5 strip along the bottom edge.
 FACE = {  # id: (centre, letter colour)
-    "Y": ((705, 165), QColor("#f2c94c")),
-    "X": ((655, 215), QColor("#4f9cf2")),
-    "B": ((755, 215), QColor("#eb5757")),
-    "A": ((705, 265), QColor("#6fcf74")),
+    "Y": ((731, 186), QColor("#f2c94c")),
+    "X": ((684, 230), QColor("#4f9cf2")),
+    "B": ((784, 232), QColor("#eb5757")),
+    "A": ((737, 277), QColor("#6fcf74")),
 }
 ROUND = {  # id: (centre, radius, label)
-    "VIEW": ((445, 200), 15, "⧉"),
-    "MENU": ((555, 200), 15, "≡"),
-    "HOME": ((500, 140), 24, "S"),
+    "VIEW": ((362, 172), 13, "⧉"),
+    "MENU": ((650, 178), 13, "≡"),
+    "HOME": ((505, 330), 22, "S"),
 }
-STICKS = {"LS": (300, 215), "RS": (605, 335)}
-STICK_R = 52
-DPAD = (395, 335)
+STICKS = {"LS": (373, 334), "RS": (636, 334)}
+STICK_R = 48
+DPAD = (272, 226)
 DPAD_ARMS = {"DUP": (0, -1), "DDOWN": (0, 1), "DLEFT": (-1, 0), "DRIGHT": (1, 0)}
-BUMPERS = {"LB": QRectF(205, 74, 190, 30), "RB": QRectF(605, 74, 190, 30)}
-TRIGGERS = {"LT": QRectF(235, 14, 130, 52), "RT": QRectF(635, 14, 130, 52)}
-# Back view, drawn as if the controller were see-through: left hand still on the left.
-SIDE_BUTTONS = {"SAX_L": QRectF(128, 240, 30, 80), "SAX_R": QRectF(842, 240, 30, 80)}
+BUMPERS = {"LB": QRectF(170, 78, 190, 26), "RB": QRectF(640, 78, 190, 26)}
+TRIGGERS = {"LT": QRectF(200, 16, 130, 52), "RT": QRectF(670, 16, 130, 52)}
+LIGHTS = QRectF(402, 130, 210, 92)  # the honeycomb panel between View and Menu
+PLAYER = QRectF(478, 377, 54, 22)  # the oval Player button under the SCUF button
+G_KEYS = {f"G{i}": QRectF(326 + (i - 1) * 72, 444, 58, 22) for i in range(1, 6)}
+# The back and sides, in a row under the front, as you hold the controller.
+BACK_ROW = [("SAX_L", "S1"), ("PADDLE_L1", "P1"), ("PADDLE_L2", "P2"), ("", ""),
+            ("PADDLE_R1", "P3"), ("PADDLE_R2", "P4"), ("SAX_R", "S2")]
+# Back view (hidden-button finder), drawn as if see-through: left hand still on the left.
+SIDE_BUTTONS = {"SAX_L": QRectF(100, 205, 28, 80), "SAX_R": QRectF(872, 205, 28, 80)}
 PADDLES = {  # id: (centre, tilt in degrees)
-    "PADDLE_LO": ((235, 420), 12), "PADDLE_LI": ((320, 440), 18),
-    "PADDLE_RI": ((680, 440), -18), "PADDLE_RO": ((765, 420), -12),
+    "PADDLE_LO": ((215, 430), 12), "PADDLE_LI": ((300, 410), 18),
+    "PADDLE_RI": ((700, 410), -18), "PADDLE_RO": ((785, 430), -12),
 }
 ARROWS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 
@@ -59,6 +68,8 @@ class ControllerView(QWidget):
         self.back = False  # draw the back of the controller instead of the front
         self.extras_title = "Back paddles and side buttons"
         self.extras_done = True  # outline found extras in green (mapping run)
+        self.back_row = False  # draw the paddles and side buttons in a row under the front
+        self.light: QColor | None = None  # colour shown on the honeycomb light panel
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -92,8 +103,53 @@ class ControllerView(QWidget):
         for cid, (x, y) in STICKS.items():
             self._stick(p, cid, x, y)
         self._dpad(p)
-        self._extras(p)
+        self._front_extras(p)
+        if self.back_row:
+            self._back_row(p)
+        else:
+            self._extras(p)
         p.end()
+
+    def _front_extras(self, p: QPainter) -> None:
+        """The light panel, the Player button and the G1-G5 strip."""
+        p.setPen(QPen(PART_EDGE, 2))
+        light = QColor(self.light) if self.light else QColor("#262a30")
+        if self.light:
+            light.setAlphaF(0.85)
+        p.setBrush(light)
+        p.drawRoundedRect(LIGHTS, 10, 10)
+        p.setPen(QPen(QColor(0, 0, 0, 60), 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for row in range(5):
+            for col in range(12):
+                x = LIGHTS.left() + 14 + col * 16 + (8 if row % 2 else 0)
+                y = LIGHTS.top() + 14 + row * 16
+                if x < LIGHTS.right() - 8:
+                    p.drawEllipse(QPointF(x, y), 6, 6)
+        self._rect(p, "PROFILE", PLAYER, 11, "▲")
+        strip = QRectF(312, 437, 376, 36)
+        p.setPen(QPen(PART_EDGE, 2))
+        p.setBrush(QColor("#15171b"))
+        p.drawRoundedRect(strip, 8, 8)
+        for cid, r in G_KEYS.items():
+            self._rect(p, cid, r, 8, cid)
+
+    def _back_row(self, p: QPainter) -> None:
+        f = QFont()
+        f.setPointSizeF(12)
+        p.setFont(f)
+        p.setPen(TEXT)
+        p.drawText(QRectF(0, 594, W, 24), Qt.AlignmentFlag.AlignCenter,
+                   "Sides and back paddles, as you hold it")
+        width, gap = 86, 16
+        x0 = (W - len(BACK_ROW) * (width + gap) + gap) / 2
+        for i, (cid, label) in enumerate(BACK_ROW):
+            if not cid:
+                continue
+            r = QRectF(x0 + i * (width + gap), 626, width, 44)
+            self._style(p, cid)
+            p.drawRoundedRect(r, 14 if label.startswith("S") else 22, 22)
+            self._label(p, r, label, TEXT, cid, 13)
 
     def _glow(self) -> QColor:
         c = QColor(ACCENT)
@@ -138,16 +194,16 @@ class ControllerView(QWidget):
             p.drawRoundedRect(QRectF(-20, -70, 40, 140), 20, 20)
             p.restore()
         if self.target == "OTHER":
-            self._label(p, QRectF(0, 620, W, 40), "any other back or side button", ACCENT, "", 14)
+            self._label(p, QRectF(0, 630, W, 40), "any other back or side button", ACCENT, "", 14)
 
     def _body(self, p: QPainter) -> None:
         main = QPainterPath()
-        main.addRoundedRect(QRectF(165, 95, 670, 310), 150, 150)
-        for x in (140, 620):
+        main.addRoundedRect(QRectF(130, 104, 740, 372), 130, 130)
+        for x in (112, 638):
             grip = QPainterPath()
-            grip.addEllipse(QRectF(x, 235, 240, 350))
+            grip.addEllipse(QRectF(x, 250, 250, 340))
             main = main.united(grip)
-        g = QLinearGradient(0, 95, 0, 585)
+        g = QLinearGradient(0, 104, 0, 590)
         g.setColorAt(0, QColor("#3a3f47"))
         g.setColorAt(1, QColor("#1d2025"))
         p.setBrush(QBrush(g))

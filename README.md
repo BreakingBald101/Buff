@@ -23,7 +23,7 @@ the **rumble motors work** in games.
 
 - Wireless through the USB receiver (`1b1c:3a08` / `3a09`), and wired over a USB cable (`1b1c:3a05`).
 - Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
-- Back paddles, side (SAX) buttons, G1-G5 and the player button, each assignable to any
+- Back paddles P1-P4, side buttons S1 and S2, G1-G5 and the Player button, each assignable to any
   pad button **or any keyboard key** (quick-save, map, push-to-talk...).
 - **Per-game profiles** for your Steam games: Buff spots the game you start and switches
   to its settings, and back when you quit.

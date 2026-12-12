@@ -22,6 +22,8 @@ import select
 import time
 
 SET, GET, KEEPALIVE = 0x01, 0x02, 0x12
+OPEN, WRITE = 0x0D, 0x06
+LEDS = 9  # the controller's lights, written as 9 reds, then 9 greens, then 9 blues
 PROP_MODE, PROP_ECO = 0x03, 0x0B
 PROP_BATTERY, PROP_CHARGE = 0x0F, 0x10  # battery in tenths of a percent; charging state
 HARDWARE, SOFTWARE = 1, 2
@@ -82,6 +84,31 @@ class Commands:
         level = round(int.from_bytes(r[4:6], "little") / 10)
         r = self.request([GET, PROP_CHARGE, 0x00])
         return max(0, min(100, level)), (r[4] if r[3] == 0 else 0)
+
+    def mode(self) -> int:
+        return self.get(PROP_MODE)
+
+    def software_mode(self) -> None:
+        self.set(PROP_MODE, SOFTWARE)
+
+    def hardware_mode(self) -> None:
+        self.set(PROP_MODE, HARDWARE)
+
+    def open_lights(self) -> None:
+        """Open the lighting endpoint (needed once per software-mode session)."""
+        r = self.request([OPEN, 0x00, 0x01])
+        if r[3] not in (0, 0x03):  # 0x03: already open
+            raise CommandError(f"lights endpoint refused (status {r[3]:#04x})")
+
+    def write_lights(self, colours: list[tuple[int, int, int]]) -> None:
+        """Set each of the 9 lights; (0, 0, 0) is off. Software mode only."""
+        colours = (list(colours) + [colours[-1]] * LEDS)[:LEDS]
+        # 0 seems to mean "leave as is" to the controller, so the dimmest step stands for off.
+        data = ([max(1, c[0]) for c in colours] + [max(1, c[1]) for c in colours]
+                + [max(1, c[2]) for c in colours])
+        r = self.request([WRITE, 0x00, len(data) & 0xFF, len(data) >> 8, 0x00, 0x00, *data])
+        if r[3] != 0:
+            raise CommandError(f"lights write refused (status {r[3]:#04x})")
 
     def eco_on(self) -> bool:
         return self.get(PROP_ECO) != 0
