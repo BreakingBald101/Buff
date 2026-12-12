@@ -25,7 +25,7 @@ BUTTONS = {
 }
 # Bits of the vendor field. Which paddle is which within a side is still to confirm.
 EXTRAS = {
-    0: "PADDLE_R1", 1: "PADDLE_R2", 2: "PADDLE_L1", 3: "PADDLE_L2",
+    0: "PADDLE_R2", 1: "PADDLE_R1", 2: "PADDLE_L1", 3: "PADDLE_L2",
     4: "SAX_L", 5: "SAX_R",
 }
 # Hat value to d-pad directions pressed.
