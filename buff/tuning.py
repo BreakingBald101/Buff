@@ -61,6 +61,12 @@ strength = 1.0       # 0-5: scale games' rumble (0 = off, 2 = twice as strong; f
 min_ms = 0           # 0-300: stretch shorter rumbles to this many milliseconds (motors need spin-up time)
 keep_eco_off = true  # eco mode silences rumble; G5 toggles it. true = Buff switches it back off
 
+[lights]
+# The light along the G-key strip.
+mode = "controller"  # "controller" (its own lighting), "colour", or "off"
+colour = "#4fc3f7"   # for mode = "colour"
+brightness = 1.0     # 0-1
+
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
 # or a keyboard key, written "key:" plus its Linux name: "key:R", "key:LEFTSHIFT", "key:F5"
@@ -90,6 +96,9 @@ class Config:
     rumble: float = 1.0
     min_ms: int = 0
     keep_eco_off: bool = True
+    light_mode: str = "controller"
+    light_colour: str = "#4fc3f7"
+    light_brightness: float = 1.0
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -122,6 +131,18 @@ def load(path: Path = CONFIG_PATH) -> Config:
     r = raw.get("rumble", {})
     c.rumble = _num(r, "strength", 1.0, 0.0, 5.0, c.problems)
     c.min_ms = int(_num(r, "min_ms", 0, 0, 300, c.problems))
+    lt = raw.get("lights", {})
+    mode = lt.get("mode", "controller")
+    if mode in LIGHT_MODES:
+        c.light_mode = mode
+    else:
+        c.problems.append(f"lights: mode = {mode!r} isn't a choice; using \"controller\"")
+    colour = lt.get("colour", "#4fc3f7")
+    if isinstance(colour, str) and parse_colour(colour) is not None:
+        c.light_colour = colour.lower()
+    else:
+        c.problems.append(f"lights: colour = {colour!r} isn't like \"#ff8800\"; ignoring it")
+    c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     eco = r.get("keep_eco_off", True)
     if isinstance(eco, bool):
         c.keep_eco_off = eco
@@ -178,6 +199,30 @@ def outputs(pressed: set[str], c: Config) -> set[str]:
     return out
 
 
+LIGHT_MODES = ("controller", "colour", "off")
+
+
+def parse_colour(text: str) -> tuple[int, int, int] | None:
+    t = text.strip().lstrip("#")
+    if len(t) != 6:
+        return None
+    try:
+        return int(t[0:2], 16), int(t[2:4], 16), int(t[4:6], 16)
+    except ValueError:
+        return None
+
+
+def light_rgb(c: Config) -> tuple[int, int, int] | None:
+    """The colour to show, or None to leave the controller's own lighting alone."""
+    if c.light_mode == "controller":
+        return None
+    if c.light_mode == "off":
+        return (0, 0, 0)
+    r, g, b = parse_colour(c.light_colour) or (79, 195, 247)
+    k = c.light_brightness
+    return round(r * k), round(g * k), round(b * k)
+
+
 def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     """Write the settings back, in the same commented layout as the default file."""
     text = DEFAULT_TEXT
@@ -188,6 +233,9 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[rumble]", "strength", f"{c.rumble:g}")
     text = _swap(text, "[rumble]", "min_ms", str(c.min_ms))
     text = _swap(text, "[rumble]", "keep_eco_off", "true" if c.keep_eco_off else "false")
+    text = _swap(text, "[lights]", "mode", f'"{c.light_mode}"')
+    text = _swap(text, "[lights]", "colour", f'"{c.light_colour}"')
+    text = _swap(text, "[lights]", "brightness", f"{c.light_brightness:g}")
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
     extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]

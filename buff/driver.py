@@ -23,6 +23,8 @@ from buff.rumble import Mixer, Motors
 
 log = logging.getLogger("buff")
 
+IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
+
 
 EFFECTS_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-effects.json")
 
@@ -112,6 +114,10 @@ class Session:
                 self.hidden = None
         self.g5_down = False
         self.last = b""
+        self.soft = False  # in software mode, showing Buff's light colour
+        self.shown_light: tuple[int, int, int] | None = None
+        self.last_input = time.monotonic()
+        self.resting = False  # handed back to the controller after a quiet spell
         self.battery: int | None = None
         self.charge = 0
         self.warned: int | None = None
@@ -142,15 +148,50 @@ class Session:
             return
         try:
             if self.commands.eco_on():
-                self.commands.turn_eco_off()
+                if self.soft:  # already in software mode: just set it
+                    self.commands.set(control.PROP_ECO, 0)
+                else:
+                    self.commands.turn_eco_off()
                 log.info("eco mode was on (it silences rumble): switched it off")
         except (OSError, control.CommandError) as e:
             log.warning("couldn't check eco mode: %s", e)
+
+    def apply_lights(self) -> None:
+        """Show the settings' light colour (software mode), or give the controller its own
+        lighting back (hardware mode). Never raises."""
+        want = None if self.resting else tuning.light_rgb(self.cfg)
+        if not self.commands:
+            return
+        try:
+            if want is None:
+                if self.soft:
+                    self.commands.hardware_mode()
+                    self.soft, self.shown_light = False, None
+                return
+            if not self.soft:
+                self.commands.software_mode()
+                self.commands.open_lights()
+                self.soft = True
+            if want != self.shown_light:
+                self.commands.write_lights([want] * control.LEDS)
+                self.shown_light = want
+        except (OSError, control.CommandError) as e:
+            log.warning("couldn't set the lights: %s", e)
+
+    def idle_check(self, now: float) -> None:
+        """After a quiet spell, hand the controller back so it can go to sleep as usual."""
+        if self.soft and not self.resting and now - self.last_input > IDLE_HANDBACK:
+            self.resting = True
+            self.apply_lights()
 
     def handle(self, data: bytes) -> None:
         st = report.parse(data)
         if st is None:
             return
+        self.last_input = time.monotonic()
+        if self.resting:  # back in use: show the colour again
+            self.resting = False
+            self.apply_lights()
         g5 = "G5" in st.pressed
         if self.g5_down and not g5:
             self.check_eco()  # the controller itself toggles eco mode on a G5 press
@@ -194,6 +235,11 @@ class Session:
         if self.motors:
             self.motors.close()
         if self.commands:
+            if self.soft:
+                try:
+                    self.commands.hardware_mode()
+                except (OSError, control.CommandError):
+                    pass
             self.commands.close()
         if self.hidden:
             try:
@@ -259,6 +305,7 @@ def main() -> int:
                     if session:
                         session.cfg = cfg
                         session.check_eco()
+                        session.apply_lights()
                     log.info("settings reloaded")
             if session is None and now >= next_look:
                 next_look = now + 1
@@ -287,8 +334,10 @@ def main() -> int:
                         log.info("controller connected, %s (%s)%s", session.kind, node,
                                  "" if session.hidden else " - its own gamepad is NOT hidden")
                         session.check_eco()
+                        session.apply_lights()
             if session:
                 session.poll_battery(now)
+                session.idle_check(now)
             if now >= next_note:  # tell the app and tray what changed
                 next_note = now + 1
                 note = {
@@ -301,6 +350,8 @@ def main() -> int:
                                      profiles.profiles().get(path.stem, path.stem)),
                     "choice": status.choice(),
                     "game": appid,
+                    "light": ("#%02x%02x%02x" % session.shown_light
+                              if session and session.soft and session.shown_light else None),
                 }
                 if note != shown:
                     shown = note

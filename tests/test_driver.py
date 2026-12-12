@@ -297,3 +297,55 @@ def test_a_hand_picked_profile_wins(tmp_path, monkeypatch):
     assert driver.chosen_path("39150") == tuning.CONFIG_PATH
     monkeypatch.setattr(status, "choice", lambda path=None: status.AUTO)
     assert driver.chosen_path("39150") == tmp_path / "39150.toml"
+
+
+class FakeCommands2:
+    def __init__(self):
+        self.log = []
+        self.mode_now = 1
+
+    def software_mode(self):
+        self.log.append("software"); self.mode_now = 2
+
+    def hardware_mode(self):
+        self.log.append("hardware"); self.mode_now = 1
+
+    def open_lights(self):
+        self.log.append("open")
+
+    def write_lights(self, colours):
+        self.log.append(("write", colours[0]))
+
+    def close(self):
+        pass
+
+
+def _session_with(cfg):
+    from buff import driver
+    s = driver.Session.__new__(driver.Session)
+    s.commands, s.cfg = FakeCommands2(), cfg
+    s.soft, s.shown_light, s.resting = False, None, False
+    s.last_input = 0.0
+    return s
+
+
+def test_lights_colour_then_back_to_the_controller():
+    s = _session_with(tuning.Config(light_mode="colour", light_colour="#ff0000"))
+    s.apply_lights()
+    s.apply_lights()  # nothing new to send
+    assert s.commands.log == ["software", "open", ("write", (255, 0, 0))]
+    s.cfg = tuning.Config(light_mode="controller")
+    s.apply_lights()
+    assert s.commands.log[-1] == "hardware" and not s.soft
+
+
+def test_lights_hand_back_when_idle_and_return_on_input():
+    from buff import driver
+    s = _session_with(tuning.Config(light_mode="off"))
+    s.apply_lights()
+    assert s.commands.log[-1] == ("write", (0, 0, 0))
+    s.idle_check(driver.IDLE_HANDBACK + 1)
+    assert s.resting and s.commands.log[-1] == "hardware"
+    s.decopier, s.g5_down, s.pad, s.kbd = report.Decopier(), False, VirtualPad(FakeUI()), None
+    s.handle(bytes.fromhex("06000000000000000000006000000000"))
+    assert not s.resting and s.commands.log[-3:] == ["software", "open", ("write", (0, 0, 0))]

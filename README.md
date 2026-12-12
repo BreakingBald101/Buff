@@ -28,6 +28,8 @@ the **rumble motors work** in games.
 - **Per-game profiles** for your Steam games: Buff spots the game you start and switches
   to its settings, and back when you quit.
 - Stick dead zone, outer edge and response curve; trigger start and end points.
+- **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
+- **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
 - **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%) and a minimum length that makes short rumbles like gunshots easier to feel.
 - Copes with the controller sleeping and waking, and keeps the same virtual pad when

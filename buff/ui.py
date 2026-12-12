@@ -12,11 +12,14 @@ import subprocess
 import sys
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
+    QFrame,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -28,6 +31,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSlider,
     QTabWidget,
     QVBoxLayout,
@@ -118,6 +122,8 @@ class TestPage(QWidget):
         self.connect()
 
     def connect(self) -> None:
+        light = status.read().get("light")
+        self.view.light = QColor(light) if light else None
         if self.fd is not None:
             return
         node = device.gamepad_hidraw()
@@ -367,12 +373,50 @@ class SettingsPage(QWidget):
         col.addWidget(sticks)
         col.addWidget(trig)
         col.addWidget(rum)
+        col.addWidget(self.lights_box())
         col.addWidget(buttons)
         col.addStretch(1)
         col.addLayout(row)
         self.fill_profiles(None)
         self.show_config(tuning.load())
         self.show_playing()
+
+    # ---- lights ---------------------------------------------------------------------
+    def lights_box(self) -> QGroupBox:
+        box = QGroupBox("Lights (the G-key strip)")
+        f = QFormLayout(box)
+        self.light_mode = QComboBox()
+        for value, label in (("controller", "The controller's own lighting"),
+                             ("colour", "One colour"), ("off", "Off")):
+            self.light_mode.addItem(label, value)
+        self.light_mode.currentIndexChanged.connect(lambda _i: self.show_light())
+        self.light_colour = "#4fc3f7"
+        self.colour_button = QPushButton()
+        self.colour_button.clicked.connect(self.pick_colour)
+        self.light_bright = Slider(0.05, 1.0, pct)
+        f.addRow("Show", self.light_mode)
+        f.addRow("Colour", self.colour_button)
+        f.addRow("Brightness", self.light_bright)
+        note = QLabel("Buff's colours put the controller in software mode while it's in use; "
+                      "after 10 idle minutes it gets its own lighting back so it can sleep.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #8b949e;")
+        f.addRow(note)
+        return box
+
+    def show_light(self) -> None:
+        own = self.light_mode.currentData() == "controller"
+        self.colour_button.setEnabled(self.light_mode.currentData() == "colour")
+        self.light_bright.setEnabled(self.light_mode.currentData() == "colour")
+        self.colour_button.setText(self.light_colour.upper())
+        self.colour_button.setStyleSheet(
+            "" if own else f"background: {self.light_colour}; color: #111; font-weight: bold;")
+
+    def pick_colour(self) -> None:
+        c = QColorDialog.getColor(QColor(self.light_colour), self, "Light colour")
+        if c.isValid():
+            self.light_colour = c.name()
+            self.show_light()
 
     # ---- profiles -------------------------------------------------------------------
     def fill_profiles(self, select: str | None) -> None:
@@ -439,6 +483,10 @@ class SettingsPage(QWidget):
         self.rumble.set(c.rumble)
         self.min_ms.set(c.min_ms)
         self.keep_eco_off.setChecked(c.keep_eco_off)
+        self.light_mode.setCurrentIndex(max(0, self.light_mode.findData(c.light_mode)))
+        self.light_colour = c.light_colour
+        self.light_bright.set(c.light_brightness)
+        self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
         if c.problems:
@@ -467,7 +515,10 @@ class SettingsPage(QWidget):
         c = tuning.Config(deadzone=self.deadzone.value(), outer=self.outer.value(),
                           curve=self.curve.value(), t_start=self.t_start.value(),
                           t_end=self.t_end.value(), rumble=self.rumble.value(), min_ms=round(self.min_ms.value()),
-                          keep_eco_off=self.keep_eco_off.isChecked())
+                          keep_eco_off=self.keep_eco_off.isChecked(),
+                          light_mode=self.light_mode.currentData(),
+                          light_colour=self.light_colour,
+                          light_brightness=self.light_bright.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
         return c
 
@@ -604,7 +655,12 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         self.test = TestPage()
         tabs.addTab(self.test, "Test")
-        tabs.addTab(SettingsPage(), "Settings")
+        self.settings = SettingsPage()
+        scroll = QScrollArea()  # the settings outgrow small screens
+        scroll.setWidget(self.settings)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        tabs.addTab(scroll, "Settings")
         tabs.addTab(AdvancedPage(self), "Advanced")
         col = QVBoxLayout()
         col.addLayout(top)

@@ -37,7 +37,7 @@ DPAD = (272, 226)
 DPAD_ARMS = {"DUP": (0, -1), "DDOWN": (0, 1), "DLEFT": (-1, 0), "DRIGHT": (1, 0)}
 BUMPERS = {"LB": QRectF(170, 78, 190, 26), "RB": QRectF(640, 78, 190, 26)}
 TRIGGERS = {"LT": QRectF(200, 16, 130, 52), "RT": QRectF(670, 16, 130, 52)}
-LIGHTS = QRectF(402, 130, 210, 92)  # the honeycomb panel between View and Menu
+LIGHTS = QRectF(402, 130, 210, 92)  # the honeycomb grille between View and Menu (not lit)
 PLAYER = QRectF(478, 377, 54, 22)  # the oval Player button under the SCUF button
 G_KEYS = {f"G{i}": QRectF(326 + (i - 1) * 72, 444, 58, 22) for i in range(1, 6)}
 # The back and sides, in a row under the front, as you hold the controller.
@@ -113,10 +113,7 @@ class ControllerView(QWidget):
     def _front_extras(self, p: QPainter) -> None:
         """The light panel, the Player button and the G1-G5 strip."""
         p.setPen(QPen(PART_EDGE, 2))
-        light = QColor(self.light) if self.light else QColor("#262a30")
-        if self.light:
-            light.setAlphaF(0.85)
-        p.setBrush(light)
+        p.setBrush(QColor("#262a30"))
         p.drawRoundedRect(LIGHTS, 10, 10)
         p.setPen(QPen(QColor(0, 0, 0, 60), 1.5))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -131,6 +128,20 @@ class ControllerView(QWidget):
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(QColor("#15171b"))
         p.drawRoundedRect(strip, 8, 8)
+        if self.light:  # the controller's light: the strip's edge and a glow below it
+            glow = QLinearGradient(0, strip.bottom(), 0, strip.bottom() + 46)
+            top = QColor(self.light)
+            top.setAlphaF(0.55)
+            end = QColor(self.light)
+            end.setAlphaF(0.0)
+            glow.setColorAt(0, top)
+            glow.setColorAt(1, end)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(glow))
+            p.drawRect(QRectF(strip.left() + 6, strip.bottom(), strip.width() - 12, 46))
+            p.setPen(QPen(QColor(self.light), 4))
+            p.drawLine(QPointF(strip.left() + 8, strip.bottom() - 2),
+                       QPointF(strip.right() - 8, strip.bottom() - 2))
         for cid, r in G_KEYS.items():
             self._rect(p, cid, r, 8, cid)
 
