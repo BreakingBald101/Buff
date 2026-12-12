@@ -20,17 +20,21 @@ TEXT = QColor("#c9d1d9")
 # Positions follow the SCUF Envision Pro V2: d-pad top left, face buttons top right, the
 # two sticks side by side below them, the SCUF button between the sticks with the Player
 # button under it, and the G1-G5 strip along the bottom edge.
+LETTER = QColor("#9aa0a6")  # the face buttons are black with grey letters
 FACE = {  # id: (centre, letter colour)
-    "Y": ((731, 186), QColor("#f2c94c")),
-    "X": ((684, 230), QColor("#4f9cf2")),
-    "B": ((784, 232), QColor("#eb5757")),
-    "A": ((737, 277), QColor("#6fcf74")),
+    "Y": ((731, 186), LETTER),
+    "X": ((684, 230), LETTER),
+    "B": ((784, 232), LETTER),
+    "A": ((737, 277), LETTER),
 }
 ROUND = {  # id: (centre, radius, label)
-    "VIEW": ((362, 172), 13, "⧉"),
-    "MENU": ((650, 178), 13, "≡"),
     "HOME": ((505, 330), 22, ""),  # drawn with its logo below
 }
+PILLS = {  # View and Menu: small upright pills, each tilted a little outwards
+    "VIEW": ((362, 174), -18),
+    "MENU": ((650, 180), 15),
+}
+STICK_RING = QColor("#f07a2a")
 STICKS = {"LS": (373, 334), "RS": (636, 334)}
 STICK_R = 48
 DPAD = (272, 226)
@@ -97,7 +101,9 @@ class ControllerView(QWidget):
         for cid, r in BUMPERS.items():
             self._rect(p, cid, r, 15, cid)
         for cid, ((x, y), colour) in FACE.items():
-            self._circle(p, cid, x, y, 25, cid, colour)
+            self._circle(p, cid, x, y, 25, cid, colour, QColor("#16181c"))
+        for cid, ((x, y), tilt) in PILLS.items():
+            self._pill(p, cid, x, y, tilt)
         for cid, ((x, y), rad, label) in ROUND.items():
             self._circle(p, cid, x, y, rad, label, TEXT)
         for cid, (x, y) in STICKS.items():
@@ -252,8 +258,28 @@ class ControllerView(QWidget):
         p.drawRoundedRect(r, radius, radius)
         self._label(p, r, label, TEXT, cid, 11)
 
-    def _circle(self, p, cid, x, y, rad, label, colour) -> None:
-        self._style(p, cid)
+    def _pill(self, p, cid, x, y, tilt) -> None:
+        p.save()
+        p.translate(x, y)
+        p.rotate(tilt)
+        self._style(p, cid, QColor("#16181c"))
+        p.drawRoundedRect(QRectF(-9, -17, 18, 34), 9, 9)
+        ink = self._ink(cid)
+        if cid == "VIEW":  # two overlapping squares
+            p.setPen(QPen(ink, 1.6))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(-4.5, -5, 6, 5))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(ink)
+            p.drawRect(QRectF(-1.5, -2, 6, 5))
+        else:  # three lines
+            p.setPen(QPen(ink, 1.6))
+            for dy in (-3.5, 0, 3.5):
+                p.drawLine(QPointF(-4, dy), QPointF(4, dy))
+        p.restore()
+
+    def _circle(self, p, cid, x, y, rad, label, colour, fill: QColor = PART) -> None:
+        self._style(p, cid, fill)
         p.drawEllipse(QPointF(x, y), rad, rad)
         self._label(p, QRectF(x - rad, y - rad, 2 * rad, 2 * rad), label, colour, cid, rad * 0.55)
 
@@ -272,6 +298,9 @@ class ControllerView(QWidget):
     def _stick(self, p, cid, x, y) -> None:
         self._style(p, cid, QColor("#24272d"))
         p.drawEllipse(QPointF(x, y), STICK_R, STICK_R)
+        p.setPen(QPen(STICK_RING, 4))  # the orange ring round each stick
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(x, y), STICK_R - 12, STICK_R - 12)
         dx, dy = self.sticks.get(cid, (0.0, 0.0))
         cap = QPointF(x + dx * STICK_R * 0.55, y + dy * STICK_R * 0.55)
         p.setPen(QPen(PART_EDGE, 2))
@@ -290,6 +319,9 @@ class ControllerView(QWidget):
 
     def _dpad(self, p) -> None:
         cx, cy = DPAD
+        p.setPen(QPen(QColor("#15171b"), 3))  # the round recess the d-pad sits in
+        p.setBrush(QColor("#2a2e35"))
+        p.drawEllipse(QPointF(cx, cy), 60, 60)
         for cid, (ax, ay) in DPAD_ARMS.items():
             if ax:
                 r = QRectF(cx + (6 if ax > 0 else -42), cy - 15, 36, 30)
