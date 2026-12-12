@@ -22,9 +22,20 @@ def is_scuf_gamepad(dev: evdev.InputDevice) -> bool:
     return E.EV_ABS in caps and E.BTN_SOUTH in caps.get(E.EV_KEY, [])
 
 
-def find_gamepad() -> evdev.InputDevice | None:
-    """The receiver's gamepad interface, or None while the controller is off."""
+def _hid_of_event(path: str) -> str:
+    """The HID device an /dev/input/eventN node belongs to (eventN -> inputM -> HID)."""
+    return os.path.realpath(f"/sys/class/input/{os.path.basename(path)}/device/device")
+
+
+def find_gamepad(hidraw_node: str | None = None) -> evdev.InputDevice | None:
+    """The kernel's own gamepad for the controller, or None while it's off. Given the
+    hidraw node Buff reads, only the gamepad on that same device counts, so a receiver
+    and a cabled controller plugged in together can't get mixed up."""
+    want = (os.path.realpath(f"/sys/class/hidraw/{os.path.basename(hidraw_node)}/device")
+            if hidraw_node else None)
     for path in evdev.list_devices():
+        if want and _hid_of_event(path) != want:
+            continue
         try:
             dev = evdev.InputDevice(path)
         except OSError:

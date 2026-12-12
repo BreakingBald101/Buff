@@ -244,3 +244,13 @@ def test_keyboard_presses_and_releases():
     assert ui.events[:2] == [(E.EV_KEY, E.KEY_R, 1), (E.EV_KEY, E.KEY_F, 1)]
     assert sorted(ui.events[2:]) == [(E.EV_KEY, E.KEY_R, 0), (E.EV_KEY, E.KEY_F, 0)]
     assert ui.syns == 3
+
+
+def test_driver_explains_a_missing_uinput_permission(monkeypatch, caplog):
+    from buff import driver
+
+    def refuse(_mixer):
+        raise PermissionError(13, "Permission denied", "/dev/uinput")
+    monkeypatch.setattr(driver, "make_devices", refuse)
+    assert driver.main() == 1
+    assert "run install.sh" in caplog.text

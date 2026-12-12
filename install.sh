@@ -20,8 +20,19 @@ if [[ $EUID -eq 0 ]]; then
 fi
 
 PY="$(command -v python3 || true)"
-if [[ -z "$PY" ]] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-    echo "Buff needs Python 3.11 or newer (python3)."
+if [[ -z "$PY" ]] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+    echo "Buff needs Python 3.10 or newer (python3)."
+    exit 1
+fi
+if ! "$PY" -c 'import tomllib' 2>/dev/null && ! "$PY" -c 'import tomli' 2>/dev/null; then
+    echo "On Python 3.10 Buff also needs tomli:  sudo apt install python3-tomli"
+    exit 1
+fi
+
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Buff's driver runs as a systemd user service, and 'systemctl --user' isn't working"
+    echo "here. Run the installer from your desktop session (not over ssh or with sudo), on a"
+    echo "system that uses systemd."
     exit 1
 fi
 
@@ -29,15 +40,35 @@ hint() {
     echo "  Fedora / Nobara:  sudo dnf install python3-evdev python3-pyside6"
     echo "  Debian / Ubuntu:  sudo apt install python3-evdev python3-pyside6.qtwidgets"
     echo "  Arch:             sudo pacman -S python-evdev pyside6"
+    echo "  Anything else:    pip install --user evdev PySide6"
 }
 if ! "$PY" -c 'import evdev' 2>/dev/null; then
     echo "Buff needs python-evdev, which isn't installed. For example:"
     hint
     exit 1
 fi
-if ! "$PY" -c 'import PySide6' 2>/dev/null; then
-    echo "Note: PySide6 isn't installed, so the Buff app won't open (the driver still works):"
+# The app needs PySide6. Some distros (Ubuntu, Mint, Pop!_OS) don't package it, so Buff
+# can fetch it into a folder of its own, next to the system's Python, touching nothing else.
+APP_PY="$PY"
+APP_ENV="$DATA/buff-app-env"
+if [[ -x "$APP_ENV/bin/python" ]] && "$APP_ENV/bin/python" -c 'import PySide6' 2>/dev/null; then
+    APP_PY="$APP_ENV/bin/python"
+elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
+    echo "The Buff app needs PySide6, which isn't installed. (The driver works without it.)"
+    echo "If your distro packages it, install that instead and run this again:"
     hint
+    echo
+    read -r -p "Or download PySide6 into Buff's own folder now (about 250 MB)? [y/N] " yn
+    if [[ "$yn" =~ ^[Yy] ]]; then
+        if ! "$PY" -m venv --system-site-packages "$APP_ENV"; then
+            echo "Couldn't make the folder. On Debian/Ubuntu first run:  sudo apt install python3-venv"
+            exit 1
+        fi
+        "$APP_ENV/bin/python" -m pip install --quiet --disable-pip-version-check PySide6
+        APP_PY="$APP_ENV/bin/python"
+    else
+        echo "Skipping the app. The driver still installs; run this again any time to add it."
+    fi
 fi
 
 echo "1/4  Permission rule (needs your password)"
@@ -64,7 +95,7 @@ echo "3/4  App launcher"
 mkdir -p "$BIN" "$DATA/applications"
 cat > "$BIN/buff-setup" <<LAUNCH
 #!/bin/sh
-PYTHONPATH="$PYPATH" exec "$PY" -m buff.ui "\$@"
+PYTHONPATH="$PYPATH" exec "$APP_PY" -m buff.ui "\$@"
 LAUNCH
 chmod +x "$BIN/buff-setup"
 ln -sf buff-setup "$BIN/buff"
@@ -99,8 +130,23 @@ WantedBy=default.target
 UNIT
 systemctl --user daemon-reload
 systemctl --user enable buff.service >/dev/null 2>&1
-systemctl --user restart buff.service
+# Stop then start (not restart): a restart deliberately keeps the old virtual pad, and
+# after an update the pad should be made fresh. Games running now lose it for a moment.
+systemctl --user stop buff.service 2>/dev/null || true
+systemctl --user start buff.service
+sleep 1
+if ! systemctl --user is-active --quiet buff.service; then
+    echo
+    echo "The driver didn't start. Its log says:"
+    journalctl --user -u buff.service -n 8 --no-pager -o cat || true
+    exit 1
+fi
 
 echo
 echo "Done. Buff's driver is running. Open the app with:  buff  (or 'Buff' in your menu)"
+case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) echo "(The 'buff' command is in $BIN, which isn't on your PATH yet: use the menu"
+       echo " entry, or log out and back in. Most systems add that folder at login.)" ;;
+esac
 echo "Switch the controller on (wireless or cable) and it is picked up automatically."

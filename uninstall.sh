@@ -7,7 +7,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
 systemctl --user disable --now buff.service 2>/dev/null || true
 rm -f "$CONF/systemd/user/buff.service"
 systemctl --user daemon-reload
-rm -rf "$DATA/buff"
+rm -rf "$DATA/buff" "$DATA/buff-app-env"
 rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$DATA/applications/buff.desktop"
 if [[ -f /etc/udev/rules.d/70-buff.rules ]]; then
     echo "Removing the permission rule (needs your password)"

@@ -63,8 +63,11 @@ TARGET_NAMES = [
 
 
 def systemctl(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True,
-                          check=False)
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True,
+                              check=False, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:  # no systemd here, or it's stuck
+        return subprocess.CompletedProcess(args, 1, "", f"systemctl unavailable: {e}")
 
 
 def driver_active() -> bool:
@@ -72,7 +75,8 @@ def driver_active() -> bool:
 
 
 def driver_installed() -> bool:
-    return "could not be found" not in systemctl("status", SERVICE).stderr
+    # LoadState is a fixed keyword ("loaded" / "not-found"), whatever the system language.
+    return systemctl("show", "-p", "LoadState", "--value", SERVICE).stdout.strip() == "loaded"
 
 
 class TestPage(QWidget):

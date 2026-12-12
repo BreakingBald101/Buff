@@ -45,16 +45,23 @@ mode for battery life.
 
 ## Install
 
-You need Python 3.11+, `python-evdev`, and PySide6 for the app:
+You need a Linux system with systemd (nearly all desktops), Python 3.10 or newer,
+`python-evdev`, and PySide6 for the app:
 
 ```sh
 # Fedora / Nobara
 sudo dnf install python3-evdev python3-pyside6
-# Debian / Ubuntu
+# Debian 13+
 sudo apt install python3-evdev python3-pyside6.qtwidgets
-# Arch
+# Ubuntu 24.04, Linux Mint 22, Pop!_OS 24.04 (no PySide6 package: the installer offers to fetch it)
+sudo apt install python3-evdev python3-venv
+# Ubuntu 22.04, Linux Mint 21, Pop!_OS 22.04 (likewise, plus tomli for Python 3.10)
+sudo apt install python3-evdev python3-venv python3-tomli
+# Arch, CachyOS, EndeavourOS
 sudo pacman -S python-evdev pyside6
 ```
+
+Tested on Fedora 43, Nobara, Debian 13, Ubuntu 22.04 and 24.04, and Arch.
 
 Then, from this folder, as your normal user:
 
@@ -85,6 +92,24 @@ by hand.
 Game") isn't in those files, but while it's running it's offered at the top of the list.
 
 To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
+
+To update: get the new version (`git pull`) and run `./install.sh` again. Your settings
+and profiles are kept.
+
+## Troubleshooting
+
+- **The app says the controller is off, but it's on.** Check the cable or receiver is
+  plugged in, then run `./install.sh` again and log out and back in: the permission rule
+  only applies to new logins on some systems.
+- **No rumble.** See *No rumble? Eco mode* above. The driver's log
+  (`journalctl --user -u buff`) shows a line each time a game starts rumble, which tells
+  you whether the game is sending any.
+- **Steam shows an extra controller or input stops after restarting Buff by hand.**
+  Steam keeps its own copy of every pad. Quit Steam fully (Steam menu > Exit) and start it
+  again. Buff's own restarts keep the same pad, so this only follows a stop and start.
+- **Something else.** Open an issue with the output of
+  `journalctl --user -u buff -n 50` and, from the app's Advanced tab, a hidden-button
+  recording.
 
 ## Commands
 

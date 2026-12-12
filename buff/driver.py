@@ -90,7 +90,7 @@ class Session:
                 self.commands = control.Commands(cmd_node, control.LINK[self.kind])
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
-        self.hidden = device.find_gamepad()
+        self.hidden = device.find_gamepad(hidraw) or device.find_gamepad()
         if self.hidden:
             try:
                 self.hidden.grab()  # games stop seeing the half-decoded pad
@@ -179,7 +179,13 @@ def main() -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.append(True))
     mixer = Mixer()
-    pad, kbd, held = make_devices(mixer)
+    try:
+        pad, kbd, held = make_devices(mixer)
+    except Exception as e:  # noqa: BLE001 - say what to do instead of a traceback
+        log.error("can't create the virtual Xbox pad (%s). This account needs write access "
+                  "to /dev/uinput: run install.sh, then log out and back in. If /dev/uinput "
+                  "doesn't exist, load the module with:  sudo modprobe uinput", e)
+        return 1
     appid = profiles.running_appid()
     path = profiles.active(appid)
     cfg = load_config(path)
@@ -192,6 +198,7 @@ def main() -> int:
     next_look = 0.0
     next_check = 0.0
     waiting_said = False
+    denied = 0
     sdnotify.notify("READY=1")
     try:
         while not stopping:
@@ -227,11 +234,20 @@ def main() -> int:
                 else:
                     try:
                         session = Session(node, pad, cfg, kbd)
+                    except PermissionError as e:
+                        # Normal for a second after the controller appears, while the
+                        # permission rule is applied; only worth a word if it lasts.
+                        denied += 1
+                        if denied == 5:
+                            log.warning("still can't open %s (%s): is the permission rule "
+                                        "installed? Run install.sh, or see the README", node, e)
+                        next_look = now + 1
                     except OSError as e:
                         log.warning("couldn't open %s: %s", node, e)
                         next_look = now + 2
                     else:
                         waiting_said = False
+                        denied = 0
                         log.info("controller connected, %s (%s)%s", session.kind, node,
                                  "" if session.hidden else " - its own gamepad is NOT hidden")
                         session.check_eco()

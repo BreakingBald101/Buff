@@ -7,7 +7,10 @@ and the defaults change nothing: the pad behaves exactly like the hardware.
 from __future__ import annotations
 
 import math
-import tomllib
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # Python 3.10 (Ubuntu 22.04, Mint 21): the same thing, packaged
+    import tomli as tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
