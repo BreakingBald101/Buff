@@ -108,6 +108,27 @@ Exec=$BIN/buff-setup
 Icon=input-gaming
 Categories=Game;Settings;
 DESKTOP
+# The tray icon (battery, quick profile switch), started at every login.
+cat > "$BIN/buff-tray" <<LAUNCH
+#!/bin/sh
+PYTHONPATH="$PYPATH" exec "$APP_PY" -m buff.tray "\$@"
+LAUNCH
+chmod +x "$BIN/buff-tray"
+if "$APP_PY" -c 'import PySide6' 2>/dev/null; then
+    mkdir -p "$CONF/autostart"
+    cat > "$CONF/autostart/buff-tray.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Buff tray icon
+Comment=SCUF controller battery and quick profile switch
+Exec=$BIN/buff-tray
+Icon=input-gaming
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+DESKTOP
+    pkill -f "python.* -m buff.tray" 2>/dev/null || true
+    (setsid "$BIN/buff-tray" >/dev/null 2>&1 &)
+fi
 
 echo "4/4  Driver service (starts now and at every login)"
 mkdir -p "$UNITS"

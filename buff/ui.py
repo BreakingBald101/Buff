@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import device, profiles, report, tuning
+from buff import device, profiles, report, status, tuning
 from buff import control, rumble
 from buff.view import ControllerView
 
@@ -68,6 +68,26 @@ def systemctl(*args: str) -> subprocess.CompletedProcess:
                               check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:  # no systemd here, or it's stuck
         return subprocess.CompletedProcess(args, 1, "", f"systemctl unavailable: {e}")
+
+
+def battery_text(note: dict) -> str:
+    """'95%', '95%, charging', or '' when unknown."""
+    level = note.get("battery")
+    if level is None:
+        return ""
+    state = {status.CHARGING: ", charging", status.FULL: ", charged"}.get(note.get("charging"), "")
+    return f"{level}%{state}"
+
+
+def controller_summary(note: dict) -> str:
+    if not note.get("connected"):
+        return " · controller off"
+    text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
+    if battery_text(note):
+        text += f" · battery {battery_text(note)}"
+    if note.get("profile"):
+        text += f" · profile: {note.get('profile_name')}"
+    return text
 
 
 def driver_active() -> bool:
@@ -612,6 +632,7 @@ class MainWindow(QMainWindow):
         on = driver_active()
         self.driver_label.setText(
             "<span style='color:#66bb6a'>●</span> Driver running: games see a standard Xbox pad"
+            + controller_summary(status.read())
             if on else "<span style='color:#8b949e'>●</span> Driver stopped: games see the "
             "controller as Linux does")
         self.driver_button.setText("Stop driver" if on else "Start driver")

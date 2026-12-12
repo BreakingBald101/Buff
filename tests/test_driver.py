@@ -254,3 +254,46 @@ def test_driver_explains_a_missing_uinput_permission(monkeypatch, caplog):
     monkeypatch.setattr(driver, "make_devices", refuse)
     assert driver.main() == 1
     assert "run install.sh" in caplog.text
+
+
+def test_battery_warnings_once_each_and_reset_by_charging():
+    from buff.status import battery_warning
+    msg, w = battery_warning(40, False, None)
+    assert msg is None and w is None
+    msg, w = battery_warning(15, False, w)
+    assert "15%" in msg and w == 15
+    msg, w = battery_warning(12, False, w)
+    assert msg is None  # already warned at 15
+    msg, w = battery_warning(5, False, w)
+    assert "Plug it in" in msg and w == 5
+    msg, w = battery_warning(5, True, w)
+    assert msg is None and w is None  # charging resets
+
+
+def test_status_note_and_choice(tmp_path):
+    from buff import status
+    status.write({"battery": 80}, tmp_path / "s.json")
+    assert status.read(tmp_path / "s.json") == {"battery": 80}
+    assert status.read(tmp_path / "missing.json") == {}
+    c = tmp_path / "choice"
+    assert status.choice(c) == status.AUTO
+    status.choose("1091500", c)
+    assert status.choice(c) == "1091500"
+    status.choose(status.AUTO, c)
+    assert not c.exists()
+
+
+def test_a_hand_picked_profile_wins(tmp_path, monkeypatch):
+    from buff import driver, profiles, status
+    monkeypatch.setattr(profiles, "PROFILES_DIR", tmp_path)
+    monkeypatch.setattr(status, "CHOICE_PATH", tmp_path / "choice")
+    profiles.save(tuning.Config(), "39150", "Far Cry 4", tmp_path)
+    monkeypatch.setattr(profiles, "path_for", lambda a, folder=tmp_path: folder / f"{a}.toml")
+    monkeypatch.setattr(profiles, "active", lambda a, folder=tmp_path, default=tuning.CONFIG_PATH:
+                        (folder / f"{a}.toml") if a and (folder / f"{a}.toml").exists() else default)
+    monkeypatch.setattr(status, "choice", lambda path=None: "39150")
+    assert driver.chosen_path("1091500") == tmp_path / "39150.toml"
+    monkeypatch.setattr(status, "choice", lambda path=None: status.DEFAULT)
+    assert driver.chosen_path("39150") == tuning.CONFIG_PATH
+    monkeypatch.setattr(status, "choice", lambda path=None: status.AUTO)
+    assert driver.chosen_path("39150") == tmp_path / "39150.toml"

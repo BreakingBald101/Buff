@@ -17,7 +17,7 @@ import signal
 import sys
 import time
 
-from buff import control, device, profiles, report, sdnotify, tuning
+from buff import control, device, profiles, report, sdnotify, status, tuning
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
 
@@ -52,6 +52,17 @@ def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, bool]:
         if held:
             sdnotify.store_fd(kbd.fd, "kbd")
     return pad, kbd, held
+
+
+def chosen_path(appid: str | None) -> Path:
+    """The settings to use: a profile picked by hand (tray or controller), else the
+    running game's profile, else the default."""
+    pick = status.choice()
+    if pick == status.DEFAULT:
+        return tuning.CONFIG_PATH
+    if pick != status.AUTO and profiles.path_for(pick).exists():
+        return profiles.path_for(pick)
+    return profiles.active(appid)
 
 
 def config_stamp(path: Path) -> tuple[str, float]:
@@ -101,6 +112,29 @@ class Session:
                 self.hidden = None
         self.g5_down = False
         self.last = b""
+        self.battery: int | None = None
+        self.charge = 0
+        self.warned: int | None = None
+        self.next_battery = 0.0
+
+    def poll_battery(self, now: float) -> bool:
+        """Read the battery once a minute; True if it changed. Warns when it runs low."""
+        if not self.commands or now < self.next_battery:
+            return False
+        self.next_battery = now + 60
+        try:
+            level, charge = self.commands.battery()
+        except (OSError, control.CommandError) as e:
+            log.debug("battery read failed: %s", e)
+            return False
+        changed = (level, charge) != (self.battery, self.charge)
+        self.battery, self.charge = level, charge
+        message, self.warned = status.battery_warning(
+            level, charge in (status.CHARGING, status.FULL) or self.kind == "wired", self.warned)
+        if message:
+            log.info(message)
+            status.notify("Buff: controller battery low", message, urgent=level <= 5)
+        return changed
 
     def check_eco(self) -> None:
         """Eco mode silences the motors; switch it off if the settings say so."""
@@ -187,8 +221,10 @@ def main() -> int:
                   "doesn't exist, load the module with:  sudo modprobe uinput", e)
         return 1
     appid = profiles.running_appid()
-    path = profiles.active(appid)
+    path = chosen_path(appid)
     cfg = load_config(path)
+    shown: dict = {}
+    next_note = 0.0
     stamp = config_stamp(path)
     next_game = 0.0
     mixer.gain, mixer.min_ms = cfg.rumble, cfg.min_ms
@@ -206,8 +242,8 @@ def main() -> int:
             if now >= next_game or not path.exists():  # profile game started/quit/deleted?
                 next_game = now + 2
                 appid = profiles.running_appid()
-                if profiles.active(appid) != path:
-                    path = profiles.active(appid)
+                if chosen_path(appid) != path:
+                    path = chosen_path(appid)
                     stamp = None
                     if path == tuning.CONFIG_PATH:
                         log.info("back to the normal settings")
@@ -251,6 +287,27 @@ def main() -> int:
                         log.info("controller connected, %s (%s)%s", session.kind, node,
                                  "" if session.hidden else " - its own gamepad is NOT hidden")
                         session.check_eco()
+            if session:
+                session.poll_battery(now)
+            if now >= next_note:  # tell the app and tray what changed
+                next_note = now + 1
+                note = {
+                    "connected": session is not None,
+                    "connection": session.kind if session else None,
+                    "battery": session.battery if session else None,
+                    "charging": session.charge if session else None,
+                    "profile": None if path == tuning.CONFIG_PATH else path.stem,
+                    "profile_name": ("All games (default)" if path == tuning.CONFIG_PATH else
+                                     profiles.profiles().get(path.stem, path.stem)),
+                    "choice": status.choice(),
+                    "game": appid,
+                }
+                if note != shown:
+                    shown = note
+                    try:
+                        status.write(note)
+                    except OSError as e:
+                        log.debug("couldn't write the status note: %s", e)
             fds = [pad.fd] + ([session.fd] if session else [])
             ready, _, _ = select.select(fds, [], [], 0.05)
             if pad.fd in ready:
@@ -289,6 +346,7 @@ def main() -> int:
         else:
             pad.close()
             kbd.close()
+        status.clear()
         log.info("stopped")
     return 0
 

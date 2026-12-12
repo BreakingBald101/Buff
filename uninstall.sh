@@ -8,7 +8,9 @@ systemctl --user disable --now buff.service 2>/dev/null || true
 rm -f "$CONF/systemd/user/buff.service"
 systemctl --user daemon-reload
 rm -rf "$DATA/buff" "$DATA/buff-app-env"
-rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$DATA/applications/buff.desktop"
+pkill -f "python.* -m buff.tray" 2>/dev/null || true
+rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$HOME/.local/bin/buff-tray" \
+      "$DATA/applications/buff.desktop" "$CONF/autostart/buff-tray.desktop"
 if [[ -f /etc/udev/rules.d/70-buff.rules ]]; then
     echo "Removing the permission rule (needs your password)"
     sudo rm -f /etc/udev/rules.d/70-buff.rules

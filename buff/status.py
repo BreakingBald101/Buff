@@ -1,0 +1,92 @@
+"""What the driver knows right now, shared with the app and the tray icon.
+
+The driver is the only thing that talks to the controller. It writes a small JSON note to
+$XDG_RUNTIME_DIR/buff-status.json whenever something changes (battery, charging,
+connection, which profile is in use), and the app and tray read it. The note disappears
+with the login session, and it's deleted when the driver stops.
+
+It also carries requests the other way: $XDG_RUNTIME_DIR/buff-choice holds a profile the
+person picked by hand (from the tray or the controller), which overrides spotting the game.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/buff-{os.getuid()}")
+STATUS_PATH = RUNTIME / "buff-status.json"
+CHOICE_PATH = RUNTIME / "buff-choice"
+
+AUTO = "auto"  # no choice: follow the running game
+DEFAULT = "default"  # the all-games settings, even while a profiled game runs
+
+# Charging state, property 0x10 (Corsair's convention).
+CHARGING, ON_BATTERY, FULL = 1, 2, 3
+
+
+def write(data: dict, path: Path = STATUS_PATH) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)  # readers never see half a file
+
+
+def read(path: Path = STATUS_PATH) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def clear(path: Path = STATUS_PATH) -> None:
+    path.unlink(missing_ok=True)
+
+
+def choice(path: Path = CHOICE_PATH) -> str:
+    """AUTO, DEFAULT, or a profile's Steam app id."""
+    try:
+        value = path.read_text().strip()
+    except OSError:
+        return AUTO
+    return value or AUTO
+
+
+def choose(value: str, path: Path = CHOICE_PATH) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if value == AUTO:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(value)
+
+
+def notify(title: str, body: str, urgent: bool = False) -> None:
+    """A desktop notification, if the desktop offers them. Never raises."""
+    try:
+        if shutil.which("notify-send"):
+            subprocess.run(["notify-send", "--app-name=Buff", "--icon=input-gaming",
+                            f"--urgency={'critical' if urgent else 'normal'}", title, body],
+                           timeout=5, check=False, capture_output=True)
+        elif shutil.which("gdbus"):
+            subprocess.run(["gdbus", "call", "--session", "--dest=org.freedesktop.Notifications",
+                            "--object-path=/org/freedesktop/Notifications",
+                            "--method=org.freedesktop.Notifications.Notify", "Buff", "0",
+                            "input-gaming", title, body, "[]", "{}", "8000"],
+                           timeout=5, check=False, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def battery_warning(level: int, charging: bool, warned: int | None) -> tuple[str | None, int | None]:
+    """Whether to warn now: returns (message or None, the new 'already warned at' mark).
+    Warns once at 15% and again at 5%; charging resets it."""
+    if charging:
+        return None, None
+    for mark in (5, 15):
+        if level <= mark and (warned is None or warned > mark):
+            return (f"Controller battery at {level}%. "
+                    + ("Plug it in now." if mark == 5 else "Time to charge it soon.")), mark
+    return None, warned
