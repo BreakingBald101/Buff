@@ -9,6 +9,7 @@ Stop it and everything goes back to how it was.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import logging
 import os
 import select
@@ -16,8 +17,8 @@ import signal
 import sys
 import time
 
-from buff import control, device, report, sdnotify, tuning
-from buff.pad import VirtualPad
+from buff import control, device, profiles, report, sdnotify, tuning
+from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
 
 log = logging.getLogger("buff")
@@ -26,35 +27,42 @@ log = logging.getLogger("buff")
 EFFECTS_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-effects.json")
 
 
-def make_pad(mixer: Mixer) -> tuple[VirtualPad, bool]:
-    """The virtual pad: the one systemd kept for us across a restart, or a new one.
-    The second value says whether systemd is holding it for future restarts."""
-    kept = sdnotify.stored_fds().get("pad")
-    if kept is not None:
-        pad = VirtualPad.adopt(kept)
+def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, bool]:
+    """The virtual pad and keyboard: the ones systemd kept for us across a restart, or new
+    ones. The last value says whether systemd is holding them for future restarts."""
+    kept = sdnotify.stored_fds()
+    if "pad" in kept:
+        pad = VirtualPad.adopt(kept["pad"])
         try:
             with open(EFFECTS_PATH) as f:
                 mixer.restore(json.load(f))
         except (OSError, ValueError, TypeError):
             pass
         log.info("kept the same virtual Xbox pad across the restart")
-        return pad, True
-    pad = VirtualPad()
-    held = sdnotify.store_fd(pad.fd, "pad")
-    log.info("virtual Xbox pad ready%s", "" if held else " (not under systemd: a restart "
-                                                      "will replace it)")
-    return pad, held
+        held = True
+    else:
+        pad = VirtualPad()
+        held = sdnotify.store_fd(pad.fd, "pad")
+        log.info("virtual Xbox pad ready%s", "" if held else " (not under systemd: a restart "
+                                                          "will replace it)")
+    if "kbd" in kept:
+        kbd = VirtualKeyboard.adopt(kept["kbd"])
+    else:
+        kbd = VirtualKeyboard()
+        if held:
+            sdnotify.store_fd(kbd.fd, "kbd")
+    return pad, kbd, held
 
 
-def config_stamp() -> float:
+def config_stamp(path: Path) -> tuple[str, float]:
     try:
-        return tuning.CONFIG_PATH.stat().st_mtime
+        return str(path), path.stat().st_mtime
     except OSError:
-        return 0.0
+        return str(path), 0.0
 
 
-def load_config() -> tuning.Config:
-    cfg = tuning.load()
+def load_config(path: Path = tuning.CONFIG_PATH) -> tuning.Config:
+    cfg = tuning.load(path)
     for p in cfg.problems:
         log.warning("settings: %s", p)
     return cfg
@@ -63,11 +71,12 @@ def load_config() -> tuning.Config:
 class Session:
     """One connection to the controller: from switch-on (or plug-in) to switch-off."""
 
-    def __init__(self, hidraw: str, pad: VirtualPad, cfg: tuning.Config):
+    def __init__(self, hidraw: str, pad: VirtualPad, cfg: tuning.Config,
+                 kbd: VirtualKeyboard | None = None):
         self.node = hidraw
         self.kind = device.connection(hidraw)
         self.fd = os.open(hidraw, os.O_RDONLY | os.O_NONBLOCK)
-        self.pad, self.cfg = pad, cfg
+        self.pad, self.cfg, self.kbd = pad, cfg, kbd
         self.decopier = report.Decopier()
         self.motors: Motors | None = None
         try:
@@ -115,8 +124,11 @@ class Session:
         st = self.decopier.apply(st)
         lx, ly = tuning.stick(st.lx, st.ly, self.cfg)
         rx, ry = tuning.stick(st.rx, st.ry, self.cfg)
+        outs = tuning.outputs(st.pressed, self.cfg)
         self.pad.show(lx, ly, rx, ry, tuning.trigger(st.lt, self.cfg),
-                      tuning.trigger(st.rt, self.cfg), tuning.outputs(st.pressed, self.cfg))
+                      tuning.trigger(st.rt, self.cfg), outs)
+        if self.kbd:
+            self.kbd.show({c for c in map(tuning.key_code, outs) if c is not None})
 
     def read(self) -> None:
         """Handle the newest message waiting (OSError means the controller went away)."""
@@ -143,6 +155,8 @@ class Session:
 
     def close(self) -> None:
         self.pad.neutral()
+        if self.kbd:
+            self.kbd.release_all()
         if self.motors:
             self.motors.close()
         if self.commands:
@@ -165,9 +179,12 @@ def main() -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.append(True))
     mixer = Mixer()
-    pad, held = make_pad(mixer)
-    cfg = load_config()
-    stamp = config_stamp()
+    pad, kbd, held = make_devices(mixer)
+    appid = profiles.running_appid()
+    path = profiles.active(appid)
+    cfg = load_config(path)
+    stamp = config_stamp(path)
+    next_game = 0.0
     mixer.gain, mixer.min_ms = cfg.rumble, cfg.min_ms
     session: Session | None = None
     rumbling = False
@@ -179,11 +196,22 @@ def main() -> int:
     try:
         while not stopping:
             now = time.monotonic()
+            if now >= next_game or not path.exists():  # profile game started/quit/deleted?
+                next_game = now + 2
+                appid = profiles.running_appid()
+                if profiles.active(appid) != path:
+                    path = profiles.active(appid)
+                    stamp = None
+                    if path == tuning.CONFIG_PATH:
+                        log.info("back to the normal settings")
+                    else:
+                        log.info("%s started: using its profile",
+                                 profiles.profiles().get(appid, f"game {appid}"))
             if now >= next_check:  # settings changed?
                 next_check = now + 1
-                if config_stamp() != stamp:
-                    stamp = config_stamp()
-                    cfg = load_config()
+                if config_stamp(path) != stamp:
+                    stamp = config_stamp(path)
+                    cfg = load_config(path)
                     mixer.gain, mixer.min_ms = cfg.rumble, cfg.min_ms
                     if session:
                         session.cfg = cfg
@@ -198,7 +226,7 @@ def main() -> int:
                         waiting_said = True
                 else:
                     try:
-                        session = Session(node, pad, cfg)
+                        session = Session(node, pad, cfg, kbd)
                     except OSError as e:
                         log.warning("couldn't open %s: %s", node, e)
                         next_look = now + 2
@@ -236,6 +264,7 @@ def main() -> int:
         if held:
             # systemd keeps the pad open: a restart takes it back, a real stop removes it.
             pad.neutral()
+            kbd.release_all()
             try:
                 with open(EFFECTS_PATH, "w") as f:
                     json.dump(mixer.dump(), f)
@@ -243,6 +272,7 @@ def main() -> int:
                 pass
         else:
             pad.close()
+            kbd.close()
         log.info("stopped")
     return 0
 

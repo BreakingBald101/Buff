@@ -18,6 +18,23 @@ CONFIG_PATH = CONFIG_DIR / "config.toml"
 # What a button can be set to do on the virtual Xbox pad.
 TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
            "DUP", "DDOWN", "DLEFT", "DRIGHT", "LT", "RT", "none"}
+KEY_PREFIX = "key:"  # e.g. "key:R", "key:LEFTSHIFT", "key:F5": a keyboard key
+
+
+def key_code(target: str) -> int | None:
+    """The Linux key code for a "key:NAME" target, or None if it isn't one."""
+    if not target.startswith(KEY_PREFIX):
+        return None
+    from evdev import ecodes  # only needed for keyboard targets
+
+    code = ecodes.ecodes.get("KEY_" + target[len(KEY_PREFIX):].upper())
+    return code if isinstance(code, int) else None
+
+
+def is_target(target: str) -> bool:
+    return target in TARGETS or key_code(target) is not None
+
+
 STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
@@ -41,8 +58,9 @@ strength = 1.0       # 0-5: scale games' rumble (0 = off, 2 = twice as strong; f
 min_ms = 0           # 0-300: stretch shorter rumbles to this many milliseconds (motors need spin-up time)
 keep_eco_off = true  # eco mode silences rumble; G5 toggles it. true = Buff switches it back off
 
-# What each extra button does on the virtual Xbox pad. Choices:
-# A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
+# What each extra button does. Choices: a pad button
+#   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
+# or a keyboard key, written "key:" plus its Linux name: "key:R", "key:LEFTSHIFT", "key:F5"
 [buttons]
 PADDLE_L1 = "none"
 PADDLE_L2 = "none"
@@ -83,6 +101,8 @@ def _num(section: dict, key: str, default: float, lo: float, hi: float, problems
 
 def load(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
+        if path.parent.name == "profiles":  # a profile that has gone: never recreate it blank
+            return Config()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(DEFAULT_TEXT)
     try:
@@ -110,7 +130,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
     for name, target in b.items():
         if name not in EXTRA_BUTTONS and name not in STANDARD:
             c.problems.append(f"buttons: unknown button {name!r}")
-        elif target not in TARGETS:
+        elif not isinstance(target, str) or not is_target(target):
             c.problems.append(f"buttons: {name} = {target!r} isn't a choice; ignoring it")
         else:
             c.buttons[name] = target

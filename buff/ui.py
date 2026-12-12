@@ -16,11 +16,15 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -31,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import device, report, tuning
+from buff import device, profiles, report, tuning
 from buff import control, rumble
 from buff.view import ControllerView
 
@@ -148,6 +152,96 @@ class TestPage(QWidget):
         self.view.pressed = set()
 
 
+class GameDialog(QDialog):
+    """Pick an installed Steam game to make a profile for."""
+
+    def __init__(self, taken: set[str], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("New game profile")
+        self.choice: tuple[str, str] | None = None
+        running = profiles.running_appid()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search your games")
+        self.list = QListWidget()
+        games = profiles.steam_games()
+        if running and running not in games:  # e.g. a non-Steam game added to Steam
+            games = {running: f"The game running now (Steam id {running})", **games}
+        for appid, name in games.items():
+            if appid in taken:
+                continue
+            item = QListWidgetItem(name + ("   ▶ running now" if appid == running else ""))
+            item.setData(Qt.ItemDataRole.UserRole, (appid, name))
+            self.list.addItem(item)
+            if appid == running:
+                self.list.setCurrentItem(item)
+        self.search.textChanged.connect(self.filter)
+        self.list.itemDoubleClicked.connect(lambda _i: self.pick())
+        ok = QPushButton("Make profile")
+        ok.setObjectName("primary")
+        ok.clicked.connect(self.pick)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        col = QVBoxLayout(self)
+        col.addWidget(QLabel("Which game? The new profile starts as a copy of the settings "
+                             "on screen."))
+        col.addWidget(self.search)
+        col.addWidget(self.list, 1)
+        col.addLayout(row)
+        self.resize(460, 520)
+
+    def filter(self, text: str) -> None:
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            item.setHidden(text.lower() not in item.text().lower())
+
+    def pick(self) -> None:
+        item = self.list.currentItem()
+        if item and not item.isHidden():
+            self.choice = item.data(Qt.ItemDataRole.UserRole)
+            self.accept()
+
+
+KEY_PICK = "__pick_key__"
+
+
+def key_label(target: str) -> str:
+    return "Key: " + target[len(tuning.KEY_PREFIX):].replace("LEFT", "Left ").replace(
+        "RIGHT", "Right ").title()
+
+
+class KeyDialog(QDialog):
+    """Asks for one key press and remembers it as a "key:NAME" target."""
+
+    def __init__(self, button: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Choose a key")
+        self.target: str | None = None
+        text = QLabel(f"Press the key that <b>{button}</b> should press.<br>"
+                      "Any key works, Esc included.")
+        text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cancel = QPushButton("Cancel")
+        cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        cancel.clicked.connect(self.reject)
+        col = QVBoxLayout(self)
+        col.addWidget(text)
+        col.addWidget(cancel)
+        self.resize(380, 140)
+
+    def keyPressEvent(self, event) -> None:  # every key, Esc too, is a choice here
+        from evdev import ecodes
+
+        name = ecodes.KEY.get(event.nativeScanCode() - 8)  # X11/Wayland: evdev code + 8
+        if isinstance(name, list):
+            name = name[0]
+        if name:
+            self.target = tuning.KEY_PREFIX + name.removeprefix("KEY_")
+            self.accept()
+
+
 class Slider(QWidget):
     """A slider over a real-valued range, with its value shown."""
 
@@ -210,6 +304,10 @@ class SettingsPage(QWidget):
             combo = QComboBox()
             for key, label in TARGET_NAMES:
                 combo.addItem(label, key)
+            combo.insertSeparator(combo.count())
+            combo.addItem("Keyboard key…", KEY_PICK)
+            combo.activated.connect(lambda _i, n=name: self.picked(n))
+            combo.setProperty("previous", "none")
             self.combos[name] = combo
             grid.addWidget(QLabel(EXTRA_NAMES[name]), i // 2, (i % 2) * 2)
             grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
@@ -225,14 +323,92 @@ class SettingsPage(QWidget):
         row.addWidget(reset)
         row.addWidget(save)
 
+        self.profile = QComboBox()
+        self.profile.activated.connect(lambda _i: self.switch_profile())
+        new = QPushButton("New game profile…")
+        new.clicked.connect(self.new_profile)
+        self.remove = QPushButton("Delete profile")
+        self.remove.clicked.connect(self.delete_profile)
+        self.playing = QLabel()
+        self.names: dict[str, str] = {}
+        self.playing.setStyleSheet("color: #8b949e;")
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Settings for:"))
+        top.addWidget(self.profile, 1)
+        top.addWidget(new)
+        top.addWidget(self.remove)
+        timer = QTimer(self)
+        timer.timeout.connect(self.show_playing)
+        timer.start(3000)
+
         col = QVBoxLayout(self)
+        col.addLayout(top)
+        col.addWidget(self.playing)
         col.addWidget(sticks)
         col.addWidget(trig)
         col.addWidget(rum)
         col.addWidget(buttons)
         col.addStretch(1)
         col.addLayout(row)
+        self.fill_profiles(None)
         self.show_config(tuning.load())
+        self.show_playing()
+
+    # ---- profiles -------------------------------------------------------------------
+    def fill_profiles(self, select: str | None) -> None:
+        self.profile.clear()
+        self.profile.addItem("All games (default)", None)
+        for appid, name in profiles.profiles().items():
+            self.profile.addItem(name, appid)
+        self.profile.setCurrentIndex(max(0, self.profile.findData(select)))
+        self.remove.setEnabled(select is not None)
+
+    def current_path(self):
+        appid = self.profile.currentData()
+        return profiles.path_for(appid) if appid else tuning.CONFIG_PATH
+
+    def switch_profile(self) -> None:
+        self.remove.setEnabled(self.profile.currentData() is not None)
+        self.show_config(tuning.load(self.current_path()))
+        self.say(f"Showing the settings for {self.profile.currentText()}.", "#8b949e")
+
+    def new_profile(self) -> None:
+        dialog = GameDialog(set(profiles.profiles()), self)
+        if not dialog.exec() or not dialog.choice:
+            return
+        appid, name = dialog.choice
+        profiles.save(self.gather(), appid, name)
+        self.fill_profiles(appid)
+        self.show_config(tuning.load(self.current_path()))
+        self.say(f"Made a profile for {name}, starting from the settings shown. Change "
+                 "anything, then Save. Buff switches to it whenever the game runs.", "#66bb6a")
+
+    def delete_profile(self) -> None:
+        appid, name = self.profile.currentData(), self.profile.currentText()
+        if not appid:
+            return
+        ok = QMessageBox.question(self, "Delete profile",
+                                  f"Delete the profile for {name}? The game will use the "
+                                  "default settings.")
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        profiles.delete(appid)
+        self.fill_profiles(None)
+        self.show_config(tuning.load())
+        self.say(f"Deleted the profile for {name}.", "#8b949e")
+
+    def show_playing(self) -> None:
+        appid = profiles.running_appid()
+        if not appid:
+            self.playing.setText("No Steam game running: the default settings are in use.")
+            return
+        have = profiles.profiles()
+        if appid not in self.names:
+            self.names[appid] = have.get(appid) or profiles.steam_games().get(appid, f"Steam app {appid}")
+        name = have.get(appid) or self.names[appid]
+        self.playing.setText(f"Playing now: {name}. " + (
+            "Its profile is in use." if appid in have else
+            "It has no profile, so the default settings are in use."))
 
     def show_config(self, c: tuning.Config) -> None:
         self.deadzone.set(c.deadzone)
@@ -244,9 +420,28 @@ class SettingsPage(QWidget):
         self.min_ms.set(c.min_ms)
         self.keep_eco_off.setChecked(c.keep_eco_off)
         for name, combo in self.combos.items():
-            combo.setCurrentIndex(max(0, combo.findData(c.buttons.get(name, "none"))))
+            self.select(combo, c.buttons.get(name, "none"))
         if c.problems:
             self.say("Your settings file had problems: " + "; ".join(c.problems), "#f2c94c")
+
+    @staticmethod
+    def select(combo: QComboBox, target: str) -> None:
+        """Show a target in a button's menu, adding a "Key: …" entry if it's a key."""
+        if target.startswith(tuning.KEY_PREFIX) and combo.findData(target) < 0:
+            combo.insertItem(combo.count() - 1, key_label(target), target)
+        combo.setCurrentIndex(max(0, combo.findData(target)))
+        combo.setProperty("previous", combo.currentData())
+
+    def picked(self, name: str) -> None:
+        combo = self.combos[name]
+        if combo.currentData() != KEY_PICK:
+            combo.setProperty("previous", combo.currentData())
+            return
+        dialog = KeyDialog(EXTRA_NAMES[name], self)
+        if dialog.exec() and dialog.target:
+            self.select(combo, dialog.target)
+        else:
+            self.select(combo, combo.property("previous") or "none")
 
     def gather(self) -> tuning.Config:
         c = tuning.Config(deadzone=self.deadzone.value(), outer=self.outer.value(),
@@ -264,7 +459,11 @@ class SettingsPage(QWidget):
         if c.outer <= c.deadzone:
             self.say("Sticks: 'Full tilt' must be above the dead zone.", "#eb5757")
             return
-        tuning.save(c)
+        appid = self.profile.currentData()
+        if appid:
+            profiles.save(c, appid, self.profile.currentText())
+        else:
+            tuning.save(c)
         running = driver_active()
         self.say("Saved. The driver uses it within a second." if running else
                  "Saved. It takes effect when the driver runs.", "#66bb6a")

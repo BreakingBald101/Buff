@@ -224,3 +224,23 @@ def test_short_rumbles_are_stretched():
     assert m.level()[0] > 0
     t[0] = 0.16
     assert m.level() == (0, 0)
+
+
+def test_keyboard_targets():
+    c = tuning.Config(buttons={"PADDLE_L1": "key:R", "G1": "key:leftshift"})
+    outs = tuning.outputs({"PADDLE_L1", "G1", "A"}, c)
+    assert outs == {"A", "key:R", "key:leftshift"}
+    assert {tuning.key_code(o) for o in outs} == {None, E.KEY_R, E.KEY_LEFTSHIFT}
+    assert not tuning.is_target("key:NOT_A_KEY")
+
+
+def test_keyboard_presses_and_releases():
+    from buff.pad import VirtualKeyboard
+    ui = FakeUI()
+    kb = VirtualKeyboard(ui)
+    kb.show({E.KEY_R})
+    kb.show({E.KEY_R, E.KEY_F})
+    kb.show(set())
+    assert ui.events[:2] == [(E.EV_KEY, E.KEY_R, 1), (E.EV_KEY, E.KEY_F, 1)]
+    assert sorted(ui.events[2:]) == [(E.EV_KEY, E.KEY_R, 0), (E.EV_KEY, E.KEY_F, 0)]
+    assert ui.syns == 3

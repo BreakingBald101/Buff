@@ -14,19 +14,26 @@ or no paddles. Steam papers over some of it, but only in games it manages.
 
 Buff reads the receiver's raw message itself and gives every game **one standard
 Xbox 360 pad**, with every button in the right place. Then it lets you put the
-paddles, side buttons and G-keys to use, and tune the sticks and triggers.
+paddles, side buttons and G-keys to use, tune the sticks and triggers, and it makes
+the **rumble motors work** in games.
+
+![The Test tab: a live picture of the controller](docs/test.png)
 
 ## What works
 
 - Wireless through the USB receiver (`1b1c:3a08` / `3a09`), and wired over a USB cable (`1b1c:3a05`).
 - Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
-- Back paddles, side (SAX) buttons, G1-G5 and the player button, each assignable to any pad button.
+- Back paddles, side (SAX) buttons, G1-G5 and the player button, each assignable to any
+  pad button **or any keyboard key** (quick-save, map, push-to-talk...).
+- **Per-game profiles** for your Steam games: Buff spots the game you start and switches
+  to its settings, and back when you quit.
 - Stick dead zone, outer edge and response curve; trigger start and end points.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
 - **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%) and a minimum length that makes short rumbles like gunshots easier to feel.
-- Copes with the controller sleeping and waking.
+- Copes with the controller sleeping and waking, and keeps the same virtual pad when
+  the driver restarts, so games and Steam never lose the controller.
 
-**Not yet:** keyboard keys on the extra buttons, and per-game profiles.
+Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton.
 
 ### No rumble? Eco mode
 
@@ -63,10 +70,19 @@ service, `buff`, and starts at login.
 Open **Buff** from your menu (or run `buff`). It has three tabs:
 
 - **Test:** a picture of the controller that lights up as you press, paddles included.
-- **Settings:** sticks, triggers and what each extra button does. Changes apply within a second.
+- **Settings:** sticks, triggers, rumble and what each extra button does, for all games
+  or one game's profile. Changes apply within a second, even mid-game.
 - **Advanced:** a guided button-layout check, and a recorder for the hidden buttons. Useful for bug reports.
 
-The settings live in `~/.config/buff/config.toml`, a commented text file you can also edit by hand.
+![The Settings tab](docs/settings.png)
+
+The settings live in `~/.config/buff/config.toml`, and each game's profile in
+`~/.config/buff/profiles/<steam app id>.toml`: commented text files you can also edit
+by hand.
+
+**Profiles** come from Steam's own library files, so a game you install shows up in
+"New game profile…" straight away. A game you added to Steam yourself ("Add a Non-Steam
+Game") isn't in those files, but while it's running it's offered at the top of the list.
 
 To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
 
@@ -110,7 +126,20 @@ its own job.
 
 The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*`, grabs the
 kernel's own input device so games don't see it, and writes a virtual Xbox 360 pad
-through `/dev/uinput`, laid out like the kernel's `xpad` driver.
+through `/dev/uinput`, laid out like the kernel's `xpad` driver, plus a virtual keyboard
+for buttons set to keys. Both are handed to systemd's file-descriptor store, so a driver
+restart picks the same devices back up instead of making new ones (a vanished and
+reappeared pad leaves Steam holding a stuck "ghost" controller).
+
+The running Steam game is found from Steam's launcher, whose command line carries
+`SteamLaunch AppId=<id>` for native and Proton games alike.
+
+## Other projects
+
+Buff isn't the only Linux software for this controller. [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
+supports many Corsair devices, this one included, and [padctl](https://github.com/BANANASJIM/padctl)
+is a general controller remapper with a config for it. Buff's focus is narrower: one
+controller, a simple app, the hidden buttons, and rumble in games.
 
 ## Tests
 

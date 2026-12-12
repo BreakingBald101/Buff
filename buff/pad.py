@@ -24,6 +24,19 @@ TRIG = AbsInfo(value=0, min=0, max=255, fuzz=0, flat=0, resolution=0)
 HATI = AbsInfo(value=0, min=-1, max=1, fuzz=0, flat=0, resolution=0)
 
 
+def adopt_uinput(fd: int, name: str) -> UInput:
+    """Wrap an already-created uinput device's open file as a python-evdev UInput."""
+    ui = UInput.__new__(UInput)
+    ui.fd = fd
+    ui.device = None
+    ui.name = name
+    ui.dll = ctypes.CDLL(_uinput_mod._uinput.__file__)
+    ui.dll._uinput_begin_upload.restype = ctypes.c_int
+    ui.dll._uinput_end_upload.restype = ctypes.c_int
+    os.set_blocking(fd, False)
+    return ui
+
+
 class VirtualPad:
     def __init__(self, ui: UInput | None = None):
         self.ui = ui or UInput(
@@ -68,15 +81,7 @@ class VirtualPad:
     def adopt(cls, fd: int) -> VirtualPad:
         """Take over a pad created by an earlier run of the driver (its /dev/uinput file,
         handed back by systemd), so games keep the same controller across restarts."""
-        ui = UInput.__new__(UInput)
-        ui.fd = fd
-        ui.device = None
-        ui.name = NAME
-        ui.dll = ctypes.CDLL(_uinput_mod._uinput.__file__)
-        ui.dll._uinput_begin_upload.restype = ctypes.c_int
-        ui.dll._uinput_end_upload.restype = ctypes.c_int
-        os.set_blocking(fd, False)
-        return cls(ui)
+        return cls(adopt_uinput(fd, NAME))
 
     @property
     def fd(self) -> int:
@@ -113,4 +118,43 @@ class VirtualPad:
 
     def close(self) -> None:
         self.neutral()
+        self.ui.close()
+
+
+KEYBOARD_NAME = "Buff keyboard"
+KEY_RANGE = range(E.KEY_ESC, E.KEY_MICMUTE + 1)
+
+
+class VirtualKeyboard:
+    """A virtual keyboard for extra buttons set to keyboard keys."""
+
+    def __init__(self, ui: UInput | None = None):
+        self.ui = ui or UInput({E.EV_KEY: list(KEY_RANGE)}, name=KEYBOARD_NAME,
+                               vendor=0x1209, product=0xB0FF, version=1, bustype=E.BUS_VIRTUAL)
+        self.down: set[int] = set()
+
+    @classmethod
+    def adopt(cls, fd: int) -> VirtualKeyboard:
+        return cls(adopt_uinput(fd, KEYBOARD_NAME))
+
+    @property
+    def fd(self) -> int:
+        return self.ui.fd
+
+    def show(self, codes: set[int]) -> None:
+        """Hold exactly these keys down."""
+        if codes == self.down:
+            return
+        for code in sorted(self.down - codes):
+            self.ui.write(E.EV_KEY, code, 0)
+        for code in sorted(codes - self.down):
+            self.ui.write(E.EV_KEY, code, 1)
+        self.ui.syn()
+        self.down = set(codes)
+
+    def release_all(self) -> None:
+        self.show(set())
+
+    def close(self) -> None:
+        self.release_all()
         self.ui.close()
