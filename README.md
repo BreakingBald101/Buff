@@ -130,7 +130,7 @@ description, with bit offsets after the report id:
 | 64-73, 74-83 | left and right trigger, 0-1023 |
 | 84-87 | d-pad as a hat (0 = up, clockwise; 8 = centred) |
 | 88-106 | buttons 1-19: A B X Y LB RB View Menu LS RS SCUF G1 G2 G3 G4 G5 Player, 2 unknown |
-| 107-119 | an undescribed vendor field: bits 0-3 back paddles, bit 4 left side button, bit 5 right side button |
+| 107-119 | an undescribed vendor field: bits 0-3 back paddles P1-P4, bit 4 side button S1, bit 5 side button S2 |
 
 **Rumble** is the controller's output report `0x09`, an Xbox-style rumble command:
 `09 00 6a 09 00 03 00 00 <heavy> <light> 10 00 eb` (motors 0-255). Its built-in duration

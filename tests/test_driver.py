@@ -22,7 +22,7 @@ def test_recorded_messages_decode():
     assert report.parse(A).pressed == {"A"}
     assert report.parse(SAX_L).pressed == {"A", "SAX_L"}
     assert report.parse(SAX_R).pressed == {"B", "SAX_R"}
-    assert report.parse(PADDLE).pressed == {"DLEFT", "PADDLE_L2"}
+    assert report.parse(PADDLE).pressed == {"DLEFT", "PADDLE_R2"}  # bit 3: P4
 
 
 def test_sticks_triggers_and_hat_decode():
