@@ -1,0 +1,106 @@
+# Buff
+
+**A Linux driver for the SCUF Envision Pro V2 wireless controller.** It buffs out the scuffs.
+
+On Linux, the Envision Pro V2's wireless receiver half-works. The kernel reads the
+controller's message using its built-in description, and that description:
+
+- numbers the buttons in an order games don't expect, so X, Y and the bumpers land on the wrong buttons;
+- puts the right stick where games look for the triggers, and the triggers where they look for the right stick;
+- leaves out the four back paddles and the two side buttons entirely.
+
+So depending on the game you get wrong buttons, a dead right stick, two controllers,
+or no paddles. Steam papers over some of it, but only in games it manages.
+
+Buff reads the receiver's raw message itself and gives every game **one standard
+Xbox 360 pad**, with every button in the right place. Then it lets you put the
+paddles, side buttons and G-keys to use, and tune the sticks and triggers.
+
+## What works
+
+- Wireless through the USB receiver (`1b1c:3a08` / `3a09`).
+- Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
+- Back paddles, side (SAX) buttons, G1-G5 and the player button, each assignable to any pad button.
+- Stick dead zone, outer edge and response curve; trigger start and end points.
+- Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
+- Copes with the controller sleeping and waking.
+
+**Not yet:** rumble, keyboard keys on the extra buttons, per-game profiles, and the
+wired (USB cable) mode, which hasn't been examined yet.
+
+## Install
+
+You need Python 3.11+, `python-evdev`, and PySide6 for the app:
+
+```sh
+# Fedora / Nobara
+sudo dnf install python3-evdev python3-pyside6
+# Debian / Ubuntu
+sudo apt install python3-evdev python3-pyside6.qtwidgets
+# Arch
+sudo pacman -S python-evdev pyside6
+```
+
+Then, from this folder, as your normal user:
+
+```sh
+./install.sh
+```
+
+It asks for your password once, to add a small permission rule
+(`/etc/udev/rules.d/70-buff.rules`) that lets the logged-in user read the receiver.
+That's the only change outside your home folder. The driver then runs as a user
+service, `buff`, and starts at login.
+
+Open **Buff** from your menu (or run `buff`). It has three tabs:
+
+- **Test:** a picture of the controller that lights up as you press, paddles included.
+- **Settings:** sticks, triggers and what each extra button does. Changes apply within a second.
+- **Advanced:** a guided button-layout check, and a recorder for the hidden buttons. Useful for bug reports.
+
+The settings live in `~/.config/buff/config.toml`, a commented text file you can also edit by hand.
+
+To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
+
+## Commands
+
+```sh
+systemctl --user status buff      # is the driver running?
+systemctl --user stop buff        # give the controller back to Linux as it is
+journalctl --user -u buff -f      # the driver's log
+```
+
+## How it works
+
+The receiver's gamepad message (report `0x06`, 16 bytes), from its own HID
+description, with bit offsets after the report id:
+
+| Bits | Contents |
+|---|---|
+| 0-63 | left X, left Y, right X, right Y: signed 16-bit |
+| 64-73, 74-83 | left and right trigger, 0-1023 |
+| 84-87 | d-pad as a hat (0 = up, clockwise; 8 = centred) |
+| 88-106 | buttons 1-19: A B X Y LB RB View Menu LS RS SCUF G1 G2 G3 G4 G5 Player, 2 unknown |
+| 107-119 | an undescribed vendor field: bits 0-3 back paddles, bit 4 left side button, bit 5 right side button |
+
+Depending on the profile stored in the controller, the side buttons and paddles may also
+press a copy of another button (on the one Buff was built on: A, B and the d-pad). Buff
+spots the copy arriving with the extra button and hides it, so the extra button can do
+its own job.
+
+The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*`, grabs the
+kernel's own input device so games don't see it, and writes a virtual Xbox 360 pad
+through `/dev/uinput`, laid out like the kernel's `xpad` driver.
+
+## Tests
+
+```sh
+python3 -m pytest
+```
+
+## Disclaimer
+
+Buff is an independent project, not made, endorsed or supported by SCUF Gaming or
+Corsair. "SCUF" and "Envision" are their trademarks, used here only to say which
+controller this works with. It only reads the controller: it doesn't change the
+controller's firmware or stored settings.

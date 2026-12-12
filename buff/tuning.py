@@ -1,0 +1,170 @@
+"""Settings: stick and trigger tuning, and what each extra button does.
+
+Lives in ~/.config/buff/config.toml. A missing file or setting means the default,
+and the defaults change nothing: the pad behaves exactly like the hardware.
+"""
+
+from __future__ import annotations
+
+import math
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from buff.mapping import CONFIG_DIR
+
+CONFIG_PATH = CONFIG_DIR / "config.toml"
+
+# What a button can be set to do on the virtual Xbox pad.
+TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
+           "DUP", "DDOWN", "DLEFT", "DRIGHT", "LT", "RT", "none"}
+STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
+            "DUP", "DDOWN", "DLEFT", "DRIGHT"]
+EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
+                 "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+
+DEFAULT_TEXT = """\
+# Buff settings. Changes apply when the driver restarts.
+# Every value here is the default: the pad behaves exactly like the hardware.
+
+[sticks]
+deadzone = 0.0       # 0-0.5: ignore this much movement around the centre
+outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
+curve = 1.0          # 1 = straight; above 1 = finer control near the centre
+
+[triggers]
+start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
+end = 1.0            # 0.1-1: how far you pull to reach full
+
+# What each extra button does on the virtual Xbox pad. Choices:
+# A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
+[buttons]
+PADDLE_L1 = "none"
+PADDLE_L2 = "none"
+PADDLE_R1 = "none"
+PADDLE_R2 = "none"
+SAX_L = "none"
+SAX_R = "none"
+G1 = "none"
+G2 = "none"
+G3 = "none"
+G4 = "none"
+G5 = "none"
+PROFILE = "none"
+"""
+
+
+@dataclass
+class Config:
+    deadzone: float = 0.0
+    outer: float = 1.0
+    curve: float = 1.0
+    t_start: float = 0.0
+    t_end: float = 1.0
+    buttons: dict[str, str] = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)
+
+
+def _num(section: dict, key: str, default: float, lo: float, hi: float, problems: list) -> float:
+    v = section.get(key, default)
+    if not isinstance(v, (int, float)) or not lo <= v <= hi:
+        problems.append(f"{key} = {v!r} is outside {lo}-{hi}; using {default}")
+        return default
+    return float(v)
+
+
+def load(path: Path = CONFIG_PATH) -> Config:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(DEFAULT_TEXT)
+    try:
+        raw = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return Config(problems=[f"couldn't read {path}: {e}; using defaults"])
+    c = Config()
+    s, t, b = raw.get("sticks", {}), raw.get("triggers", {}), raw.get("buttons", {})
+    c.deadzone = _num(s, "deadzone", 0.0, 0.0, 0.5, c.problems)
+    c.outer = _num(s, "outer", 1.0, 0.5, 1.0, c.problems)
+    c.curve = _num(s, "curve", 1.0, 0.3, 3.0, c.problems)
+    c.t_start = _num(t, "start", 0.0, 0.0, 0.9, c.problems)
+    c.t_end = _num(t, "end", 1.0, 0.1, 1.0, c.problems)
+    if c.t_end <= c.t_start:
+        c.problems.append("triggers: end must be above start; using 0 and 1")
+        c.t_start, c.t_end = 0.0, 1.0
+    for name, target in b.items():
+        if name not in EXTRA_BUTTONS and name not in STANDARD:
+            c.problems.append(f"buttons: unknown button {name!r}")
+        elif target not in TARGETS:
+            c.problems.append(f"buttons: {name} = {target!r} isn't a choice; ignoring it")
+        else:
+            c.buttons[name] = target
+    return c
+
+
+def stick(x: int, y: int, c: Config) -> tuple[int, int]:
+    """Radial dead zone, outer edge and curve, on raw -32768..32767 values."""
+    if c.deadzone == 0 and c.outer == 1 and c.curve == 1:
+        return x, y  # untouched: keeps the stick's own square corners
+    fx, fy = x / 32767, y / 32767
+    mag = math.hypot(fx, fy)
+    if mag == 0:
+        return 0, 0
+    if mag <= c.deadzone:
+        return 0, 0
+    scaled = (min(mag, c.outer) - c.deadzone) / (c.outer - c.deadzone)
+    scaled = min(1.0, scaled) ** c.curve
+    k = scaled / mag
+    return _clamp16(fx * k * 32767), _clamp16(fy * k * 32767)
+
+
+def _clamp16(v: float) -> int:
+    return max(-32768, min(32767, round(v)))
+
+
+def trigger(v: int, c: Config) -> float:
+    """0-1023 raw to 0-1 after the start and end points."""
+    share = v / 1023
+    if share <= c.t_start:
+        return 0.0
+    return min(1.0, (share - c.t_start) / (c.t_end - c.t_start))
+
+
+def outputs(pressed: set[str], c: Config) -> set[str]:
+    """Which virtual-pad buttons are down, after the button settings."""
+    out = set()
+    for name in pressed:
+        target = c.buttons.get(name, name if name in STANDARD else "none")
+        if target != "none":
+            out.add(target)
+    return out
+
+
+def save(c: Config, path: Path = CONFIG_PATH) -> Path:
+    """Write the settings back, in the same commented layout as the default file."""
+    text = DEFAULT_TEXT
+    for key, value in (("deadzone", c.deadzone), ("outer", c.outer), ("curve", c.curve)):
+        text = _swap(text, "[sticks]", key, f"{value:g}")
+    for key, value in (("start", c.t_start), ("end", c.t_end)):
+        text = _swap(text, "[triggers]", key, f"{value:g}")
+    for name in EXTRA_BUTTONS:
+        text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
+    extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]
+    if extra:
+        text += "".join(line + "\n" for line in extra)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+    return path
+
+
+def _swap(text: str, section: str, key: str, value: str) -> str:
+    head, _, body = text.partition(section)
+    lines = body.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith(key + " ="):
+            comment = line[line.index("#"):] if "#" in line else ""
+            new = f"{key} = {value}"
+            lines[i] = f"{new:<20} {comment}".rstrip() if comment else new
+            break
+    return head + section + "\n".join(lines)

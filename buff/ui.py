@@ -1,0 +1,397 @@
+"""Buff's app: a live test, the settings, and the advanced tools.
+
+Run with:  python3 -m buff.ui   (installed as `buff-setup`)
+The live test reads the controller's raw message directly, so it works whether
+or not the driver is running, and shows every button, paddles included.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+from PySide6.QtCore import QSocketNotifier, Qt, QTimer
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSlider,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from buff import app as calibrate
+from buff import device, report, tuning
+from buff.view import ControllerView
+
+SERVICE = "buff"
+
+EXTRA_CHIPS = [("G1", "G1"), ("G2", "G2"), ("G3", "G3"), ("G4", "G4"), ("G5", "G5"),
+               ("PROFILE", "Player"), ("PADDLE_L1", "L1"), ("PADDLE_L2", "L2"),
+               ("PADDLE_R1", "R1"), ("PADDLE_R2", "R2"), ("SAX_L", "Side L"),
+               ("SAX_R", "Side R")]
+EXTRA_NAMES = {
+    "PADDLE_L1": "Back paddle L1", "PADDLE_L2": "Back paddle L2",
+    "PADDLE_R1": "Back paddle R1", "PADDLE_R2": "Back paddle R2",
+    "SAX_L": "Left side button", "SAX_R": "Right side button",
+    "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
+    "PROFILE": "Player button (below the SCUF button)",
+}
+TARGET_NAMES = [
+    ("none", "Nothing"), ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
+    ("LB", "Left bumper"), ("RB", "Right bumper"), ("LT", "Left trigger (full pull)"),
+    ("RT", "Right trigger (full pull)"), ("LS", "Left stick click"),
+    ("RS", "Right stick click"), ("DUP", "D-pad up"), ("DDOWN", "D-pad down"),
+    ("DLEFT", "D-pad left"), ("DRIGHT", "D-pad right"), ("VIEW", "View"),
+    ("MENU", "Menu"), ("HOME", "Guide / home"),
+]
+
+
+def systemctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True,
+                          check=False)
+
+
+def driver_active() -> bool:
+    return systemctl("is-active", SERVICE).stdout.strip() == "active"
+
+
+def driver_installed() -> bool:
+    return "could not be found" not in systemctl("status", SERVICE).stderr
+
+
+class TestPage(QWidget):
+    """The live picture: everything the controller sends, straight from the receiver."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.view = ControllerView()
+        self.view.extras = list(EXTRA_CHIPS)
+        self.view.extras_title = "G-keys, player button, back paddles and side buttons"
+        self.view.extras_done = False
+        self.note = QLabel()
+        self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        col = QVBoxLayout(self)
+        col.addWidget(self.view, 1)
+        col.addWidget(self.note)
+        self.fd: int | None = None
+        self.notifier: QSocketNotifier | None = None
+        self.last = b""
+        timer = QTimer(self)
+        timer.timeout.connect(self.connect)
+        timer.start(1000)
+        self.connect()
+
+    def connect(self) -> None:
+        if self.fd is not None:
+            return
+        node = device.gamepad_hidraw()
+        if node is None:
+            self.note.setText("Controller off or asleep: switch it on and this lights up.")
+            return
+        try:
+            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            self.note.setText("Can't read the controller: run the installer so this account "
+                              "is allowed to (see README).")
+            return
+        self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Type.Read, self)
+        self.notifier.activated.connect(lambda *_: self.read())
+        self.note.setText("Press anything: it lights up. This shows what the controller sends, "
+                          "before your settings.")
+
+    def read(self) -> None:
+        data = None
+        while True:
+            try:
+                chunk = os.read(self.fd, 64)
+            except BlockingIOError:
+                break
+            except OSError:
+                self.drop()
+                return
+            if not chunk:
+                break
+            data = chunk
+        if data is None or data == self.last:
+            return
+        self.last = data
+        st = report.parse(data)
+        if st is None:
+            return
+        v = self.view
+        v.pressed = set(st.pressed)
+        v.triggers = {"LT": st.lt / 1023, "RT": st.rt / 1023}
+        v.sticks = {"LS": (st.lx / 32768, st.ly / 32768), "RS": (st.rx / 32768, st.ry / 32768)}
+
+    def drop(self) -> None:
+        if self.notifier:
+            self.notifier.setEnabled(False)
+            self.notifier.deleteLater()
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+        self.fd = self.notifier = None
+        self.view.pressed = set()
+
+
+class Slider(QWidget):
+    """A slider over a real-valued range, with its value shown."""
+
+    def __init__(self, lo: float, hi: float, fmt) -> None:
+        super().__init__()
+        self.lo, self.hi, self.fmt = lo, hi, fmt
+        self.s = QSlider(Qt.Orientation.Horizontal)
+        self.s.setRange(0, 100)
+        self.label = QLabel()
+        self.label.setMinimumWidth(70)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.s, 1)
+        row.addWidget(self.label)
+        self.s.valueChanged.connect(lambda _v: self.label.setText(self.fmt(self.value())))
+
+    def value(self) -> float:
+        return round(self.lo + (self.hi - self.lo) * self.s.value() / 100, 3)
+
+    def set(self, v: float) -> None:
+        self.s.setValue(round((v - self.lo) / (self.hi - self.lo) * 100))
+        self.label.setText(self.fmt(self.value()))
+
+
+def pct(v: float) -> str:
+    return f"{v * 100:.0f}%"
+
+
+class SettingsPage(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.deadzone = Slider(0.0, 0.5, pct)
+        self.outer = Slider(0.5, 1.0, pct)
+        self.curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        self.t_start = Slider(0.0, 0.9, pct)
+        self.t_end = Slider(0.1, 1.0, pct)
+
+        sticks = QGroupBox("Sticks")
+        f = QFormLayout(sticks)
+        f.addRow("Dead zone (ignore movement near the centre)", self.deadzone)
+        f.addRow("Full tilt reached at", self.outer)
+        f.addRow("Response curve (above 1 = finer near the centre)", self.curve)
+        trig = QGroupBox("Triggers")
+        f = QFormLayout(trig)
+        f.addRow("Start registering after", self.t_start)
+        f.addRow("Full at", self.t_end)
+
+        self.combos: dict[str, QComboBox] = {}
+        buttons = QGroupBox("Extra buttons: what each one presses")
+        grid = QGridLayout(buttons)
+        for i, name in enumerate(tuning.EXTRA_BUTTONS):
+            combo = QComboBox()
+            for key, label in TARGET_NAMES:
+                combo.addItem(label, key)
+            self.combos[name] = combo
+            grid.addWidget(QLabel(EXTRA_NAMES[name]), i // 2, (i % 2) * 2)
+            grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
+
+        self.status = QLabel()
+        save = QPushButton("Save")
+        save.setObjectName("primary")
+        save.clicked.connect(self.save)
+        reset = QPushButton("Back to defaults")
+        reset.clicked.connect(self.reset)
+        row = QHBoxLayout()
+        row.addWidget(self.status, 1)
+        row.addWidget(reset)
+        row.addWidget(save)
+
+        col = QVBoxLayout(self)
+        col.addWidget(sticks)
+        col.addWidget(trig)
+        col.addWidget(buttons)
+        col.addStretch(1)
+        col.addLayout(row)
+        self.show_config(tuning.load())
+
+    def show_config(self, c: tuning.Config) -> None:
+        self.deadzone.set(c.deadzone)
+        self.outer.set(c.outer)
+        self.curve.set(c.curve)
+        self.t_start.set(c.t_start)
+        self.t_end.set(c.t_end)
+        for name, combo in self.combos.items():
+            combo.setCurrentIndex(max(0, combo.findData(c.buttons.get(name, "none"))))
+        if c.problems:
+            self.say("Your settings file had problems: " + "; ".join(c.problems), "#f2c94c")
+
+    def gather(self) -> tuning.Config:
+        c = tuning.Config(deadzone=self.deadzone.value(), outer=self.outer.value(),
+                          curve=self.curve.value(), t_start=self.t_start.value(),
+                          t_end=self.t_end.value())
+        c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
+        return c
+
+    def save(self) -> None:
+        c = self.gather()
+        if c.t_end <= c.t_start:
+            self.say("Triggers: 'Full at' must be above 'Start registering after'.", "#eb5757")
+            return
+        if c.outer <= c.deadzone:
+            self.say("Sticks: 'Full tilt' must be above the dead zone.", "#eb5757")
+            return
+        tuning.save(c)
+        running = driver_active()
+        self.say("Saved. The driver uses it within a second." if running else
+                 "Saved. It takes effect when the driver runs.", "#66bb6a")
+
+    def reset(self) -> None:
+        self.show_config(tuning.Config())
+        self.say("Defaults shown: press Save to keep them.", "#8b949e")
+
+    def say(self, text: str, colour: str) -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet(f"color: {colour};")
+        self.status.setWordWrap(True)
+
+
+class AdvancedPage(QWidget):
+    def __init__(self, main: MainWindow) -> None:
+        super().__init__()
+        self.main = main
+        text = QLabel(
+            "These tools read the controller the way Linux sees it, so the driver is paused "
+            "while one is open and started again when you close it.\n\n"
+            "• Check the button layout: press each control when it lights up. Useful if your "
+            "controller seems to differ from the one Buff was built on.\n"
+            "• Find hidden buttons: records what the paddles and side buttons send, for "
+            "reporting a problem.")
+        text.setWordWrap(True)
+        b1 = QPushButton("Check the button layout")
+        b1.clicked.connect(lambda: main.open_tool("map"))
+        b2 = QPushButton("Find hidden buttons")
+        b2.clicked.connect(lambda: main.open_tool("discover"))
+        col = QVBoxLayout(self)
+        col.addWidget(text)
+        col.addWidget(b1)
+        col.addWidget(b2)
+        col.addStretch(1)
+
+
+class ToolWindow(calibrate.Window):
+    """The older calibration window, which hands the driver back when it closes."""
+
+    def __init__(self, on_close) -> None:
+        super().__init__()
+        self.on_close = on_close
+
+    def closeEvent(self, event) -> None:
+        self.drop_device()
+        self.on_close()
+        super().closeEvent(event)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Buff")
+        self.resize(1040, 900)
+        self.driver_label = QLabel()
+        self.driver_button = QPushButton()
+        self.driver_button.clicked.connect(self.toggle_driver)
+        top = QHBoxLayout()
+        top.addWidget(self.driver_label, 1)
+        top.addWidget(self.driver_button)
+        tabs = QTabWidget()
+        self.test = TestPage()
+        tabs.addTab(self.test, "Test")
+        tabs.addTab(SettingsPage(), "Settings")
+        tabs.addTab(AdvancedPage(self), "Advanced")
+        col = QVBoxLayout()
+        col.addLayout(top)
+        col.addWidget(tabs, 1)
+        root = QWidget()
+        root.setLayout(col)
+        self.setCentralWidget(root)
+        self.tool: ToolWindow | None = None
+        self.resume_driver = False
+        timer = QTimer(self)
+        timer.timeout.connect(self.show_driver)
+        timer.start(2000)
+        self.show_driver()
+
+    def show_driver(self) -> None:
+        if not driver_installed():
+            self.driver_label.setText("<span style='color:#f2c94c'>●</span> Driver not installed "
+                                      "(run install.sh)")
+            self.driver_button.setVisible(False)
+            return
+        on = driver_active()
+        self.driver_label.setText(
+            "<span style='color:#66bb6a'>●</span> Driver running: games see a standard Xbox pad"
+            if on else "<span style='color:#8b949e'>●</span> Driver stopped: games see the "
+            "controller as Linux does")
+        self.driver_button.setText("Stop driver" if on else "Start driver")
+        self.driver_button.setVisible(True)
+
+    def toggle_driver(self) -> None:
+        r = systemctl("stop" if driver_active() else "start", SERVICE)
+        if r.returncode:
+            QMessageBox.warning(self, "Buff", r.stderr or "systemctl failed")
+        self.show_driver()
+
+    def open_tool(self, which: str) -> None:
+        if self.tool is not None:
+            self.tool.raise_()
+            return
+        self.resume_driver = driver_active()
+        if self.resume_driver:
+            systemctl("stop", SERVICE)
+        self.tool = ToolWindow(self.tool_closed)
+        if which == "map":
+            self.tool.on_restart()
+        self.tool.show()
+        if which == "discover":
+            QTimer.singleShot(300, self.tool.start_discover)
+        self.show_driver()
+
+    def tool_closed(self) -> None:
+        self.tool = None
+        if self.resume_driver:
+            systemctl("start", SERVICE)
+        self.show_driver()
+
+    def closeEvent(self, event) -> None:
+        if self.tool is not None:
+            self.tool.close()
+        super().closeEvent(event)
+
+
+def main() -> int:
+    application = QApplication(sys.argv)
+    application.setApplicationName("Buff")
+    application.setDesktopFileName("buff")
+    application.setStyleSheet(calibrate.STYLE + """
+QTabWidget::pane { border: 1px solid #2b2f36; }
+QTabBar::tab { background: #1d2025; padding: 8px 18px; }
+QTabBar::tab:selected { background: #2b2f36; }
+QGroupBox { border: 1px solid #2b2f36; border-radius: 8px; margin-top: 14px; padding: 10px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; color: #8b949e; }
+QComboBox { background: #2b2f36; border: 1px solid #454b55; border-radius: 6px; padding: 4px 8px; }
+""")
+    w = MainWindow()
+    w.show()
+    return application.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

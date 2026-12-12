@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Removes Buff. Your settings in ~/.config/buff stay unless you add --purge.
+set -euo pipefail
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+systemctl --user disable --now buff.service 2>/dev/null || true
+rm -f "$CONF/systemd/user/buff.service"
+systemctl --user daemon-reload
+rm -rf "$DATA/buff"
+rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$DATA/applications/buff.desktop"
+if [[ -f /etc/udev/rules.d/70-buff.rules ]]; then
+    echo "Removing the permission rule (needs your password)"
+    sudo rm -f /etc/udev/rules.d/70-buff.rules
+    sudo udevadm control --reload
+fi
+if [[ "${1:-}" == "--purge" ]]; then
+    rm -rf "$CONF/buff"
+fi
+echo "Buff removed. The controller is back to how Linux sees it on its own."
