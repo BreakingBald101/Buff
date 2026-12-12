@@ -36,6 +36,11 @@ curve = 1.0          # 1 = straight; above 1 = finer control near the centre
 start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
 end = 1.0            # 0.1-1: how far you pull to reach full
 
+[rumble]
+strength = 1.0       # 0-5: scale games' rumble (0 = off, 2 = twice as strong; full stays full)
+min_ms = 0           # 0-300: stretch shorter rumbles to this many milliseconds (motors need spin-up time)
+keep_eco_off = true  # eco mode silences rumble; G5 toggles it. true = Buff switches it back off
+
 # What each extra button does on the virtual Xbox pad. Choices:
 # A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
 [buttons]
@@ -61,6 +66,9 @@ class Config:
     curve: float = 1.0
     t_start: float = 0.0
     t_end: float = 1.0
+    rumble: float = 1.0
+    min_ms: int = 0
+    keep_eco_off: bool = True
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -88,6 +96,14 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.curve = _num(s, "curve", 1.0, 0.3, 3.0, c.problems)
     c.t_start = _num(t, "start", 0.0, 0.0, 0.9, c.problems)
     c.t_end = _num(t, "end", 1.0, 0.1, 1.0, c.problems)
+    r = raw.get("rumble", {})
+    c.rumble = _num(r, "strength", 1.0, 0.0, 5.0, c.problems)
+    c.min_ms = int(_num(r, "min_ms", 0, 0, 300, c.problems))
+    eco = r.get("keep_eco_off", True)
+    if isinstance(eco, bool):
+        c.keep_eco_off = eco
+    else:
+        c.problems.append(f"keep_eco_off = {eco!r} must be true or false; using true")
     if c.t_end <= c.t_start:
         c.problems.append("triggers: end must be above start; using 0 and 1")
         c.t_start, c.t_end = 0.0, 1.0
@@ -146,6 +162,9 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
         text = _swap(text, "[sticks]", key, f"{value:g}")
     for key, value in (("start", c.t_start), ("end", c.t_end)):
         text = _swap(text, "[triggers]", key, f"{value:g}")
+    text = _swap(text, "[rumble]", "strength", f"{c.rumble:g}")
+    text = _swap(text, "[rumble]", "min_ms", str(c.min_ms))
+    text = _swap(text, "[rumble]", "keep_eco_off", "true" if c.keep_eco_off else "false")
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
     extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]

@@ -49,7 +49,7 @@ def raw_nodes() -> dict[str, str]:
             uevent = Path(h, "device/uevent").read_text()
         except OSError:
             continue
-        if "1B1C:00003A08" in uevent.upper():
+        if any(c in uevent.upper() for c in ("1B1C:00003A08", "1B1C:00003A05")):
             iface = os.path.basename(os.path.realpath(os.path.join(h, "device", "..")))
             out["/dev/" + os.path.basename(h)] = iface
     return out

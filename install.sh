@@ -85,6 +85,10 @@ cat > "$UNITS/buff.service" <<UNIT
 Description=Buff: driver for the SCUF Envision Pro V2 controller
 
 [Service]
+Type=notify
+NotifyAccess=main
+# Holds the virtual pad open across driver restarts, so games never lose it.
+FileDescriptorStoreMax=4
 Environment=PYTHONPATH=$PYPATH
 ExecStart=$PY -m buff.driver
 Restart=on-failure

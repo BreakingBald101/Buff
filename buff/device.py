@@ -9,8 +9,10 @@ import evdev
 from evdev import ecodes as E
 
 VENDOR = 0x1B1C
-# The receiver reports 3a09 with the controller off and 3a08 once it connects.
-PRODUCTS = {0x3A08, 0x3A09}
+# The receiver reports 3a09 with the controller off and 3a08 once it connects;
+# plugged in with a cable, the controller itself is 3a05.
+PRODUCTS = {0x3A05, 0x3A08, 0x3A09}
+CONNECTED = ("1B1C:00003A08", "1B1C:00003A05")  # HID_ID fragments with a live controller
 
 
 def is_scuf_gamepad(dev: evdev.InputDevice) -> bool:
@@ -50,6 +52,40 @@ def gamepad_hidraw() -> str | None:
                 desc = f.read()
         except OSError:
             continue
-        if "1B1C:00003A08" in uevent and GAMEPAD_USAGE in desc:
+        if any(c in uevent for c in CONNECTED) and GAMEPAD_USAGE in desc:
             return "/dev/" + os.path.basename(h)
     return None
+
+
+CORSAIR_PAGE = bytes([0x06, 0x42, 0xFF])  # Usage Page 0xff42: the command channel
+
+
+def _usb_parent(node: str) -> str:
+    """The USB device (not interface) a hidraw node belongs to."""
+    path = os.path.realpath(f"/sys/class/hidraw/{os.path.basename(node)}/device")
+    return os.path.dirname(os.path.dirname(path))  # .../5-4.4.1:1.3/0003:... -> .../5-4.4.1
+
+
+def command_hidraw(gamepad_node: str) -> str | None:
+    """The command-channel node on the same USB device as the gamepad node."""
+    parent = _usb_parent(gamepad_node)
+    for h in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        node = "/dev/" + os.path.basename(h)
+        if node == gamepad_node or _usb_parent(node) != parent:
+            continue
+        try:
+            with open(os.path.join(h, "device", "report_descriptor"), "rb") as f:
+                if CORSAIR_PAGE in f.read():
+                    return node
+        except OSError:
+            continue
+    return None
+
+
+def connection(gamepad_node: str) -> str:
+    """'wired' (controller on a cable) or 'wireless' (through the receiver)."""
+    try:
+        with open(f"/sys/class/hidraw/{os.path.basename(gamepad_node)}/device/uevent") as f:
+            return "wired" if "1B1C:00003A05" in f.read().upper() else "wireless"
+    except OSError:
+        return "wireless"

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+import os
+
 from evdev import AbsInfo, UInput
 from evdev import ecodes as E
+from evdev import uinput as _uinput_mod
+
+from buff.rumble import Effect, Mixer
 
 NAME = "Microsoft X-Box 360 pad (Buff)"
 VENDOR, PRODUCT, VERSION = 0x045E, 0x028E, 0x0110  # what games and SDL know as an Xbox 360 pad
@@ -26,8 +32,10 @@ class VirtualPad:
                 E.EV_ABS: [(E.ABS_X, STICK), (E.ABS_Y, STICK), (E.ABS_RX, STICK),
                            (E.ABS_RY, STICK), (E.ABS_Z, TRIG), (E.ABS_RZ, TRIG),
                            (E.ABS_HAT0X, HATI), (E.ABS_HAT0Y, HATI)],
+                E.EV_FF: [E.FF_RUMBLE],
             },
             name=NAME, vendor=VENDOR, product=PRODUCT, version=VERSION, bustype=E.BUS_USB,
+            max_effects=16,
         )
         self.sent: dict[tuple[int, int], int] = {}
 
@@ -55,6 +63,50 @@ class VirtualPad:
             changed |= self._set(E.EV_KEY, code, int(name in buttons))
         if changed:
             self.ui.syn()
+
+    @classmethod
+    def adopt(cls, fd: int) -> VirtualPad:
+        """Take over a pad created by an earlier run of the driver (its /dev/uinput file,
+        handed back by systemd), so games keep the same controller across restarts."""
+        ui = UInput.__new__(UInput)
+        ui.fd = fd
+        ui.device = None
+        ui.name = NAME
+        ui.dll = ctypes.CDLL(_uinput_mod._uinput.__file__)
+        ui.dll._uinput_begin_upload.restype = ctypes.c_int
+        ui.dll._uinput_end_upload.restype = ctypes.c_int
+        os.set_blocking(fd, False)
+        return cls(ui)
+
+    @property
+    def fd(self) -> int:
+        return self.ui.fd
+
+    def service_ff(self, mixer: Mixer) -> None:
+        """Answer the games' rumble requests. Must run promptly even with no controller:
+        a game uploading an effect waits until it's answered."""
+        for ev in self.ui.read():
+            if ev.type == E.EV_UINPUT and ev.code == E.UI_FF_UPLOAD:
+                upload = self.ui.begin_upload(ev.value)
+                upload.retval = -22  # EINVAL unless it's a rumble we take
+                try:
+                    eff = upload.effect
+                    if eff.type == E.FF_RUMBLE:
+                        r = eff.u.ff_rumble_effect
+                        mixer.upload(eff.id, Effect(r.strong_magnitude, r.weak_magnitude,
+                                                    eff.ff_replay.length))
+                        upload.retval = 0
+                finally:
+                    self.ui.end_upload(upload)  # the game waits until this is answered
+            elif ev.type == E.EV_UINPUT and ev.code == E.UI_FF_ERASE:
+                erase = self.ui.begin_erase(ev.value)
+                try:
+                    mixer.erase(erase.effect_id)
+                    erase.retval = 0
+                finally:
+                    self.ui.end_erase(erase)
+            elif ev.type == E.EV_FF and ev.code != E.FF_GAIN:
+                mixer.play(ev.code, ev.value)
 
     def neutral(self) -> None:
         self.show(0, 0, 0, 0, 0.0, 0.0, set())

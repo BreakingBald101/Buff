@@ -14,6 +14,7 @@ import sys
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QGridLayout,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import device, report, tuning
+from buff import control, rumble
 from buff.view import ControllerView
 
 SERVICE = "buff"
@@ -182,6 +184,9 @@ class SettingsPage(QWidget):
         self.curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
         self.t_start = Slider(0.0, 0.9, pct)
         self.t_end = Slider(0.1, 1.0, pct)
+        self.rumble = Slider(0.0, 5.0, lambda v: "off" if v == 0 else pct(v))
+        self.min_ms = Slider(0.0, 300.0, lambda v: "off" if v < 1 else f"{v:.0f} ms")
+        self.keep_eco_off = QCheckBox("Keep eco mode off (eco mode silences rumble; G5 toggles it)")
 
         sticks = QGroupBox("Sticks")
         f = QFormLayout(sticks)
@@ -192,6 +197,11 @@ class SettingsPage(QWidget):
         f = QFormLayout(trig)
         f.addRow("Start registering after", self.t_start)
         f.addRow("Full at", self.t_end)
+        rum = QGroupBox("Rumble")
+        f = QFormLayout(rum)
+        f.addRow("Strength (above 100% boosts games' lighter rumbles)", self.rumble)
+        f.addRow("Make short rumbles last at least (helps gunshots)", self.min_ms)
+        f.addRow(self.keep_eco_off)
 
         self.combos: dict[str, QComboBox] = {}
         buttons = QGroupBox("Extra buttons: what each one presses")
@@ -218,6 +228,7 @@ class SettingsPage(QWidget):
         col = QVBoxLayout(self)
         col.addWidget(sticks)
         col.addWidget(trig)
+        col.addWidget(rum)
         col.addWidget(buttons)
         col.addStretch(1)
         col.addLayout(row)
@@ -229,6 +240,9 @@ class SettingsPage(QWidget):
         self.curve.set(c.curve)
         self.t_start.set(c.t_start)
         self.t_end.set(c.t_end)
+        self.rumble.set(c.rumble)
+        self.min_ms.set(c.min_ms)
+        self.keep_eco_off.setChecked(c.keep_eco_off)
         for name, combo in self.combos.items():
             combo.setCurrentIndex(max(0, combo.findData(c.buttons.get(name, "none"))))
         if c.problems:
@@ -237,7 +251,8 @@ class SettingsPage(QWidget):
     def gather(self) -> tuning.Config:
         c = tuning.Config(deadzone=self.deadzone.value(), outer=self.outer.value(),
                           curve=self.curve.value(), t_start=self.t_start.value(),
-                          t_end=self.t_end.value())
+                          t_end=self.t_end.value(), rumble=self.rumble.value(), min_ms=round(self.min_ms.value()),
+                          keep_eco_off=self.keep_eco_off.isChecked())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
         return c
 
@@ -284,7 +299,63 @@ class AdvancedPage(QWidget):
         col.addWidget(text)
         col.addWidget(b1)
         col.addWidget(b2)
+        col.addWidget(self.rumble_box())
         col.addStretch(1)
+
+    def rumble_box(self) -> QGroupBox:
+        box = QGroupBox("Rumble")
+        col = QVBoxLayout(box)
+        intro = QLabel("A half-second test buzz. The heavy motor is the deep rumble, the light "
+                       "one the fine buzz. Nothing buzzes while the controller's eco mode is "
+                       "on: G5 toggles it, and Buff switches it back off unless you untick "
+                       "that in Settings.")
+        intro.setWordWrap(True)
+        col.addWidget(intro)
+        row = QHBoxLayout()
+        for label, heavy, light in (("Heavy motor", 160, 0), ("Light motor", 0, 160),
+                                    ("Both", 160, 160)):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _c=False, h=heavy, li=light: self.buzz(h, li))
+            row.addWidget(b)
+        eco = QPushButton("Check eco mode")
+        eco.clicked.connect(self.check_eco)
+        row.addWidget(eco)
+        col.addLayout(row)
+        self.rumble_note = QLabel()
+        self.rumble_note.setWordWrap(True)
+        col.addWidget(self.rumble_note)
+        return box
+
+    def buzz(self, heavy: int, light: int) -> None:
+        node = device.gamepad_hidraw()
+        if node is None:
+            self.rumble_note.setText("Switch the controller on first.")
+            return
+        try:
+            rumble.buzz(node, heavy, light, 0.5)
+            self.rumble_note.setText("Sent. Felt nothing? Check eco mode.")
+        except OSError as e:
+            self.rumble_note.setText(f"Couldn't send it: {e}")
+
+    def check_eco(self) -> None:
+        node = device.gamepad_hidraw()
+        cmd_node = node and device.command_hidraw(node)
+        if not cmd_node:
+            self.rumble_note.setText("Switch the controller on first.")
+            return
+        try:
+            c = control.Commands(cmd_node, control.LINK[device.connection(node)])
+            try:
+                if c.eco_on():
+                    c.turn_eco_off()
+                    self.rumble_note.setText("Eco mode was on, which silences rumble. "
+                                             "Switched it off.")
+                else:
+                    self.rumble_note.setText("Eco mode is off: rumble is free to work.")
+            finally:
+                c.close()
+        except (OSError, control.CommandError) as e:
+            self.rumble_note.setText(f"Couldn't check: {e}")
 
 
 class ToolWindow(calibrate.Window):

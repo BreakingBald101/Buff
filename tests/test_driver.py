@@ -111,3 +111,116 @@ def test_settings_round_trip(tmp_path):
     assert back.buttons["PADDLE_L1"] == "A" and back.buttons["G2"] == "LB"
     assert back.buttons["G1"] == "none"
     assert "# 0-0.5" in path.read_text()  # the explanations survive
+
+
+def test_rumble_packet_shape():
+    from buff.rumble import packet
+    assert packet(300, -5) == bytes([0x09, 0, 0x6A, 0x09, 0, 0x03, 0, 0, 255, 0, 0x10, 0, 0xEB])
+
+
+def test_mixer_combines_times_out_and_scales():
+    from buff.rumble import Effect, Mixer
+    t = [100.0]
+    m = Mixer(clock=lambda: t[0])
+    m.upload(0, Effect(strong=65535, weak=0, length_ms=500))
+    m.upload(1, Effect(strong=10000, weak=32768, length_ms=0))
+    assert m.level() == (0, 0)  # uploaded, not playing
+    m.play(0, 1)
+    m.play(1, 1)
+    assert m.level() == (255, 128)
+    t[0] += 0.6  # effect 0 has run its 500 ms
+    assert m.level() == (39, 128)
+    m.play(1, 0)  # the game stops it
+    assert m.level() == (0, 0)
+    m.gain = 0.5
+    m.play(0, 1)
+    assert m.level() == (128, 0)
+    m.erase(0)
+    assert m.level() == (0, 0)
+
+
+def test_rumble_settings(tmp_path):
+    path = tmp_path / "config.toml"
+    tuning.save(tuning.Config(rumble=0.4, keep_eco_off=False), path)
+    c = tuning.load(path)
+    assert (c.rumble, c.keep_eco_off, c.problems) == (0.4, False, [])
+    path.write_text("[rumble]\nstrength = 6\nkeep_eco_off = 1\n")
+    c = tuning.load(path)
+    assert (c.rumble, c.keep_eco_off, len(c.problems)) == (1.0, True, 2)
+
+
+class FakeCommands:
+    """Plays the controller: refuses writes in hardware mode, like the real one."""
+
+    def __init__(self, eco=1):
+        from buff import control
+        self.c = control
+        self.props = {0x03: 1, 0x0B: eco}
+        self.log = []
+
+    def request(self, body, timeout=1.0):
+        cmd, prop = body[0], body[1]
+        if cmd == 0x01:
+            ok = prop == 0x03 or self.props[0x03] == 2
+            if ok:
+                self.props[prop] = body[3]
+            self.log.append((prop, body[3], ok))
+            return bytes([1, 0, cmd, 0 if ok else 0x09, 0])
+        return bytes([1, 0, cmd, 0, self.props[prop]])
+
+
+def test_turning_eco_off_goes_through_software_mode_and_back():
+    from buff import control
+    fake = FakeCommands(eco=1)
+    cmds = control.Commands.__new__(control.Commands)
+    cmds.request = fake.request
+    assert cmds.eco_on()
+    cmds.turn_eco_off()
+    assert not cmds.eco_on()
+    assert fake.props[0x03] == 1  # back in hardware mode
+    assert fake.log == [(0x03, 2, True), (0x0B, 0, True), (0x03, 1, True)]
+
+
+def test_motors_repeat_while_running_and_stop_once():
+    from buff.rumble import Motors
+    t, sent = [0.0], []
+    m = Motors("", clock=lambda: t[0], write=lambda fd, b: sent.append((b[8], b[9])))
+    m.set(200, 100)
+    m.set(200, 100)  # too soon to repeat
+    t[0] += 0.11
+    m.set(200, 100)  # repeat
+    m.set(0, 0)
+    t[0] += 1
+    m.set(0, 0)  # stopped: no repeats
+    assert sent == [(200, 100), (200, 100), (0, 0)]
+
+
+def test_boost_caps_at_full():
+    from buff.rumble import Effect, Mixer
+    m = Mixer()
+    m.gain = 2.0
+    m.upload(0, Effect(strong=65535 // 4, weak=60000, length_ms=0))
+    m.play(0, 1)
+    assert m.level() == (127, 255)
+
+
+def test_mixer_effects_survive_a_dump_and_restore():
+    from buff.rumble import Effect, Mixer
+    a = Mixer()
+    a.upload(3, Effect(1000, 2000, 300))
+    b = Mixer()
+    b.restore(__import__("json").loads(__import__("json").dumps(a.dump())))
+    assert b.effects == {3: Effect(1000, 2000, 300)}
+
+
+def test_short_rumbles_are_stretched():
+    from buff.rumble import Effect, Mixer
+    t = [0.0]
+    m = Mixer(clock=lambda: t[0])
+    m.min_ms = 150
+    m.upload(0, Effect(strong=30000, weak=0, length_ms=40))
+    m.play(0, 1)
+    t[0] = 0.1  # past the game's 40 ms, inside the stretched 150 ms
+    assert m.level()[0] > 0
+    t[0] = 0.16
+    assert m.level() == (0, 0)

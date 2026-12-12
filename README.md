@@ -18,15 +18,23 @@ paddles, side buttons and G-keys to use, and tune the sticks and triggers.
 
 ## What works
 
-- Wireless through the USB receiver (`1b1c:3a08` / `3a09`).
+- Wireless through the USB receiver (`1b1c:3a08` / `3a09`), and wired over a USB cable (`1b1c:3a05`).
 - Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
 - Back paddles, side (SAX) buttons, G1-G5 and the player button, each assignable to any pad button.
 - Stick dead zone, outer edge and response curve; trigger start and end points.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
+- **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%) and a minimum length that makes short rumbles like gunshots easier to feel.
 - Copes with the controller sleeping and waking.
 
-**Not yet:** rumble, keyboard keys on the extra buttons, per-game profiles, and the
-wired (USB cable) mode, which hasn't been examined yet.
+**Not yet:** keyboard keys on the extra buttons, and per-game profiles.
+
+### No rumble? Eco mode
+
+The controller has a battery-saving **eco mode that silences the rumble motors**, and a
+hardware press of **G5 toggles it**. A controller can arrive with it switched on. Buff
+checks when the controller connects and after every G5 press, and switches eco mode back
+off (the "Keep eco mode off" setting). Turn that setting off if you'd rather keep eco
+mode for battery life.
 
 ## Install
 
@@ -83,6 +91,18 @@ description, with bit offsets after the report id:
 | 88-106 | buttons 1-19: A B X Y LB RB View Menu LS RS SCUF G1 G2 G3 G4 G5 Player, 2 unknown |
 | 107-119 | an undescribed vendor field: bits 0-3 back paddles, bit 4 left side button, bit 5 right side button |
 
+**Rumble** is the controller's output report `0x09`, an Xbox-style rumble command:
+`09 00 6a 09 00 03 00 00 <heavy> <light> 10 00 eb` (motors 0-255). Its built-in duration
+is short, so Buff repeats it every 100 ms while a game's effect plays.
+
+**Eco mode** is property `0x0b` on the controller's command channel (Corsair's protocol,
+vendor page `0xff42`, report `0x02` out / `0x01` in). The controller refuses to change it
+in its normal hardware mode, so Buff switches to software mode for a moment
+(property `0x03` = 2), sets eco off, and switches straight back (`0x03` = 1). The
+setting then sticks. Thanks to the [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
+and [ZeroCue](https://github.com/N7Steve/ZeroCue) projects, whose code showed the rumble
+command and the session settings.
+
 Depending on the profile stored in the controller, the side buttons and paddles may also
 press a copy of another button (on the one Buff was built on: A, B and the d-pad). Buff
 spots the copy arriving with the extra button and hides it, so the extra button can do
@@ -102,5 +122,6 @@ python3 -m pytest
 
 Buff is an independent project, not made, endorsed or supported by SCUF Gaming or
 Corsair. "SCUF" and "Envision" are their trademarks, used here only to say which
-controller this works with. It only reads the controller: it doesn't change the
-controller's firmware or stored settings.
+controller this works with. It never touches the controller's firmware or stored
+button profile. The one setting it changes is eco mode (off, so rumble works), and only
+while "Keep eco mode off" is ticked.
