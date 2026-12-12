@@ -433,23 +433,43 @@ class SettingsPage(QWidget):
         return box
 
     def macros_box(self) -> QGroupBox:
-        box = QGroupBox("Macros: set an extra button to \"Macro 1-3\" to play one")
+        box = QGroupBox("Macros: one press plays a series of button presses")
         f = QFormLayout(box)
-        self.macro_edits: dict[str, QLineEdit] = {}
-        for m in tuning.MACROS:
-            edit = QLineEdit()
-            edit.setPlaceholderText("e.g.  A 60, B+X 120, wait 200, key:F5 50")
-            edit.textChanged.connect(lambda t, e=edit: e.setStyleSheet(
-                "" if tuning.parse_macro(t) is not None else "border: 1px solid #eb5757;"))
-            self.macro_edits[m] = edit
-            f.addRow(f"Macro {m}", edit)
-        note = QLabel("Each step is some buttons (joined with +) held for some milliseconds; "
-                      "\"wait 200\" pauses. Buttons are pad names (A B X Y LB RB LT RT LS RS "
-                      "DUP DDOWN DLEFT DRIGHT VIEW MENU HOME) or keys like key:F5.")
+        note = QLabel("Make a macro here, then choose <b>Macro 1</b>, <b>2</b> or <b>3</b> "
+                      "for a paddle or other button under <i>Extra buttons</i> (near the top).")
         note.setWordWrap(True)
         note.setStyleSheet("color: #8b949e;")
         f.addRow(note)
+        self.macro_texts: dict[str, str] = {m: "" for m in tuning.MACROS}
+        self.macro_labels: dict[str, QLabel] = {}
+        for m in tuning.MACROS:
+            label = QLabel()
+            label.setWordWrap(True)
+            self.macro_labels[m] = label
+            change = QPushButton("Edit…")
+            change.clicked.connect(lambda _c=False, m=m: self.edit_macro(m))
+            row = QHBoxLayout()
+            row.addWidget(label, 1)
+            row.addWidget(change)
+            f.addRow(f"Macro {m}", row)
         return box
+
+    def edit_macro(self, m: str) -> None:
+        from buff.macro_dialog import MacroDialog
+
+        dialog = MacroDialog(m, self.macro_texts[m], self)
+        if dialog.exec():
+            self.macro_texts[m] = dialog.text()
+            self.show_macros()
+            self.say(f"Macro {m} changed: press Save to keep it.", "#4fc3f7")
+
+    def show_macros(self) -> None:
+        from buff import macros
+
+        for m, label in self.macro_labels.items():
+            text = macros.describe(self.macro_texts[m])
+            label.setText(text)
+            label.setStyleSheet("color: #8b949e;" if text == "Not set" else "")
 
     def desktop_box(self) -> QGroupBox:
         box = QGroupBox("Shortcuts and desktop mode")
@@ -615,8 +635,8 @@ class SettingsPage(QWidget):
         for name, box in self.turbo_checks.items():
             box.setChecked(name in c.turbo)
         self.turbo_rate.set(c.turbo_rate)
-        for m, edit in self.macro_edits.items():
-            edit.setText(c.macros.get(m, ""))
+        self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
+        self.show_macros()
         self.mouse_speed.set(c.mouse_speed)
         self.show_light()
         for name, combo in self.combos.items():
@@ -654,7 +674,7 @@ class SettingsPage(QWidget):
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),
-                          macros={m: e.text().strip() for m, e in self.macro_edits.items()},
+                          macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
         return c
@@ -663,8 +683,8 @@ class SettingsPage(QWidget):
         c = self.gather()
         for m, text in c.macros.items():
             if tuning.parse_macro(text) is None:
-                self.say(f"Macro {m} isn't understood. Write steps like: A 60, B+X 120, "
-                         "wait 200, key:F5 50", "#eb5757")
+                self.say(f"Macro {m} isn't understood: press its Edit… button to fix it.",
+                         "#eb5757")
                 return
         if c.t_end <= c.t_start:
             self.say("Triggers: 'Full at' must be above 'Start registering after'.", "#eb5757")

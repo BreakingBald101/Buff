@@ -31,7 +31,8 @@ the **rumble motors work** in games.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
-  (button sequences, e.g. `A 60, B+X 120, wait 200, key:F5 50`) for any extra button.
+  (a series of presses, built step by step or recorded from the controller) for any
+  extra button.
 - **Shortcuts:** hold the Player button and press G1 to follow the running game's
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
   stick moves the mouse, A clicks, the d-pad is the arrow keys).
