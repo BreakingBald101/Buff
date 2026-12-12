@@ -1,0 +1,168 @@
+{
+ "version": 1,
+ "device": {
+  "name": "Scuf Gaming SCUF Envision Pro Wireless USB Receiver V2",
+  "vendor": "1b1c",
+  "product": "3a08"
+ },
+ "controls": {
+  "A": {
+   "type": "key",
+   "code": 304
+  },
+  "B": {
+   "type": "key",
+   "code": 305
+  },
+  "X": {
+   "type": "key",
+   "code": 306
+  },
+  "Y": {
+   "type": "key",
+   "code": 307
+  },
+  "LB": {
+   "type": "key",
+   "code": 308
+  },
+  "RB": {
+   "type": "key",
+   "code": 309
+  },
+  "LT": {
+   "type": "axis",
+   "code": 3,
+   "sign": 1,
+   "min": 0,
+   "max": 1023
+  },
+  "RT": {
+   "type": "axis",
+   "code": 4,
+   "sign": 1,
+   "min": 0,
+   "max": 1023
+  },
+  "VIEW": {
+   "type": "key",
+   "code": 310
+  },
+  "MENU": {
+   "type": "key",
+   "code": 311
+  },
+  "HOME": {
+   "type": "key",
+   "code": 314
+  },
+  "LS": {
+   "type": "key",
+   "code": 312
+  },
+  "RS": {
+   "type": "key",
+   "code": 313
+  },
+  "DUP": {
+   "type": "hat",
+   "code": 17,
+   "sign": -1
+  },
+  "DDOWN": {
+   "type": "hat",
+   "code": 17,
+   "sign": 1
+  },
+  "DLEFT": {
+   "type": "hat",
+   "code": 16,
+   "sign": -1
+  },
+  "DRIGHT": {
+   "type": "hat",
+   "code": 16,
+   "sign": 1
+  },
+  "LX-": {
+   "type": "axis",
+   "code": 0,
+   "sign": -1,
+   "min": -32768,
+   "max": 32767
+  },
+  "LX+": {
+   "type": "axis",
+   "code": 0,
+   "sign": 1,
+   "min": -32768,
+   "max": 32767
+  },
+  "LY-": {
+   "type": "axis",
+   "code": 1,
+   "sign": -1,
+   "min": -32768,
+   "max": 32767
+  },
+  "LY+": {
+   "type": "axis",
+   "code": 1,
+   "sign": 1,
+   "min": -32768,
+   "max": 32767
+  },
+  "RX-": {
+   "type": "axis",
+   "code": 2,
+   "sign": -1,
+   "min": -32768,
+   "max": 32767
+  },
+  "RX+": {
+   "type": "axis",
+   "code": 2,
+   "sign": 1,
+   "min": -32768,
+   "max": 32767
+  },
+  "RY-": {
+   "type": "axis",
+   "code": 5,
+   "sign": -1,
+   "min": -32768,
+   "max": 32767
+  },
+  "RY+": {
+   "type": "axis",
+   "code": 5,
+   "sign": 1,
+   "min": -32768,
+   "max": 32767
+  },
+  "P1": {
+   "type": "key",
+   "code": 704
+  },
+  "P2": {
+   "type": "key",
+   "code": 315
+  },
+  "P3": {
+   "type": "key",
+   "code": 316
+  },
+  "P4": {
+   "type": "key",
+   "code": 317
+  },
+  "P5": {
+   "type": "key",
+   "code": 318
+  },
+  "P6": {
+   "type": "key",
+   "code": 319
+  }
+ }
+}

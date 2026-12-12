@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from buff import device, macros, report, tuning
+from buff import device, macros, tuning
 
 NOTHING = "—"
 CHOOSE_KEY = "__key__"
@@ -231,6 +231,7 @@ class MacroDialog(QDialog):
             return
         try:
             self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            self.decoder = device.decoder_for(node)
         except OSError as e:
             self.note.setText(f"Can't read the controller ({e.strerror}).")
             return
@@ -254,7 +255,7 @@ class MacroDialog(QDialog):
                 return
             if not chunk:
                 break
-            st = report.parse(chunk)
+            st = self.decoder.parse(chunk)
             if st is None:
                 continue
             held = set(st.pressed)

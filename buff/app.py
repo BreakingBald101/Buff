@@ -327,12 +327,27 @@ class Window(QMainWindow):
             self.finish()
 
     def finish(self) -> None:
-        info = {"name": self.dev.name if self.dev else "", "vendor": "1b1c",
+        info = {"name": self.dev.name if self.dev else "",
+                "vendor": f"{self.dev.info.vendor:04x}" if self.dev else "",
                 "product": f"{self.dev.info.product:04x}" if self.dev else ""}
         data = mapping.to_map(self.session, info, self.ranges)
         path = mapping.save(data)
         self.enter_test(data, fresh=True)
-        self.say(f"Saved to {path}", "#66bb6a")
+        if not self.dev:
+            self.say(f"Saved to {path}", "#66bb6a")
+            return
+        from buff import layout
+        ids = (self.dev.info.vendor, self.dev.info.product)
+        if ids in device.MODELS and device.MODELS[ids].layout:
+            self.say(f"Saved to {path}. Buff already knows this model, so this is a check: "
+                     "nothing about the driver changes.", "#66bb6a")
+        elif layout.from_map(data) is None:
+            self.say("Saved, but the layout is missing something Buff needs (all four stick "
+                     "directions, both triggers and the main buttons). Run it again.", "#eb5757")
+        else:
+            mapping.save(data, layout.learned_path(*ids))
+            self.say("Learned. Buff now drives this controller: it takes over within a "
+                     "second once the driver runs again.", "#66bb6a")
 
     # -- finding hidden buttons ---------------------------------------------
 

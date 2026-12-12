@@ -8,6 +8,14 @@ from buff import report, tuning
 from buff import driver
 from buff.pad import VirtualKeyboard, VirtualPad
 
+
+def v2_decoder():
+    from pathlib import Path
+    from buff import hiddesc, layout
+    desc = bytes.fromhex((Path(__file__).parent / "fixtures" /
+                          "envision-pro-v2-receiver.hex").read_text())
+    return layout.Decoder(hiddesc.gamepad_report(desc), layout.ENVISION_PRO_V2)
+
 # Real messages recorded from the receiver.
 REST = bytes.fromhex("06000000000000000000008000000000")
 A = bytes.fromhex("06000000000000000000008001000000")
@@ -332,6 +340,7 @@ def _session_with(cfg):
     from buff import driver
     s = driver.Session.__new__(driver.Session)
     s.commands, s.cfg = FakeCommands2(), cfg
+    s.decoder = v2_decoder()
     s.soft, s.shown_light, s.resting = False, None, False
     s.last_input = 0.0
     from buff import extras
@@ -422,12 +431,8 @@ def test_shift_keys_never_reach_the_game():
     held = bytearray(16); held[0] = 6
     st = report.State(0, 0, 0, 0, 0, 0, {"PROFILE", "G1"})
     s.decopier.apply = lambda x: x
-    report_parse = report.parse
-    report.parse = lambda d: st
-    try:
-        s.handle(bytes(held))
-    finally:
-        report.parse = report_parse
+    s.decoder = type("D", (), {"parse": staticmethod(lambda d: st)})()
+    s.handle(bytes(held))
     assert s.pad.sent.get((E.EV_KEY, E.BTN_A), 0) == 0
 
 
@@ -488,6 +493,9 @@ def test_players_come_and_go(monkeypatch):
             self.battery, self.charge, self.desktop, self.soft = 80, 2, None, False
             self.shown_light, self.wake, self.many, self.player_no = None, False, False, 1
             self.closed = False
+            self.match = types.SimpleNamespace(name="SCUF Envision Pro V2", how="known",
+                                               vendor=0x1B1C, product=0x3A08)
+            self.firmware = "0.28.133"
             made[node] = self
 
         def check_eco(self): pass
@@ -536,7 +544,8 @@ def test_players_come_and_go(monkeypatch):
                                                                                  close=lambda: None), False))
     monkeypatch.setattr(driver, "VirtualPad", Pad)
     monkeypatch.setattr(driver, "Session", FakeSession)
-    monkeypatch.setattr(driver.device, "gamepad_hidraws", lambda: list(nodes))
+    monkeypatch.setattr(driver.device, "controllers", lambda: [
+        types.SimpleNamespace(node=n, decoder=True) for n in nodes])
     monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(driver, "load_config", lambda path=None: tuning.Config())
     monkeypatch.setattr(driver.profiles, "running_appid", lambda proc=None: None)

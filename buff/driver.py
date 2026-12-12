@@ -158,7 +158,12 @@ class Session:
                  kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None,
                  others: bool = False):
         self.node = hidraw
-        self.kind = device.connection(hidraw)
+        match = device.classify(hidraw)
+        if match is None or match.decoder is None:
+            raise ValueError(match.reason if match else "not a SCUF gamepad")
+        self.match = match
+        self.decoder = match.decoder
+        self.kind = match.connection
         self.fd = os.open(hidraw, os.O_RDONLY | os.O_NONBLOCK)
         self.pad, self.cfg, self.kbd = pad, cfg, kbd
         self.decopier = report.Decopier()
@@ -199,6 +204,12 @@ class Session:
         self.last_input = time.monotonic()
         self.resting = False  # handed back to the controller after a quiet spell
         self.many = False  # more than one controller connected (for messages)
+        self.firmware = ""
+        if self.commands:
+            try:
+                self.firmware = self.commands.firmware()
+            except (OSError, control.CommandError):
+                pass
         self.player_no = 1  # which player this controller is (set by the main loop)
         self.battery: int | None = None
         self.charge = 0
@@ -268,7 +279,7 @@ class Session:
             self.apply_lights()
 
     def handle(self, data: bytes) -> None:
-        st = report.parse(data)
+        st = self.decoder.parse(data)
         if st is None:
             return
         self.last_input = time.monotonic()
@@ -385,7 +396,7 @@ class Session:
             if not chunk:
                 break
             data = chunk
-            if data[0] == report.REPORT_ID and data != self.last:
+            if data[0] == self.decoder.report_id and data != self.last:
                 self.last = data
                 self.handle(data)
 
@@ -460,6 +471,8 @@ def main() -> int:
     next_check = 0.0
     waiting_said = False
     denied = 0
+    announced: set[tuple] = set()
+    strangers: list = []
 
     def sessions() -> list[Session]:
         return [sl.session for sl in slots.values() if sl.session]
@@ -502,7 +515,19 @@ def main() -> int:
             if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
                 open_nodes = {se.node for se in sessions()}
-                new = [n for n in device.gamepad_hidraws() if n not in open_nodes]
+                found = device.controllers()
+                new = [m.node for m in found if m.decoder and m.node not in open_nodes]
+                strangers = [m for m in found if m.decoder is None]
+                for m in strangers:  # say once per controller; never take it over
+                    key = (m.vendor, m.product, m.how)
+                    if key not in announced:
+                        announced.add(key)
+                        log.warning("%s (%04x:%04x) left as Linux sees it: %s", m.name,
+                                    m.vendor, m.product, m.reason)
+                        status.notify("Buff: new controller",
+                                      f"{m.name}: {m.reason}. It works as Linux sees it. To "
+                                      "use it with Buff, open Buff → Advanced → Check the "
+                                      "button layout.")
                 if not new and not open_nodes and not waiting_said:
                     log.info("controller off or asleep; waiting")
                     waiting_said = True
@@ -529,7 +554,7 @@ def main() -> int:
                             log.warning("still can't open %s (%s): is the permission rule "
                                         "installed? Run install.sh, or see the README", node, e)
                         continue
-                    except OSError as e:
+                    except (OSError, ValueError) as e:
                         log.warning("couldn't open %s: %s", node, e)
                         next_look = now + 2
                         continue
@@ -538,7 +563,10 @@ def main() -> int:
                     open_nodes.add(node)
                     waiting_said = False
                     denied = 0
-                    log.info("player %d's controller connected, %s (%s)%s", n, se.kind, node,
+                    log.info("player %d's controller connected: %s%s, %s (%s)%s%s", n,
+                             se.match.name, f" (firmware {se.firmware})" if se.firmware else "",
+                             se.kind, node,
+                             " with a learned layout" if se.match.how == "learned" else "",
                              "" if se.hidden else " - its own gamepad is NOT hidden")
                     se.check_eco()
                     se.apply_lights()
@@ -565,6 +593,10 @@ def main() -> int:
                 next_note = now + 1
                 players = [{
                     "player": sl.player,
+                    "name": sl.session.match.name,
+                    "firmware": sl.session.firmware,
+                    "ids": f"{sl.session.match.vendor:04x}:{sl.session.match.product:04x}",
+                    "layout": sl.session.match.how,
                     "connection": sl.session.kind,
                     "battery": sl.session.battery,
                     "charging": sl.session.charge,
@@ -577,6 +609,8 @@ def main() -> int:
                     "battery": first.get("battery"),
                     "charging": first.get("charging"),
                     "controllers": players,
+                    "unrecognised": [{"name": m.name, "ids": f"{m.vendor:04x}:{m.product:04x}",
+                                      "how": m.how, "reason": m.reason} for m in strangers],
                     "profile": None if path == tuning.CONFIG_PATH else path.stem,
                     "profile_name": ("All games (default)" if path == tuning.CONFIG_PATH else
                                      profiles.profiles().get(path.stem, path.stem)),

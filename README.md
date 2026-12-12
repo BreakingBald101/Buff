@@ -120,6 +120,30 @@ To remove everything: `./uninstall.sh` (add `--purge` to delete your settings to
 To update: get the new version (`git pull`) and run `./install.sh` again. Your settings
 and profiles are kept.
 
+## Other models and firmware
+
+| Controller | Status |
+|---|---|
+| SCUF Envision Pro V2, wireless and wired | Supported and tested |
+| SCUF Envision Pro (the first one) | Should work once taught (see below). Same commands as V2 (as [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) drives them), but not yet tried on real hardware |
+| Other or future SCUF controllers | Found and left alone until taught |
+
+Buff reads where each button and stick sits from the controller's own description of
+its messages, so a firmware update that moves things around keeps working. It only
+drives a controller whose layout it knows. If it finds a SCUF controller it doesn't know,
+or a firmware that describes itself differently, it **leaves that controller exactly as
+Linux sees it** and the app says so. To teach it:
+
+1. Open Buff → **Advanced** → **Check the button layout**, and press what it asks for.
+2. When it says "Learned", Buff drives that controller from then on.
+
+Then, please help everyone else: **Advanced → Copy a report**, and paste it into a new
+issue. It holds the controller's ids, firmware, its description of its buttons and a few
+sample messages, nothing personal. With that, the model can be built in.
+
+Back paddles and other buttons a controller doesn't declare to Linux (like the V2's
+paddles and side buttons) can't be taught this way yet; a report lets them be added.
+
 ## Troubleshooting
 
 - **The app says the controller is off, but it's on.** Check the cable or receiver is

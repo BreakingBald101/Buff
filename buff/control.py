@@ -25,6 +25,7 @@ SET, GET, KEEPALIVE = 0x01, 0x02, 0x12
 OPEN, WRITE = 0x0D, 0x06
 LEDS = 9  # the controller's lights, written as 9 reds, then 9 greens, then 9 blues
 PROP_MODE, PROP_ECO = 0x03, 0x0B
+PROP_FIRMWARE = 0x13
 PROP_BATTERY, PROP_CHARGE = 0x0F, 0x10  # battery in tenths of a percent; charging state
 HARDWARE, SOFTWARE = 1, 2
 LINK = {"wired": 0x08, "wireless": 0x09}
@@ -75,6 +76,13 @@ class Commands:
         r = self.request([SET, prop, 0x00, value])
         if r[3] != 0:
             raise CommandError(f"set {prop:#04x} refused (status {r[3]:#04x})")
+
+    def firmware(self) -> str:
+        """The controller's firmware version, e.g. '0.28.133'."""
+        r = self.request([GET, PROP_FIRMWARE, 0x00])
+        if r[3] != 0:
+            raise CommandError(f"firmware refused (status {r[3]:#04x})")
+        return f"{r[4]}.{r[5]}.{r[6]}"
 
     def battery(self) -> tuple[int, int]:
         """(percent, charging state) - see status.CHARGING / ON_BATTERY / FULL."""

@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import device, profiles, report, status, tuning
+from buff import device, profiles, status, tuning
 from buff import control, rumble
 from buff.view import ControllerView
 
@@ -100,18 +100,31 @@ def players_text(note: dict) -> str:
     return " · ".join(bits)
 
 
+def strangers_text(note: dict) -> str:
+    """'' or a nudge about controllers Buff found but doesn't drive yet."""
+    strangers = note.get("unrecognised") or []
+    if not strangers:
+        return ""
+    names = ", ".join(s["name"] for s in strangers)
+    return (f" · new controller found ({names}): Buff isn't driving it yet. "
+            "Advanced → Check the button layout teaches it")
+
+
 def controller_summary(note: dict) -> str:
     if not note.get("connected"):
-        return " · controller off"
+        return " · controller off" + strangers_text(note)
     if players_text(note):
         text = f" · {len(note['controllers'])} controllers: {players_text(note)}"
     else:
         text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
         if battery_text(note):
             text += f" · battery {battery_text(note)}"
+        first = (note.get("controllers") or [{}])[0]
+        if first.get("firmware"):
+            text += f" · firmware {first['firmware']}"
     if note.get("profile"):
         text += f" · profile: {note.get('profile_name')}"
-    return text
+    return text + strangers_text(note)
 
 
 def driver_active() -> bool:
@@ -154,6 +167,7 @@ class TestPage(QWidget):
             return
         try:
             self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            self.decoder = device.decoder_for(node)
         except OSError:
             self.note.setText("Can't read the controller: run the installer so this account "
                               "is allowed to (see README).")
@@ -179,7 +193,7 @@ class TestPage(QWidget):
         if data is None or data == self.last:
             return
         self.last = data
-        st = report.parse(data)
+        st = self.decoder.parse(data)
         if st is None:
             return
         v = self.view
@@ -746,6 +760,7 @@ class DriftCheck(QGroupBox):
             return
         try:
             self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            self.decoder = device.decoder_for(node)
         except OSError as e:
             self.text.setText(f"Can't read the controller ({e.strerror}).")
             return
@@ -774,7 +789,7 @@ class DriftCheck(QGroupBox):
             self.text.setText(f"<b>Let go of both sticks</b> and put the controller down. "
                               f"Measuring in {self.WAIT - elapsed:.0f}…")
             return
-        st = report.parse(data) if data else None
+        st = self.decoder.parse(data) if data else None
         if st:
             self.samples += 1
             for side, (x, y) in (("Left", (st.lx, st.ly)), ("Right", (st.rx, st.ry))):
@@ -829,8 +844,9 @@ class AdvancedPage(QWidget):
         text = QLabel(
             "These tools read the controller the way Linux sees it, so the driver is paused "
             "while one is open and started again when you close it.\n\n"
-            "• Check the button layout: press each control when it lights up. Useful if your "
-            "controller seems to differ from the one Buff was built on.\n"
+            "• Check the button layout: press each control when it lights up. Teaches Buff a "
+            "controller it doesn't know yet (another SCUF model, or new firmware); on one it "
+            "knows, it's just a check.\n"
             "• Find hidden buttons: records what the paddles and side buttons send, for "
             "reporting a problem.")
         text.setWordWrap(True)
@@ -844,7 +860,43 @@ class AdvancedPage(QWidget):
         col.addWidget(b2)
         col.addWidget(self.rumble_box())
         col.addWidget(DriftCheck(main))
+        col.addWidget(self.report_box())
         col.addStretch(1)
+
+    def report_box(self) -> QGroupBox:
+        box = QGroupBox("Report a problem or a new controller")
+        col = QVBoxLayout(box)
+        text = QLabel("Copies what Buff sees (the controller's ids, firmware, how it "
+                      "describes its buttons, a few sample messages and the driver's log; "
+                      "nothing personal) so you can paste it into an issue on Buff's GitHub "
+                      "page. Switch the controller on first.")
+        text.setWordWrap(True)
+        self.report_note = QLabel()
+        self.report_note.setWordWrap(True)
+        button = QPushButton("Copy a report")
+        button.clicked.connect(self.copy_report)
+        row = QHBoxLayout()
+        row.addWidget(button)
+        row.addWidget(self.report_note, 1)
+        col.addWidget(text)
+        col.addLayout(row)
+        return box
+
+    def copy_report(self) -> None:
+        from buff import diagnose
+
+        self.report_note.setText("Gathering…")
+        QApplication.processEvents()
+        text = diagnose.report()
+        QApplication.clipboard().setText(text)
+        path = os.path.join(os.path.expanduser("~"), "buff-report.md")
+        try:
+            with open(path, "w") as f:
+                f.write(text + "\n")
+            where = f" and saved to {path}"
+        except OSError:
+            where = ""
+        self.report_note.setText(f"Copied{where}. Paste it into a new issue on GitHub.")
 
     def rumble_box(self) -> QGroupBox:
         box = QGroupBox("Rumble")
