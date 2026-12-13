@@ -203,9 +203,7 @@ class Session:
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
         self.hidden = device.find_gamepad(hidraw) or (None if others else device.find_gamepad())
-        if self.hidden is None and device.private_gamepad():
-            log.info("the controller's own gamepad is kept private by Buff's rule; "
-                     "Steam and games only see Buff's pad")
+        self.private = self.hidden is None and device.private_gamepad()
         if self.hidden:
             try:
                 self.hidden.grab()  # games stop seeing the half-decoded pad
@@ -635,7 +633,9 @@ def main() -> int:
                              se.match.name, f" (firmware {se.firmware})" if se.firmware else "",
                              se.kind, node,
                              " with a learned layout" if se.match.how == "learned" else "",
-                             "" if se.hidden else " - its own gamepad is NOT hidden")
+                             "" if se.hidden else (" - its own gamepad is kept private by Buff's rule"
+                                                   if getattr(se, "private", False)
+                                                   else " - its own gamepad is NOT hidden"))
                     se.check_eco()
                     se.apply_lights()
                     if n in desktop_players() and se.mouse:  # kept across a driver restart
