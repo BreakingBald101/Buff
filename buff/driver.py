@@ -770,6 +770,7 @@ class Session:
                 if out or mic:
                     if not getattr(self, "audio_before", None):
                         self.audio_before = audio.defaults()
+                        audio.remember(self.audio_before)
                         log.info("headset and mic are now the default sound devices")
                     audio.set_defaults(out, mic)
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
@@ -804,9 +805,10 @@ class Session:
         self.audio_before = None
         def run() -> None:
             now_out, now_mic = audio.defaults()
-            ours = now_out and (now_out.startswith(audio.SINK_PREFIX) or now_out == eq.NODE)
-            our_mic = now_mic and (now_mic.startswith(audio.SOURCE_PREFIX) or now_mic == micfilter.NODE)
-            audio.set_defaults(before[0] if ours else None, before[1] if our_mic else None)
+            audio.remember((now_out, now_mic))  # something the person picked themselves
+            out, mic = audio.to_restore(before)
+            audio.set_defaults(out if audio.is_ours(now_out) else None,
+                               mic if audio.is_ours(now_mic) else None)
             log.info("default sound devices put back")
         run() if wait else audio.background(run)
 
@@ -1214,6 +1216,7 @@ def main() -> int:
     for sl in slots.values():
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
+    next_remember = 0.0
     next_check = 0.0
     next_find = 0.0
     waiting_said = False
@@ -1276,6 +1279,9 @@ def main() -> int:
                     apply_levels(cfg, path)
                     apply_ptt(cfg)
                     log.info("settings reloaded")
+            if now >= next_remember:  # the speakers and mic the person uses without the headset
+                next_remember = now + 15
+                audio.background(lambda: audio.remember(audio.defaults()))
             if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
                 open_nodes = {se.node for se in sessions()}

@@ -71,3 +71,33 @@ def test_mic_check_suggestion():
     level, noisy = audio.suggest_mic([0.08] * 50, [0.5] * 100, 160)
     assert level == 160 and noisy
     assert audio.suggest_mic([0.0] * 10, [0.0] * 10, 120) == (120, False)
+
+
+def test_never_puts_the_controller_back_as_the_speakers(monkeypatch, tmp_path):
+    from buff import audio
+    monkeypatch.setattr(audio, "REMEMBERED", tmp_path / "sound-before.json")
+    monkeypatch.setattr(audio, "WIREPLUMBER_DEFAULTS", tmp_path / "default-nodes")
+    scuf = audio.SINK_PREFIX + "x.analog-stereo"
+    scuf_mic = audio.SOURCE_PREFIX + "x.mono-fallback"
+    sinks = [scuf, "speakers", "hdmi", "buff_eq"]
+    monkeypatch.setattr(audio, "_names", lambda kind: sinks if kind == "sinks" else [scuf_mic, "desk_mic", "buff_mic"])
+    monkeypatch.setattr(audio, "_best", lambda kind: "hdmi" if kind == "sinks" else "desk_mic")
+    assert audio.is_ours(scuf) and audio.is_ours("buff_eq") and not audio.is_ours("speakers")
+    # what was default before was real speakers: those
+    assert audio.to_restore(("speakers", "desk_mic")) == ("speakers", "desk_mic")
+    # it was the controller itself (after a restart), nothing remembered: the best there is
+    assert audio.to_restore((scuf, scuf_mic)) == ("hdmi", "desk_mic")
+    # remembered speakers win over the best guess; the controller is never remembered
+    audio.remember((scuf, scuf_mic))
+    assert not (tmp_path / "sound-before.json").exists()
+    audio.remember(("speakers", scuf_mic))
+    assert audio.to_restore((scuf, scuf_mic)) == ("speakers", "desk_mic")
+    sinks.remove("speakers")  # remembered speakers gone (unplugged): fall back
+    assert audio.to_restore((scuf, None))[0] == "hdmi"
+
+    sinks.append("onboard")  # the sound system's history, when Buff remembers nothing
+    (tmp_path / "sound-before.json").unlink()
+    (tmp_path / "default-nodes").write_text(
+        "[default-nodes]\ndefault.configured.audio.sink=" + scuf + "\n"
+        "default.configured.audio.sink.1=hdmi\ndefault.configured.audio.sink.0=onboard\n")
+    assert audio.to_restore((scuf, None))[0] == "onboard"

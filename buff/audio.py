@@ -12,9 +12,12 @@ sidetone, which plays your own voice back quietly so you don't shout.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import threading
+from pathlib import Path
 
 from buff import headset
 
@@ -57,6 +60,100 @@ def defaults() -> tuple[str | None, str | None]:
     s = _run("pactl", "get-default-sink")
     m = _run("pactl", "get-default-source")
     return (s.strip() if s else None), (m.strip() if m else None)
+
+
+# The speakers and mic in use when the controller's headset isn't: what Buff puts back.
+REMEMBERED = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "buff" / "sound-before.json"
+
+
+def is_ours(name: str | None) -> bool:
+    """The controller's own sound devices, or one of Buff's (equaliser, mic chain)."""
+    return bool(name) and (name.startswith(SINK_PREFIX) or name.startswith(SOURCE_PREFIX)
+                           or name.startswith("buff_"))
+
+
+def remember(defaults_now: tuple[str | None, str | None]) -> None:
+    """Note whichever of the current defaults aren't the controller's, to put back later."""
+    out, mic = defaults_now
+    keep = {k: v for k, v in (("sink", out), ("source", mic)) if v and not is_ours(v)}
+    if not keep:
+        return
+    try:
+        old = json.loads(REMEMBERED.read_text())
+    except (OSError, ValueError):
+        old = {}
+    if all(old.get(k) == v for k, v in keep.items()):
+        return
+    old.update(keep)
+    try:
+        REMEMBERED.parent.mkdir(parents=True, exist_ok=True)
+        REMEMBERED.write_text(json.dumps(old))
+    except OSError:
+        pass
+
+
+def _best(kind: str) -> str | None:
+    """The device the sound system ranks highest, leaving out the controller and Buff's."""
+    out = _run("pactl", "-f", "json", "list", kind)
+    try:
+        devices = json.loads(out) if out else []
+    except ValueError:
+        return None
+    best, best_p = None, -1
+    for d in devices:
+        name, props = d.get("name", ""), d.get("properties", {})
+        if is_ours(name) or name.endswith(".monitor"):
+            continue
+        try:
+            p = int(props.get("priority.session", 0))
+        except (TypeError, ValueError):
+            p = 0
+        if p > best_p:
+            best, best_p = name, p
+    return best
+
+
+WIREPLUMBER_DEFAULTS = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "wireplumber" / "default-nodes"
+
+
+def _chosen_before(key: str) -> list[str]:
+    """The sound system's own history of chosen speakers or mics, newest first."""
+    try:
+        text = WIREPLUMBER_DEFAULTS.read_text()
+    except OSError:
+        return []
+    found = {}
+    for line in text.splitlines():
+        k, _, v = line.partition("=")
+        base = "default.configured.audio." + key
+        if k == base:
+            found[-1] = v.strip()
+        elif k.startswith(base + ".") and k[len(base) + 1:].isdigit():
+            found[int(k[len(base) + 1:])] = v.strip()
+    return [found[i] for i in sorted(found)]
+
+
+def to_restore(before: tuple[str | None, str | None]) -> tuple[str | None, str | None]:
+    """What to put back: what was default before, unless that was the controller (as it
+    can be after a restart); then the speakers and mic Buff remembers, then the newest
+    the sound system's own history has, then the one it ranks highest."""
+    try:
+        saved = json.loads(REMEMBERED.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    picked = []
+    for value, key, kind in ((before[0], "sink", "sinks"), (before[1], "source", "sources")):
+        if value and not is_ours(value):
+            picked.append(value)
+            continue
+        present = _names(kind)
+        old = saved.get(key)
+        if old and old in present:
+            picked.append(old)
+            continue
+        history = [n for n in _chosen_before(key) if not is_ours(n) and n in present]
+        picked.append(history[0] if history else _best(kind))
+    return picked[0], picked[1]
 
 
 def set_defaults(sink_name: str | None, source_name: str | None) -> None:
