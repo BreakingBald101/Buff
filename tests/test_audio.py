@@ -19,3 +19,12 @@ def test_missing_headset_is_quiet(monkeypatch):
     assert audio.sink() is None and audio.source() is None
     assert audio.toggle_mic() is None and audio.nudge_volume(5) is None
     assert audio.muted("source", None) is None
+
+
+def test_mic_can_be_boosted_but_headphones_stop_at_100(monkeypatch):
+    sent = []
+    monkeypatch.setattr(audio, "_run", lambda *a, **k: sent.append(a) or "")
+    audio.set_volume("source", "mic", 250)
+    audio.set_volume("source", "mic", 900)
+    audio.set_volume("sink", "out", 150)
+    assert [a[-1] for a in sent] == ["250%", "300%", "100%"]

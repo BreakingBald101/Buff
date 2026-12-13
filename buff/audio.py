@@ -79,9 +79,13 @@ def volume(kind: str, name: str | None) -> int | None:
     return parse_volume(_run("pactl", f"get-{kind}-volume", name) or "")
 
 
+MIC_BOOST_MAX = 300  # percent: the mic can be boosted in software, the headphones can't
+
+
 def set_volume(kind: str, name: str | None, percent: int) -> None:
+    top = MIC_BOOST_MAX if kind == "source" else 100
     if name:
-        _run("pactl", f"set-{kind}-volume", name, f"{max(0, min(100, percent))}%")
+        _run("pactl", f"set-{kind}-volume", name, f"{max(0, min(top, percent))}%")
 
 
 def muted(kind: str, name: str | None) -> bool | None:

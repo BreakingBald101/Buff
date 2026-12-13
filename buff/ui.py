@@ -520,7 +520,7 @@ class AudioLive(QGroupBox):
         f.addRow(self.missing)
         self.volume = Slider(0.0, 1.0, pct)
         self.mute = QCheckBox("Mute the headset")
-        self.mic_level = Slider(0.0, 1.0, pct)
+        self.mic_level = Slider(0.0, 3.0, pct)
         self.mic_mute = QCheckBox("Mute the mic")
         self.meter = QProgressBar()
         self.meter.setRange(0, 100)
@@ -532,8 +532,9 @@ class AudioLive(QGroupBox):
         self.use_now.clicked.connect(self.make_default)
         f.addRow(explain("Headset volume", "Changes straight away."), self.volume)
         f.addRow(self.mute)
-        f.addRow(explain("Mic level", "How loud you are to others. Changes straight away."),
-                 self.mic_level)
+        f.addRow(explain("Mic level", "How loud you are to others. Over 100% boosts a quiet "
+                                      "mic (it also boosts background noise). Changes "
+                                      "straight away."), self.mic_level)
         f.addRow(self.mic_mute)
         f.addRow(explain("Mic test", "Talk: the bar should move. If it doesn't, check "
                                      "the mic isn't muted."), self.meter)
