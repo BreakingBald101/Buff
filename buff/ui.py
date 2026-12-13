@@ -348,6 +348,22 @@ class SettingsPage(QWidget):
         f.addRow("Dead zone (ignore movement near the centre)", self.deadzone)
         f.addRow("Full tilt reached at", self.outer)
         f.addRow("Response curve (above 1 = finer near the centre)", self.curve)
+        self.right_same = QCheckBox("Right stick uses the same settings")
+        self.r_deadzone = Slider(0.0, 0.5, pct)
+        self.r_outer = Slider(0.5, 1.0, pct)
+        self.r_curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        f.addRow(self.right_same)
+        self.right_rows = [("Right stick dead zone", self.r_deadzone),
+                           ("Right stick full tilt at", self.r_outer),
+                           ("Right stick response curve", self.r_curve)]
+        for label, w in self.right_rows:
+            f.addRow(label, w)
+        self.sticks_form = f
+
+        def same_changed(on: bool) -> None:
+            for _, w in self.right_rows:
+                f.setRowVisible(w, not on)
+        self.right_same.toggled.connect(same_changed)
         trig = QGroupBox("Triggers")
         f = QFormLayout(trig)
         f.addRow("Start registering after", self.t_start)
@@ -421,6 +437,7 @@ class SettingsPage(QWidget):
         col.addWidget(rum)
         col.addWidget(self.lights_box())
         col.addWidget(self.turbo_box())
+        col.addWidget(self.toggle_box())
         col.addWidget(self.macros_box())
         col.addWidget(self.desktop_box())
         col.addStretch(1)
@@ -445,6 +462,17 @@ class SettingsPage(QWidget):
         self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second")
         f.addRow("Speed", self.turbo_rate)
         col.addLayout(f)
+        return box
+
+    def toggle_box(self) -> QGroupBox:
+        box = QGroupBox("Toggle: press once to hold, press again to let go")
+        grid = QGridLayout(box)
+        self.toggle_checks: dict[str, QCheckBox] = {}
+        names = dict(TARGET_NAMES)
+        for i, name in enumerate(tuning.TURBO_ABLE):
+            box_ = QCheckBox(names.get(name, name).replace(" (full pull)", ""))
+            self.toggle_checks[name] = box_
+            grid.addWidget(box_, i // 7, i % 7)
         return box
 
     def macros_box(self) -> QGroupBox:
@@ -650,6 +678,14 @@ class SettingsPage(QWidget):
         for name, box in self.turbo_checks.items():
             box.setChecked(name in c.turbo)
         self.turbo_rate.set(c.turbo_rate)
+        for name, box in self.toggle_checks.items():
+            box.setChecked(name in c.toggle)
+        self.right_same.setChecked(c.right_same)
+        for _, w in self.right_rows:
+            self.sticks_form.setRowVisible(w, not c.right_same)
+        self.r_deadzone.set(c.r_deadzone)
+        self.r_outer.set(c.r_outer)
+        self.r_curve.set(c.r_curve)
         self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
         self.show_macros()
         self.mouse_speed.set(c.mouse_speed)
@@ -689,6 +725,10 @@ class SettingsPage(QWidget):
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),
+                          toggle=[n for n, b in self.toggle_checks.items() if b.isChecked()],
+                          right_same=self.right_same.isChecked(),
+                          r_deadzone=self.r_deadzone.value(), r_outer=self.r_outer.value(),
+                          r_curve=self.r_curve.value(),
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
@@ -863,6 +903,7 @@ class AdvancedPage(QWidget):
         col.addWidget(DriftCheck(main))
         col.addWidget(self.report_box())
         col.addWidget(self.record_box())
+        col.addWidget(self.headset_box())
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
         check.setChecked(updates.enabled())
@@ -890,6 +931,32 @@ class AdvancedPage(QWidget):
         row.addWidget(self.report_note, 1)
         col.addWidget(text)
         col.addLayout(row)
+        return box
+
+    def headset_box(self) -> QGroupBox:
+        from buff import headset
+
+        box = QGroupBox("Headset volume")
+        col = QVBoxLayout(box)
+        text = QLabel(
+            "With headphones in the controller, Linux's 100% only reaches about half of "
+            "what they can do. This lets the volume slider go all the way. Switching it "
+            "on or off restarts the computer's sound for a second, so not mid-game.")
+        text.setWordWrap(True)
+        check = QCheckBox("Full headset volume")
+        check.setChecked(headset.enabled())
+        note = QLabel()
+
+        def toggled(on: bool) -> None:
+            try:
+                headset.enable() if on else headset.disable()
+                note.setText("On. Set the headset's volume as usual." if on else "Off.")
+            except OSError as e:
+                note.setText(f"Couldn't change it: {e}")
+        check.toggled.connect(toggled)
+        col.addWidget(text)
+        col.addWidget(check)
+        col.addWidget(note)
         return box
 
     def record_box(self) -> QGroupBox:

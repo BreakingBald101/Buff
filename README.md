@@ -27,15 +27,20 @@ the **rumble motors work** in games.
   pad button **or any keyboard key** (quick-save, map, push-to-talk...).
 - **Per-game profiles** for your Steam games: Buff spots the game you start and switches
   to its settings, and back when you quit.
-- Stick dead zone, outer edge and response curve; trigger start and end points.
+- Stick dead zone, outer edge and response curve, the same for both sticks or set
+  separately (say, a finer curve for aiming); trigger start and end points.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
+- **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
   (a series of presses, built step by step or recorded from the controller) for any
   extra button.
 - **Shortcuts:** hold the Player button and press G1 to follow the running game's
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
-  stick moves the mouse, A clicks, the d-pad is the arrow keys).
+  stick moves the mouse, A clicks, the d-pad is the arrow keys). Desktop mode stays on
+  through a driver restart.
+- **Full headset volume** (opt-in, Advanced tab): with headphones in the controller,
+  Linux's 100% only reaches about half of what they can do; this fixes it.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
   light strip can show the player number. A cable plugged in while the controller's

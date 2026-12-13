@@ -73,6 +73,12 @@ deadzone = 0.0       # 0-0.5: ignore this much movement around the centre
 outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
 curve = 1.0          # 1 = straight; above 1 = finer control near the centre
 
+[right_stick]
+same = true          # true = the right stick uses the [sticks] values above
+deadzone = 0.0       # used when same = false
+outer = 1.0
+curve = 1.0
+
 [triggers]
 start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
 end = 1.0            # 0.1-1: how far you pull to reach full
@@ -93,6 +99,10 @@ brightness = 1.0     # 0-1
 # Pad buttons that repeat while you hold them, e.g. ["RT", "A"].
 buttons = []
 rate = 10            # 2-30 presses a second
+
+[toggle]
+# Pad buttons that latch: press once to hold, press again to let go, e.g. ["LS", "LT"].
+buttons = []
 
 [macros]
 # A macro is a list of steps, each some buttons held for some milliseconds, e.g.
@@ -143,6 +153,11 @@ class Config:
     hair: bool = False
     turbo: list[str] = field(default_factory=list)
     turbo_rate: float = 10.0
+    toggle: list[str] = field(default_factory=list)
+    right_same: bool = True
+    r_deadzone: float = 0.0
+    r_outer: float = 1.0
+    r_curve: float = 1.0
     macros: dict[str, str] = field(default_factory=dict)
     mouse_speed: float = 1.0
     light_mode: str = "controller"
@@ -192,6 +207,17 @@ def load(path: Path = CONFIG_PATH) -> Config:
     else:
         c.problems.append(f"turbo: buttons = {turbo!r}: use names from {', '.join(TURBO_ABLE)}")
     c.turbo_rate = _num(tb, "rate", 10, 2, 30, c.problems)
+    tg = raw.get("toggle", {}).get("buttons", [])
+    if isinstance(tg, list) and all(x in TURBO_ABLE for x in tg):
+        c.toggle = list(tg)
+    else:
+        c.problems.append(f"toggle: buttons = {tg!r}: use names from {', '.join(TURBO_ABLE)}")
+    rs = raw.get("right_stick", {})
+    same = rs.get("same", True)
+    c.right_same = same if isinstance(same, bool) else True
+    c.r_deadzone = _num(rs, "deadzone", 0.0, 0.0, 0.5, c.problems)
+    c.r_outer = _num(rs, "outer", 1.0, 0.5, 1.0, c.problems)
+    c.r_curve = _num(rs, "curve", 1.0, 0.3, 3.0, c.problems)
     mc = raw.get("macros", {})
     for m in MACROS:
         text = mc.get(m, "")
@@ -230,18 +256,22 @@ def load(path: Path = CONFIG_PATH) -> Config:
     return c
 
 
-def stick(x: int, y: int, c: Config) -> tuple[int, int]:
+def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     """Radial dead zone, outer edge and curve, on raw -32768..32767 values."""
-    if c.deadzone == 0 and c.outer == 1 and c.curve == 1:
+    if right and not c.right_same:
+        dz, outer, curve = c.r_deadzone, c.r_outer, c.r_curve
+    else:
+        dz, outer, curve = c.deadzone, c.outer, c.curve
+    if dz == 0 and outer == 1 and curve == 1:
         return x, y  # untouched: keeps the stick's own square corners
     fx, fy = x / 32767, y / 32767
     mag = math.hypot(fx, fy)
     if mag == 0:
         return 0, 0
-    if mag <= c.deadzone:
+    if mag <= dz:
         return 0, 0
-    scaled = (min(mag, c.outer) - c.deadzone) / (c.outer - c.deadzone)
-    scaled = min(1.0, scaled) ** c.curve
+    scaled = (min(mag, outer) - dz) / (outer - dz)
+    scaled = min(1.0, scaled) ** curve
     k = scaled / mag
     return _clamp16(fx * k * 32767), _clamp16(fy * k * 32767)
 
@@ -311,6 +341,10 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[triggers]", "hair", "true" if c.hair else "false")
     text = _swap(text, "[turbo]", "buttons", "[" + ", ".join(f'"{b}"' for b in c.turbo) + "]")
     text = _swap(text, "[turbo]", "rate", f"{c.turbo_rate:g}")
+    text = _swap(text, "[toggle]", "buttons", "[" + ", ".join(f'"{b}"' for b in c.toggle) + "]")
+    text = _swap(text, "[right_stick]", "same", "true" if c.right_same else "false")
+    for key, value in (("deadzone", c.r_deadzone), ("outer", c.r_outer), ("curve", c.r_curve)):
+        text = _swap(text, "[right_stick]", key, f"{value:g}")
     for m in MACROS:
         text = _swap(text, "[macros]", m, '"' + c.macros.get(m, "").replace('"', "") + '"')
     text = _swap(text, "[desktop]", "speed", f"{c.mouse_speed:g}")

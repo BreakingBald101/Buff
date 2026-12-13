@@ -152,6 +152,27 @@ def load_config(path: Path = tuning.CONFIG_PATH) -> tuning.Config:
     return cfg
 
 
+DESKTOP_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-desktop")
+
+
+def desktop_players() -> set[int]:
+    """Players in desktop mode, remembered until logout so a driver restart keeps it."""
+    try:
+        with open(DESKTOP_PATH) as f:
+            return {int(x) for x in f.read().split() if x.isdigit()}
+    except OSError:
+        return set()
+
+
+def set_desktop(player: int, on: bool) -> None:
+    players = desktop_players() - {player} | ({player} if on else set())
+    try:
+        with open(DESKTOP_PATH, "w") as f:
+            f.write(" ".join(map(str, sorted(players))))
+    except OSError:
+        pass
+
+
 class Session:
     """One connection to the controller: from switch-on (or plug-in) to switch-off."""
 
@@ -197,6 +218,8 @@ class Session:
         self.player = extras.MacroPlayer()
         self.mouse = mouse
         self.desktop: extras.Desktop | None = None
+        self.latched: set[str] = set()
+        self.toggle_down: set[str] = set()
         self.active = "default"  # the profile in use (set by the main loop), for G2/G3
         self.buzz_until = 0.0
         self.wake = False  # a shortcut changed the profile choice: the main loop re-checks
@@ -332,6 +355,8 @@ class Session:
         if self.player.busy:
             outs |= self.player.current(now)
         lt, rt = tuning.trigger(st.lt, cfg), tuning.trigger(st.rt, cfg)
+        if cfg.toggle:
+            outs, lt, rt = self.latch(outs, lt, rt)
         if cfg.turbo and not extras.turbo_on(now, cfg.turbo_rate):
             outs -= set(cfg.turbo)
             if "LT" in cfg.turbo:
@@ -339,13 +364,27 @@ class Session:
             if "RT" in cfg.turbo:
                 rt = 0.0
         lx, ly = tuning.stick(st.lx, st.ly, cfg)
-        rx, ry = tuning.stick(st.rx, st.ry, cfg)
+        rx, ry = tuning.stick(st.rx, st.ry, cfg, right=True)
         self.pad.show(lx, ly, rx, ry, lt, rt, outs)
         if CAPTURE.active:
             CAPTURE.changed("out", self.player_no, pressed=sorted(outs),
                             sticks=[lx, ly, rx, ry], triggers=[round(lt, 3), round(rt, 3)])
         if self.kbd:
             self.kbd.show({c for c in map(tuning.key_code, outs) if c is not None})
+
+    def latch(self, outs: set[str], lt: float, rt: float) -> tuple[set[str], float, float]:
+        """Toggle buttons: each fresh press flips them on or off."""
+        wanted = set(self.cfg.toggle)
+        down = (outs & wanted) | ({"LT"} & wanted if lt > 0.5 else set()) \
+            | ({"RT"} & wanted if rt > 0.5 else set())
+        self.latched = (self.latched ^ (down - self.toggle_down)) & wanted
+        self.toggle_down = down
+        outs = (outs - wanted) | (self.latched - {"LT", "RT"})
+        if "LT" in wanted:
+            lt = 1.0 if "LT" in self.latched else 0.0
+        if "RT" in wanted:
+            rt = 1.0 if "RT" in self.latched else 0.0
+        return outs, lt, rt
 
     def busy(self) -> bool:
         """Whether render() must keep running though nothing new arrived."""
@@ -387,6 +426,7 @@ class Session:
             elif self.mouse:
                 self.desktop = extras.Desktop(self.mouse)
                 self.say("Desktop mode on: left stick moves the mouse (Player + G4 to stop)")
+            set_desktop(self.player_no, self.desktop is not None)
         self.wake = True
 
     def say(self, message: str) -> None:
@@ -585,6 +625,9 @@ def main() -> int:
                              "" if se.hidden else " - its own gamepad is NOT hidden")
                     se.check_eco()
                     se.apply_lights()
+                    if n in desktop_players() and se.mouse:  # kept across a driver restart
+                        se.desktop = extras.Desktop(se.mouse)
+                        log.info("player %d: desktop mode still on", n)
             for n in [n for n, sl in slots.items()  # players 2-4 gone for good: unplug pad
                       if n > 1 and sl.session is None and sl.gone_at is not None
                       and now - sl.gone_at > GONE_GRACE]:

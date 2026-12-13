@@ -566,3 +566,35 @@ def test_players_come_and_go(monkeypatch):
     assert seen[-1] == {1}                  # C took the free player 1 slot, then B left
     assert made["/dev/hidrawC"].pad is first
     assert during == [[False, True]]  # player 2's pad unplugged after B left; player 1's stays
+
+
+def test_toggle_buttons_latch():
+    s = _session_with(tuning.Config(toggle=["LS", "RT"]))
+    s.latched, s.toggle_down = set(), set()
+    outs, lt, rt = s.latch({"LS", "A"}, 0.0, 0.0)  # press LS
+    assert "LS" in outs and "A" in outs
+    outs, lt, rt = s.latch({"A"}, 0.0, 0.0)  # let go: still held
+    assert "LS" in outs
+    outs, lt, rt = s.latch(set(), 0.0, 0.8)  # pull RT: latches full
+    assert rt == 1.0
+    outs, lt, rt = s.latch(set(), 0.0, 0.0)
+    assert rt == 1.0 and "LS" in outs
+    outs, lt, rt = s.latch({"LS"}, 0.0, 0.0)  # press LS again: let go
+    outs, lt, rt = s.latch(set(), 0.0, 0.0)
+    assert "LS" not in outs and rt == 1.0
+
+
+def test_right_stick_can_have_its_own_settings():
+    c = tuning.Config(deadzone=0.0, right_same=False, r_deadzone=0.2)
+    assert tuning.stick(3000, 0, c) == (3000, 0)
+    assert tuning.stick(3000, 0, c, right=True) == (0, 0)
+    c.right_same = True
+    assert tuning.stick(3000, 0, c, right=True) == (3000, 0)
+
+
+def test_desktop_mode_is_remembered(tmp_path, monkeypatch):
+    monkeypatch.setattr(driver, "DESKTOP_PATH", str(tmp_path / "desk"))
+    driver.set_desktop(2, True)
+    driver.set_desktop(1, True)
+    driver.set_desktop(2, False)
+    assert driver.desktop_players() == {1}
