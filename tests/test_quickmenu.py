@@ -315,3 +315,18 @@ def test_software_mode_extra_buttons_come_from_the_command_channel(monkeypatch):
         queue.append(msg)
         s.read_keys()
     assert sent == [{"menu": "open"}, {"menu": "close"}]
+
+
+def test_own_jobs_done_by_buff_in_software_mode(monkeypatch):
+    from test_driver import _session_with
+    monkeypatch.setattr(driver, "menu_button", lambda: "G1")
+    monkeypatch.setattr(driver, "_global", lambda key: "G5" if key == "history" else False)
+    s = _session_with(tuning.Config(buttons={"G2": "none", "G3": "A"}))
+    done = []
+    s.audio_action = done.append
+    for soft in (False, True):
+        s.soft, s.own_down = soft, set()
+        for pressed in ({"G2"}, set(), {"G3"}, set(), {"G4"}, set(), {"PROFILE", "G2"}, set()):
+            s.own_jobs(report.State(pressed=set(pressed)))
+    # hardware mode: the controller does them itself; G3 has a job in Buff; Player+G2 is Buff's
+    assert done == ["audio:down", "audio:mute"]

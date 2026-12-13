@@ -400,6 +400,7 @@ class Session:
         now = time.monotonic()
         self.take_menu_button(st, now)
         self.take_history_button(st)
+        self.own_jobs(st)
         self.player_shortcuts(st)
         self.show_history(st)
         self.record_step(st, now)
@@ -564,6 +565,18 @@ class Session:
                 self.menu_try_open(st, now)
         self.menu_btn_down = down
 
+    OWN_ACTIONS = {"G2": "audio:down", "G3": "audio:up", "G4": "audio:mute"}
+
+    def own_jobs(self, st: report.State) -> None:
+        """In software mode (Buff's lights) the controller stops doing G2-G4's own jobs,
+        headset volume and mute: Buff does them then, for those left unassigned."""
+        down = {g for g in self.OWN_ACTIONS if g in st.pressed} if self.soft else set()
+        for g in down - getattr(self, "own_down", set()):
+            if self.cfg.buttons.get(g, "none") == "none" and g != menu_button() \
+                    and g != _global("history") and "PROFILE" not in st.pressed:
+                self.audio_action(self.OWN_ACTIONS[g])
+        self.own_down = down
+
     def take_history_button(self, st: report.State) -> None:
         """The button history's button shows or hides it, and never reaches the game."""
         b = _global("history")
@@ -697,7 +710,15 @@ class Session:
     def audio_action(self, action: str) -> None:
         """Mic mute and headset volume, off the controller's own thread."""
         def run() -> None:
-            if action == "audio:mic":
+            if action == "audio:mute":  # the headset's sound, like G4 does by itself
+                name = audio.sink()
+                was = audio.muted("sink", name)
+                if was is None:
+                    return
+                audio.set_muted("sink", name, not was)
+                log.info("headset %s", "on" if was else "muted")
+                quickmenu.send({"osd": "text", "text": "Headset on" if was else "Headset muted"})
+            elif action == "audio:mic":
                 now = audio.toggle_mic()
                 if now is not None:
                     _MIC["muted"] = now

@@ -1837,6 +1837,12 @@ class SettingsPage(QWidget):
             grid.addWidget(QLabel(EXTRA_NAMES[name]), row, base)
             grid.addWidget(combo, row, base + 1)
             grid.addWidget(hold, row, base + 2)
+        own = theme.muted(QLabel(
+            "G2, G3 and G4 also keep the controller's own jobs (headset volume down, up and "
+            "mute) when you give them another one: the controller does those by itself. "
+            "Left on their own job, they work even while Buff sets the light."))
+        own.setWordWrap(True)
+        col.addWidget(own)
         main_box = self.main_buttons_box()
         shift_box = self.shift_box()
         sniper_box = self.sniper_box()
