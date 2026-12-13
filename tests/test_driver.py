@@ -788,3 +788,30 @@ def test_push_to_talk_mutes_until_held(monkeypatch):
     assert calls == [True, False, True]
     driver.apply_ptt(tuning.Config())
     assert calls[-1] is False and not driver._PTT["on"]  # no button: the mic is let go
+
+
+def test_recorded_macro_text():
+    steps = [(frozenset(), 900), (frozenset({"A"}), 80), (frozenset(), 120),
+             (frozenset({"B", "X"}), 60), (frozenset(), 2000)]
+    text = driver.recorded_text(steps)
+    assert text == "A 80, wait 120, B+X 60"
+    assert tuning.parse_macro(text) is not None
+    assert driver.recorded_text([(frozenset({"Y"}), 9000)]) == "Y 5000"
+    assert driver.recorded_text([(frozenset(), 100)]) == ""
+
+
+def test_player_view_records_into_the_first_empty_macro(monkeypatch, tmp_path):
+    path = tmp_path / "config.toml"
+    monkeypatch.setattr(driver, "ACTIVE", {"path": path})
+    monkeypatch.setattr(driver, "popup", lambda text: True)
+    saved = {}
+    monkeypatch.setattr(driver.quickmenu, "save_settings", lambda c, p: saved.update(c.macros))
+    s = _session_with(tuning.Config(macros={"1": "A 50"}))
+    s.recording = None
+    monkeypatch.setattr(driver.tuning, "load", lambda p: tuning.Config(macros={"1": "A 50"}))
+    s.record_toggle(0.0)
+    assert s.recording["slot"] == "2"
+    for held, t in (({"A"}, 1.0), (set(), 1.1), ({"B"}, 1.3), (set(), 1.36)):
+        s.record_step(report.State(pressed=set(held)), t)
+    s.record_toggle(2.0)
+    assert saved["2"] == "A 100, wait 200, B 60"

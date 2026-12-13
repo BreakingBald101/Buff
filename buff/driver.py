@@ -374,6 +374,7 @@ class Session:
         now = time.monotonic()
         self.take_menu_button(st, now)
         self.player_shortcuts(st)
+        self.record_step(st, now)
         self.state = st
         self.render(now)
 
@@ -580,8 +581,49 @@ class Session:
         for b, action in AUDIO_KEYS.items():
             if b in st.pressed and b not in self.shift_down:
                 self.audio_action(action)
-        self.shift_down = {g for g in (*SHIFT_KEYS, *AUDIO_KEYS) if g in st.pressed}
-        st.pressed -= set(SHIFT_KEYS) | set(AUDIO_KEYS) | {"G5"}
+        if "VIEW" in st.pressed and "VIEW" not in self.shift_down:
+            self.record_toggle(time.monotonic())
+        self.shift_down = {g for g in (*SHIFT_KEYS, *AUDIO_KEYS, "VIEW") if g in st.pressed}
+        st.pressed -= set(SHIFT_KEYS) | set(AUDIO_KEYS) | {"G5", "VIEW"}
+
+    # ---- recording a macro from the controller (Player + View) -----------------------
+    def record_toggle(self, now: float) -> None:
+        rec = getattr(self, "recording", None)
+        if rec is None:
+            cfg = tuning.load(ACTIVE["path"])
+            slot = next((m for m in tuning.MACROS if not cfg.macros.get(m)), tuning.MACROS[-1])
+            self.recording = {"slot": slot, "since": now, "held": frozenset(), "steps": []}
+            self.buzz_until = now + 0.15
+            log.info("recording macro %s", slot)
+            popup(f"Recording macro {slot}: press the buttons, then Player + View to stop")
+            return
+        self.recording = None
+        self.buzz_until = now + 0.3
+        text = recorded_text(rec["steps"])
+        if not text:
+            popup("Nothing recorded")
+            return
+        try:
+            cfg = tuning.load(ACTIVE["path"])
+            cfg.macros[rec["slot"]] = text
+            quickmenu.save_settings(cfg, ACTIVE["path"])
+        except OSError as e:
+            log.warning("couldn't save the macro: %s", e)
+            popup("Couldn't save the macro")
+            return
+        log.info("macro %s recorded: %s", rec["slot"], text)
+        popup(f"Saved as macro {rec['slot']}. Put it on a button in Settings → Extra buttons, "
+              "or the quick menu's Buttons")
+
+    def record_step(self, st: report.State, now: float) -> None:
+        """While recording: note each change in the buttons held, and how long it lasted."""
+        rec = getattr(self, "recording", None)
+        if rec is None:
+            return
+        held = frozenset(b for b in st.pressed if b in RECORDABLE)
+        if held != rec["held"]:
+            rec["steps"].append((rec["held"], round((now - rec["since"]) * 1000)))
+            rec["held"], rec["since"] = held, now
 
     def audio_action(self, action: str) -> None:
         """Mic mute and headset volume, off the controller's own thread."""
@@ -765,6 +807,25 @@ def menu_button() -> str:
     return _global("button")
 
 
+ACTIVE = {"path": tuning.CONFIG_PATH}  # the settings in use, where a recorded macro goes
+RECORDABLE = {"A", "B", "X", "Y", "LB", "RB", "MENU", "LS", "RS", "DUP", "DDOWN", "DLEFT",
+              "DRIGHT"}
+
+
+def recorded_text(steps: list[tuple[frozenset, int]]) -> str:
+    """Recorded steps as a macro: 'A 80, wait 120, B+X 60'. The wait before the first press
+    and after the last are dropped; each step is kept within 10 ms to 5 s."""
+    while steps and not steps[0][0]:
+        steps = steps[1:]
+    while steps and not steps[-1][0]:
+        steps = steps[:-1]
+    parts = []
+    for held, ms in steps[:40]:
+        name = "+".join(sorted(held)) if held else "wait"
+        parts.append(f"{name} {max(10, min(5000, ms))}")
+    return ", ".join(parts)
+
+
 _PTT = {"on": False}  # Buff is holding the mic muted for push to talk
 
 
@@ -911,6 +972,7 @@ def main() -> int:
             slots[n].gone_at = time.monotonic()
     appid = profiles.running_appid()
     path = chosen_path(appid)
+    ACTIVE["path"] = path
     cfg = load_config(path)
     shown: dict = {}
     next_note = 0.0
@@ -949,6 +1011,7 @@ def main() -> int:
                 appid = profiles.running_appid()
                 if chosen_path(appid) != path:
                     path = chosen_path(appid)
+                    ACTIVE["path"] = path
                     stamp = None
                     if path == tuning.CONFIG_PATH:
                         log.info("back to the normal settings")
