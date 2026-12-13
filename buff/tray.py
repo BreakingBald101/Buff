@@ -127,7 +127,7 @@ class Tray:
         else:
             m.addAction("Resume the driver", lambda: systemctl("start", SERVICE))
         m.addSeparator()
-        m.addAction("Hide this icon (until next login)", self.app.quit)
+        m.addAction("Hide this icon (until next login; the quick menu stops too)", self.app.quit)
 
     def clicked(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -144,10 +144,17 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Buff")
     app.setQuitOnLastWindowClosed(False)
+    from buff import overlay
+    try:
+        app.overlay = overlay.Overlay()  # the quick menu and pop-ups, tray or not
+        app.aboutToQuit.connect(app.overlay.close)
+    except OSError as e:  # another copy is already showing them
+        print(f"Quick menu not started here: {e}", file=sys.stderr)
+        app.overlay = None
     if not QSystemTrayIcon.isSystemTrayAvailable():
         print("No system tray here (GNOME needs the 'AppIndicator' extension). "
               "Buff works without it.", file=sys.stderr)
-        return 0
+        return app.exec() if app.overlay else 0
     app.tray = Tray(app)  # kept alive for the app's lifetime
     return app.exec()
 

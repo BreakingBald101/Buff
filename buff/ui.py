@@ -479,6 +479,38 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
                  ("Never", 0)]
 
 
+def quick_menu_box() -> QGroupBox:
+    """The quick menu's button: one choice for every game, saved straight away."""
+    box = QGroupBox("Quick menu")
+    f = QFormLayout(box)
+    combo = QComboBox()
+    for b in tuning.MENU_BUTTONS:
+        combo.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+    current = tuning.load(tuning.CONFIG_PATH).menu_button
+    combo.setCurrentIndex(max(0, combo.findData(current)))
+    note = QLabel()
+
+    def picked(_i: int) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        c.menu_button = combo.currentData()
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+            note.setText("Saved. It works in every game." if c.menu_button != "none" else "Saved.")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+    combo.currentIndexChanged.connect(picked)
+    text = QLabel("Press this button in a game to open a small menu over it: settings in "
+                  "use, headset volume, mic, equalizer, hearing your own voice, rumble, "
+                  "sniper speed and light. While it's open the game doesn't see the "
+                  "controller; the d-pad chooses and changes, B closes. The button does only "
+                  "this, in every game. (G5 also switches the controller's eco mode.)")
+    text.setWordWrap(True)
+    f.addRow(text)
+    f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
+    f.addRow(note)
+    return box
+
+
 def headset_volume_box() -> QGroupBox:
     from buff import headset
 
@@ -1670,6 +1702,7 @@ class SettingsPage(QWidget):
                           dim_idle=self.dim_idle.currentData(),
                           dim_low_battery=self.dim_low.isChecked(),
                           sleep=self.sleep.currentData(),
+                          menu_button=tuning.load(tuning.CONFIG_PATH).menu_button,  # Tools' own
                           switch_audio=self.switch_audio.isChecked(),
                           eq=self.eq_on.isChecked(),
                           eq_bands=self.eq_gains(),
@@ -2053,7 +2086,7 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, self.rumble_box(), DriftCheck(main))
+        self.tools = scrolling(checks, quick_menu_box(), self.rumble_box(), DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")

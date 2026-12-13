@@ -65,6 +65,11 @@ the **rumble motors work** in games.
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); use the headset and its mic as the computer's default while the
   controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
+- **Quick menu** (Tools → Quick menu): pick a button, such as G1, and pressing it in a game
+  opens a small menu over it for the settings in use, headset volume, mic, equalizer,
+  hearing your own voice, rumble, sniper speed and light. The d-pad drives it and B closes
+  it; the game doesn't see the controller meanwhile. Volume and mic changes also flash a
+  small pop-up. It's shown by Buff's tray program, and needs it running.
 - **Headset equalizer** (Settings → Equalizer): 10 bands from 31 Hz to 16 kHz, with presets
   (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost). It uses
   PipeWire's own filter-chain, so there's nothing extra to install; sliders change the sound

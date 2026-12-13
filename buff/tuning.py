@@ -65,6 +65,7 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
 
 DEFAULT_TEXT = """\
 # Buff settings. Changes apply within a second, even mid-game.
@@ -115,6 +116,11 @@ sidetone = -1        # hear your own voice: -1 = leave it as it is; 0 = off; 1-1
 sidetone_via = "controller"  # "controller" (its own, no delay) or "buff" (louder, for quiet mics)
 eq = false           # true = the headset's sound goes through Buff's equalizer
 eq_bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # dB, -12 to 12: 31, 62, 125, 250, 500 Hz, 1, 2, 4, 8, 16 kHz
+
+[quick_menu]
+# A button that opens Buff's quick menu over the game, in every game. Only the
+# all-games settings file's choice counts. "none", "G1"-"G5" or a paddle or side button.
+button = "none"
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -246,6 +252,7 @@ class Config:
     dim_idle: float = 0.0
     dim_low_battery: bool = True
     sleep: int = -1
+    menu_button: str = "none"
     switch_audio: bool = False
     sidetone: int = -1
     sidetone_via: str = "controller"
@@ -352,6 +359,11 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
+    mb = raw.get("quick_menu", {}).get("button", "none")
+    if mb in MENU_BUTTONS:
+        c.menu_button = mb
+    else:
+        c.problems.append(f"[quick_menu] button: {mb!r} isn't one of the extra buttons")
     au = raw.get("audio", {})
     sw = au.get("switch_to_headset", False)
     c.switch_audio = sw if isinstance(sw, bool) else False
@@ -602,6 +614,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "dim_idle", f"{c.dim_idle:g}")
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
+    text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
     text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")
     text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
     text = _swap(text, "[audio]", "sidetone_via", f'"{c.sidetone_via}"')

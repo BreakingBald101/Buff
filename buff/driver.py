@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import audio, control, eq, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, control, eq, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -362,6 +362,7 @@ class Session:
         self.g5_down = g5
         st = self.decopier.apply(st)
         now = time.monotonic()
+        self.take_menu_button(st, now)
         self.player_shortcuts(st)
         self.state = st
         self.render(now)
@@ -370,6 +371,11 @@ class Session:
     def render(self, now: float) -> None:
         st, cfg = self.state, self.cfg
         if st is None:
+            return
+        if self.menu_step(st, now):  # the quick menu has the controller: the game gets nothing
+            self.pad.neutral()
+            if self.kbd:
+                self.kbd.show(set())
             return
         if self.desktop:
             self.pad.neutral()
@@ -447,6 +453,8 @@ class Session:
         st = self.state
         if st is None:
             return False
+        if getattr(self, "menu_open", False):
+            return True  # held d-pad repeats, and closing by itself when left alone
         if self.desktop:
             return self.desktop.busy(st.lx, st.ly, st.ry)
         if self.player.busy or self.tap_hold().busy:
@@ -488,6 +496,63 @@ class Session:
             set_desktop(self.player_no, self.desktop is not None)
         self.wake = True
 
+    # ---- the quick menu ------------------------------------------------------------------
+    NAV = {"DUP": "up", "DDOWN": "down", "DLEFT": "left", "DRIGHT": "right", "A": "a", "B": "b"}
+
+    def take_menu_button(self, st: report.State, now: float) -> None:
+        """The quick menu's button opens and closes it, and never reaches the game."""
+        b = menu_button()
+        down = b != "none" and b in st.pressed
+        st.pressed.discard(b)
+        if down and not getattr(self, "menu_btn_down", False):
+            if getattr(self, "menu_open", False):
+                self.menu_close()
+            elif getattr(self, "player_no", 1) == 1 or not self.many:
+                self.menu_try_open(st, now)
+        self.menu_btn_down = down
+
+    def menu_try_open(self, st: report.State, now: float) -> None:
+        if not quickmenu.send({"menu": "open"}):
+            self.say("The quick menu needs Buff's tray program running: open Buff once, "
+                     "or log out and back in")
+            return
+        self.menu_open = True
+        self.menu_last = now
+        self.nav_down = {self.NAV[b] for b in self.NAV if b in st.pressed}  # not pressed anew
+        self.nav_next: dict[str, float] = {}
+
+    def menu_close(self) -> None:
+        if getattr(self, "menu_open", False):
+            self.menu_open = False
+            quickmenu.send({"menu": "close"})
+
+    def menu_step(self, st: report.State, now: float) -> bool:
+        """While the menu is open: pass the d-pad (or left stick), A and B to it, with held
+        directions repeating. True while it's open."""
+        if not getattr(self, "menu_open", False):
+            return False
+        held = {self.NAV[b] for b in self.NAV if b in st.pressed}
+        ly, lx = st.ly / 32768, st.lx / 32768
+        held |= ({"up"} if ly < -0.6 else {"down"} if ly > 0.6 else set())
+        held |= ({"left"} if lx < -0.6 else {"right"} if lx > 0.6 else set())
+        for name in sorted(held):
+            if name not in self.nav_down:
+                self.nav_next[name] = now + 0.4
+            elif name in ("up", "down", "left", "right") and now >= self.nav_next.get(name, now + 1):
+                self.nav_next[name] = now + 0.12
+            else:
+                continue
+            self.menu_last = now
+            if name == "b":
+                self.nav_down = held
+                self.menu_close()
+                return True
+            quickmenu.send({"menu": "nav", "button": name})
+        self.nav_down = held
+        if now - self.menu_last > quickmenu.IDLE_CLOSE:
+            self.menu_close()
+        return True
+
     def player_shortcuts(self, st: report.State) -> None:
         """Player is a shift: Player + G1-G4 (profiles, desktop mode) and Player + d-pad
         (headset volume, mic) are Buff's own, and never reach the game."""
@@ -509,12 +574,16 @@ class Session:
             if action == "audio:mic":
                 now = audio.toggle_mic()
                 if now is not None:
-                    self.say("Mic muted" if now else "Mic on")
+                    log.info("mic %s", "muted" if now else "on")
+                    self.buzz_until = time.monotonic() + 0.15
+                    if not quickmenu.send({"osd": "mic", "muted": now}):
+                        status.notify("Buff", "Mic muted" if now else "Mic on")
             else:
                 now = audio.nudge_volume(VOLUME_STEP if action == "audio:up" else -VOLUME_STEP)
                 if now is not None:
                     log.info("headset volume %d%%", now)
                     self.buzz_until = time.monotonic() + 0.05
+                    quickmenu.send({"osd": "volume", "value": now})
         audio.background(run)
 
     def apply_audio(self) -> None:
@@ -583,6 +652,7 @@ class Session:
                 self.motors = None
 
     def close(self) -> None:
+        self.menu_close()
         if getattr(self, "player_no", 1) == 1:
             self.restore_audio(wait=True)
             audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
@@ -614,6 +684,22 @@ class Session:
             os.close(self.fd)
         except OSError:
             pass
+
+
+_MENU = {"checked": 0.0, "stamp": None, "button": "none"}
+
+
+def menu_button() -> str:
+    """The quick menu's button: the all-games settings' choice, whatever profile is in use
+    (looked at again at most once a second)."""
+    now = time.monotonic()
+    if now - _MENU["checked"] >= 1.0:
+        _MENU["checked"] = now
+        stamp = config_stamp(tuning.CONFIG_PATH)
+        if stamp != _MENU["stamp"]:
+            _MENU["stamp"] = stamp
+            _MENU["button"] = tuning.load(tuning.CONFIG_PATH).menu_button
+    return _MENU["button"]
 
 
 def apply_eq(cfg: tuning.Config) -> None:
