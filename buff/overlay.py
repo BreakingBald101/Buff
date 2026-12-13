@@ -51,7 +51,17 @@ def layer_shell_ready() -> bool:
         and QApplication.platformName() == "wayland"
 
 
-def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> bool:
+def target_screen():
+    """The monitor the game is on, else the main one."""
+    from buff.gamescreen import game_screen
+    try:
+        return game_screen() or QApplication.primaryScreen()
+    except Exception:  # noqa: BLE001 - never stop a pop-up over this
+        return QApplication.primaryScreen()
+
+
+def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int],
+               screen=None) -> bool:
     """Put a window on the overlay layer, without keyboard, pinned to the given edges.
     Must run before it's first shown. False if the library isn't there."""
     if not layer_shell_ready():
@@ -78,9 +88,13 @@ def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> 
         f = getattr(lib, name)
         f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_int]
         f(win, value)
-    # On the monitor the compositor calls active (where the focused game is), not the
-    # first one; looked at each time it's shown
-    if hasattr(lib, "_ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE"):
+    # On the game's monitor when Buff could tell which it is; otherwise on the one the
+    # compositor calls active. Looked at each time it's shown.
+    if screen is not None and hasattr(lib, "_ZN12LayerShellQt6Window9setScreenEP7QScreen"):
+        f = lib._ZN12LayerShellQt6Window9setScreenEP7QScreen
+        f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_void_p]
+        f(win, Shiboken.getCppPointer(screen)[0])
+    elif hasattr(lib, "_ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE"):
         f = lib._ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE
         f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_int]
         f(win, SCREEN_FROM_COMPOSITOR)
@@ -92,6 +106,18 @@ def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> 
     f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.POINTER(_Margins)]
     f(win, ctypes.byref(_Margins(*margins)))
     w.setProperty("layer_shell", True)
+    return True
+
+
+def onto_game(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> bool:
+    """Set a small pop-up up on the game's monitor; moved there (hidden first) if it's
+    showing on another. True when it's a layer-shell window."""
+    screen = target_screen()
+    if w.property("on_screen") is not screen or not w.property("layer_shell"):
+        if w.isVisible():
+            w.hide()
+        w.setProperty("on_screen", screen)
+        return make_layer(w, anchors, margins, screen)
     return True
 
 
@@ -184,7 +210,7 @@ def set_accent(colour: str) -> None:
 def _place(w: QWidget, where: str) -> None:
     if w.property("layer_shell"):
         return  # the compositor places it by its anchors
-    screen = QApplication.primaryScreen()
+    screen = w.property("on_screen") or QApplication.primaryScreen()
     if not screen:
         return
     g = screen.availableGeometry()
@@ -238,7 +264,7 @@ class Panel(QWidget):
         self.scale = quickmenu.tuning.MENU_SIZES.get(look.menu_size, 1.0)
         self.first = 0
         self.fit()
-        screen = QApplication.primaryScreen()
+        screen = target_screen()
         g = screen.availableGeometry() if screen else None
         anchors, margins, point = menu_spot(look.menu_position, look.menu_x, look.menu_y,
                                             (g.width(), g.height()) if g else (1920, 1080),
@@ -249,7 +275,7 @@ class Panel(QWidget):
         self.reach = sh - held - 20 if held else 0
         self.fit()
         # (each time, while it's hidden: the position may have changed)
-        self.layered = make_layer(self, anchors, margins)
+        self.layered = make_layer(self, anchors, margins, screen)
         if not self.layered and g:
             self.move(g.left() + point[0], g.top() + point[1])
         self.show()
@@ -502,8 +528,7 @@ class Popup(QWidget):
         self.text, self.level = text, level
         width = max(320, QFontMetrics(self._font()).horizontalAdvance(text) + 48)
         self.setFixedSize(min(width, 720), 64)
-        if not self.layered:
-            self.layered = make_layer(self, ANCHOR_BOTTOM, (0, 0, 0, 90))
+        self.layered = onto_game(self, ANCHOR_BOTTOM, (0, 0, 0, 90))
         _place(self, "bottom")
         self.show()
         self.raise_()
@@ -555,8 +580,7 @@ class Badge(QWidget):
             self.hide()
             return
         self.level = level
-        if not self.layered:
-            self.layered = make_layer(self, ANCHOR_TOP | ANCHOR_LEFT, (24, 24, 0, 0))
+        self.layered = onto_game(self, ANCHOR_TOP | ANCHOR_LEFT, (24, 24, 0, 0))
         _place(self, "top_left")
         self.show()
         self.update()
@@ -622,7 +646,7 @@ class History(QWidget):
                 setattr(self.look, "history_" + key, value)
         self.scale = quickmenu.tuning.MENU_SIZES.get(self.look.history_size, 1.0)
         rows = max(4, min(30, int(self.look.history_rows)))
-        screen = QApplication.primaryScreen()
+        screen = target_screen()
         g = screen.availableGeometry() if screen else None
         sh = g.height() if g else 1080
         rows = min(rows, int((sh / self.scale - 120 - 76) // self.ROW))  # always fits
@@ -633,7 +657,7 @@ class History(QWidget):
                                             (g.width(), sh) if g else (1920, 1080),
                                             (self.width(), self.height()))
         self.hide()
-        self.layered = make_layer(self, anchors, margins)
+        self.layered = make_layer(self, anchors, margins, screen)
         if not self.layered and g:
             self.move(g.left() + point[0], g.top() + point[1])
         self.show()
@@ -790,15 +814,21 @@ class Overlay:
         self.notifier.activated.connect(self.receive)
 
     def receive(self) -> None:
-        while True:
-            try:
-                data = self.sock.recv(4096)
-            except (BlockingIOError, OSError):
-                return
-            try:
-                self.handle(json.loads(data))
-            except (ValueError, TypeError, AttributeError):
-                continue
+        # Finding the game's monitor waits briefly for KWin; messages that arrive meanwhile
+        # wait their turn rather than being handled halfway through another.
+        self.notifier.setEnabled(False)
+        try:
+            while True:
+                try:
+                    data = self.sock.recv(4096)
+                except (BlockingIOError, OSError):
+                    return
+                try:
+                    self.handle(json.loads(data))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+        finally:
+            self.notifier.setEnabled(True)
 
     def handle(self, m: dict) -> None:
         if m.get("history") == "on":
