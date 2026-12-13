@@ -550,14 +550,37 @@ def quick_menu_box() -> QGroupBox:
         except OSError as e:
             note.setText(f"Couldn't save it: {e}")
     combo.currentIndexChanged.connect(picked)
-    text = QLabel("Press this button in a game to open a small menu over it: settings in "
-                  "use, headset volume, mic, equalizer, hearing your own voice, rumble, "
-                  "sniper speed and light. While it's open the game doesn't see the "
-                  "controller; the d-pad chooses and changes, B closes. The button does only "
-                  "this, in every game. (G5 also switches the controller's eco mode.)")
+    text = QLabel("Press this button in a game to open a menu over it. It has nearly "
+                  "everything: settings in use, starter setups, volume and mic, sound, stick "
+                  "and trigger presets and sliders, what each extra button does, rumble, "
+                  "sniper speed and light, and making a profile for the game you're in. While "
+                  "it's open the game doesn't see the controller; the d-pad chooses and "
+                  "changes, A opens or uses, B goes back and closes. The button does only this, "
+                  "in every game. (G5 also switches the controller's eco mode.)")
     text.setWordWrap(True)
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
+
+    def switch(attr: str, label: str, hint: str) -> None:
+        check = QCheckBox(label)
+        check.setToolTip(tip_text(hint))
+        check.setChecked(getattr(tuning.load(tuning.CONFIG_PATH), attr))
+
+        def changed(on: bool) -> None:
+            c = tuning.load(tuning.CONFIG_PATH)
+            setattr(c, attr, on)
+            try:
+                tuning.save(c, tuning.CONFIG_PATH)
+                note.setText("Saved.")
+            except OSError as e:
+                note.setText(f"Couldn't save it: {e}")
+        check.toggled.connect(changed)
+        f.addRow(check)
+    switch("menu_light", "Turn the controller's light amber while the menu is open",
+           "So you can tell the game isn't getting your buttons.")
+    switch("popups", "Show news over the game: low battery, settings switching, "
+           "controller connected", "Short messages at the bottom of the screen, and a small "
+           "battery mark in the corner at 15% or less until it's charging.")
     f.addRow(note)
     return box
 
@@ -1271,6 +1294,20 @@ class SettingsPage(QWidget):
         self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
                                       "and switch back when it turns off")
         f.addRow(self.switch_audio)
+        self.keep_levels = QCheckBox("Keep a headset volume and mic level for these settings")
+        self.keep_levels.setToolTip(tip_text(
+            "Remembers the volume and mic level as they are now, and sets them whenever these "
+            "settings come into use. In a game's profile, that game always starts at its own "
+            "volume. Changes from the controller or quick menu are kept too."))
+        self.kept_levels = (-1, -1)
+
+        def keep(on: bool) -> None:
+            if on and self.kept_levels == (-1, -1):
+                from buff import audio
+                self.kept_levels = (audio.volume("sink", audio.sink()) or 50,
+                                    audio.volume("source", audio.source()) or 100)
+        self.keep_levels.toggled.connect(keep)
+        f.addRow(self.keep_levels)
         from buff import micfilter
         self.noise_filter = QCheckBox("Clean up background noise on the mic")
         f.addRow(explain("Noise filter", "Takes fans, keyboards and hum off your voice before "
@@ -1725,6 +1762,10 @@ class SettingsPage(QWidget):
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
         self.switch_audio.setChecked(c.switch_audio)
+        self.kept_levels = (c.volume, c.mic_level)
+        self.keep_levels.blockSignals(True)
+        self.keep_levels.setChecked(c.volume >= 0 or c.mic_level >= 0)
+        self.keep_levels.blockSignals(False)
         self.eq_on.setChecked(c.eq)
         self.surround.setChecked(c.surround)
         self.night.setChecked(c.night)
@@ -1908,6 +1949,10 @@ class SettingsPage(QWidget):
                           dim_low_battery=self.dim_low.isChecked(),
                           sleep=self.sleep.currentData(),
                           menu_button=tuning.load(tuning.CONFIG_PATH).menu_button,  # Tools' own
+                          popups=tuning.load(tuning.CONFIG_PATH).popups,
+                          menu_light=tuning.load(tuning.CONFIG_PATH).menu_light,
+                          volume=self.kept_levels[0] if self.keep_levels.isChecked() else -1,
+                          mic_level=self.kept_levels[1] if self.keep_levels.isChecked() else -1,
                           switch_audio=self.switch_audio.isChecked(),
                           eq=self.eq_on.isChecked(),
                           surround=self.surround.isChecked(),
