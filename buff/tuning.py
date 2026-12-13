@@ -12,6 +12,7 @@ try:
 except ModuleNotFoundError:  # Python 3.10 (Ubuntu 22.04, Mint 21): the same thing, packaged
     import tomli as tomllib
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 
 from buff.mapping import CONFIG_DIR
@@ -393,8 +394,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
         if path.parent.name == "profiles":  # a profile that has gone: never recreate it blank
             return Config()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(DEFAULT_TEXT)
+        write_file(path, DEFAULT_TEXT)
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:  # (ValueError: not text, or not valid TOML)
@@ -824,6 +824,31 @@ def dim_light(c: Config, idle_s: float, battery: int | None, on_power: bool) -> 
 
 def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     """Write the settings back, in the same commented layout as the default file."""
+    write_file(path, render(c))
+    return path
+
+
+def write_file(path: Path, text: str) -> None:
+    """Replace a settings file in one step: the driver, which reads it whenever it
+    changes, never sees it empty or half written. Each writer has its own temporary file,
+    so the app, the Quick Menu Overlay and the driver can save at the same moment."""
+    import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def render(c: Config) -> str:
+    """The settings as text, in the same commented layout as the default file."""
     text = DEFAULT_TEXT
     for key, value in (("deadzone", c.deadzone), ("outer", c.outer), ("curve", c.curve),
                        ("x_speed", c.x_speed), ("y_speed", c.y_speed),
@@ -905,11 +930,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     if extra:
         text = text.replace(marker, "".join("\n" + line for line in extra) + marker, 1)
     text += "".join(f'{n} = "{t}"\n' for n, t in c.shift_buttons.items())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
-    return path
+    return text
 
 
 def _comment_at(line: str) -> int:

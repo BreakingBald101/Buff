@@ -70,6 +70,24 @@ def menu_spot(position: str, x: float, y: float, screen: tuple[int, int],
 
 
 
+# Desktops whose compositor (GNOME's Mutter) has no layer shell: asking Qt for it there
+# leaves the overlay's windows unable to appear at all.
+NO_LAYER_SHELL = {"GNOME", "PANTHEON", "UNITY", "BUDGIE-DESKTOP"}
+
+
+def overlay_mode(env: dict, have_layer_lib: bool) -> str:
+    """How the overlay's windows are made: "layer-shell" (Wayland desktops that support
+    it: KDE, Sway, Hyprland), "xcb" (X11, or XWayland where there's no layer shell), or
+    "plain" (Wayland with neither)."""
+    wayland = env.get("WAYLAND_DISPLAY") or env.get("XDG_SESSION_TYPE") == "wayland"
+    desktops = {d.strip().upper() for d in env.get("XDG_CURRENT_DESKTOP", "").split(":")}
+    if wayland and have_layer_lib and not desktops & NO_LAYER_SHELL:
+        return "layer-shell"
+    if env.get("DISPLAY"):
+        return "xcb"
+    return "plain"
+
+
 def send(message: dict, path: Path = SOCKET) -> bool:
     """Tell the tray program something. False if it isn't listening."""
     try:

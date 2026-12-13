@@ -67,9 +67,8 @@ def profiles(folder: Path = PROFILES_DIR) -> dict[str, str]:
 
 def save(c: tuning.Config, appid: str, name: str, folder: Path = PROFILES_DIR) -> Path:
     path = path_for(appid, folder)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tuning.save(c, path)
-    path.write_text(f"{NAME_LINE}{name}\n" + path.read_text())
+    name = " ".join(str(name).split())  # one line: a line break would end the comment
+    tuning.write_file(path, f"{NAME_LINE}{name}\n" + tuning.render(c))
     return path
 
 

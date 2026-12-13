@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -72,6 +71,14 @@ def notify(text: str) -> None:
     print(text)
 
 
+def is_download(name: str) -> bool:
+    """A release's Buff download, however its name is spelt (buff-1.0.tar.gz, Buff-1.0.tar.gz)."""
+    return name.lower().startswith("buff-") and name.lower().endswith(".tar.gz")
+
+
+MAX_DOWNLOAD = 20 * 1024 * 1024
+
+
 def _asset_url(tag: str) -> str:
     req = urllib.request.Request(f"https://api.github.com/repos/{updates.REPO}/releases/tags/{tag}",
                                  headers={"Accept": "application/vnd.github+json",
@@ -79,7 +86,7 @@ def _asset_url(tag: str) -> str:
     with urllib.request.urlopen(req, timeout=10) as r:
         release = json.load(r)
     for a in release.get("assets", []):
-        if a.get("name", "").startswith("buff-") and a["name"].endswith(".tar.gz"):
+        if is_download(a.get("name", "")):
             return a["browser_download_url"]
     raise ValueError(f"release {tag} has no Buff download")
 
@@ -92,9 +99,10 @@ def download(tag: str, into: Path) -> Path:
     archive = into / "buff.tar.gz"
     req = urllib.request.Request(url, headers={"User-Agent": f"Buff/{__version__}"})
     with urllib.request.urlopen(req, timeout=60) as r, open(archive, "wb") as f:
-        shutil.copyfileobj(r, f, length=1 << 16)
-        if f.tell() > 20 * 1024 * 1024:
-            raise ValueError("download is far too big for Buff")
+        while chunk := r.read(1 << 16):  # stop as soon as it's too big, not after
+            f.write(chunk)
+            if f.tell() > MAX_DOWNLOAD:
+                raise ValueError("download is far too big for Buff")
     with tarfile.open(archive) as t:
         for m in t.getmembers():
             if m.name.startswith(("/", "..")) or ".." in Path(m.name).parts \
@@ -126,8 +134,11 @@ def switch_over(target: str) -> bool:
         return True
     if not idle():
         return False
-    subprocess.run(["systemctl", "--user", "stop", "buff.service"], capture_output=True, timeout=30)
-    subprocess.run(["systemctl", "--user", "start", "buff.service"], capture_output=True, timeout=30)
+    # A restart, not a stop and start: systemd keeps the virtual pad open across it, so
+    # even a game Buff can't tell is running (one without a profile, from Heroic or
+    # Lutris, left idle for a cutscene) keeps its controller through the update.
+    subprocess.run(["systemctl", "--user", "restart", "buff.service"], capture_output=True,
+                   timeout=30)
     subprocess.run(["pkill", "-f", "python.* -m buff.tray"], capture_output=True)
     tray = Path.home() / ".local" / "bin" / "buff-tray"
     if tray.exists():

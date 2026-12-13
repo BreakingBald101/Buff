@@ -103,7 +103,11 @@ def report() -> str:
     lines = ["## Buff report", "",
              f"- Buff: {_version()}",
              f"- System: {_distro()}, Linux {platform.release()}, Python {platform.python_version()}",
-             f"- Driver: {_run('systemctl', '--user', 'is-active', 'buff') or 'unknown'}", ""]
+             f"- Driver: {_run('systemctl', '--user', 'is-active', 'buff') or 'unknown'}"]
+    from buff import audio
+    missing = audio.missing_tools()
+    lines += [f"- Missing sound commands: {', '.join(sorted(missing))}" if missing
+              else "- Sound commands: all there", ""]
     note = status.read()
     for c in note.get("controllers") or []:
         lines.append(f"- Player {c.get('player')}: {c.get('name', '?')} ({c.get('ids', '?')}), "

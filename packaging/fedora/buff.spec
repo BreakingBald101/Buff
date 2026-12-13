@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.4
+Version:        0.13.5
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -10,6 +10,10 @@ BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.10
 Requires:       systemd
 Recommends:     python3-pyside6
+Recommends:     pulseaudio-utils
+Recommends:     alsa-utils
+Recommends:     pipewire-utils
+Recommends:     libnotify
 Suggests:       ladspa-swh-plugins
 Suggests:       ladspa-noise-suppression-for-voice
 Suggests:       layer-shell-qt
@@ -28,11 +32,33 @@ Includes a settings app, a tray icon and in-game overlays.
 %install
 sh packaging/files/install-files.sh . %{buildroot}
 rm -f %{buildroot}/usr/share/licenses/buff/LICENSE  # %%license puts it there
+# Buff's driver starts by itself at every login, for every user
+mkdir -p %{buildroot}%{_userpresetdir}
+echo "enable buff.service" > %{buildroot}%{_userpresetdir}/80-buff.preset
 
 %post
+%systemd_user_post buff.service
 udevadm control --reload || :
-udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input || :
-echo "Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
+if [ "$1" -eq 1 ]; then
+    # Access to the controller and the virtual pad now. Not the input devices: the hide
+    # rule would take the controller's own gamepad from games before Buff's driver runs.
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc || :
+    echo "Buff's driver starts by itself at your next login. To start it now, as your"
+    echo "normal user:  systemctl --user start buff"
+else
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input || :
+    echo "Restart Buff's driver to use the new version:  systemctl --user restart buff"
+fi
+
+%preun
+%systemd_user_preun buff.service
+
+%postun
+if [ "$1" -eq 0 ]; then
+    udevadm control --reload || :
+    # Give the controller's own gamepad back to games now, not at its next reconnect.
+    udevadm trigger --subsystem-match=input --subsystem-match=hidraw || :
+fi
 
 %files
 %license LICENSE
@@ -41,6 +67,7 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %{_bindir}/buff
 %{_bindir}/buff-tray
 %{_userunitdir}/buff.service
+%{_userpresetdir}/80-buff.preset
 %{_udevrulesdir}/70-buff.rules
 %{_udevrulesdir}/71-buff-hide.rules
 %{_datadir}/applications/buff.desktop
@@ -48,6 +75,15 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.5-1
+- Fixes from a full audit: the headset mic is never unmuted when the controller
+  connects; automatic updates work again; the driver starts by itself at login
+  from the package, and removing it gives the controller back at once; the
+  installer keeps a version you go back to; notifications and audio clean-up no
+  longer freeze the controller; the Quick Menu Overlay shows on GNOME; Check eco
+  mode keeps Buff's light; settings and profiles are saved in one step; missing
+  sound commands are named.
+
 * Sun Dec 13 2026 Buff contributors - 0.13.4-1
 - Sound switches back to your speakers when the headset is unplugged from the
   controller, and to the headset when it's plugged in; battery icon (charging, full,

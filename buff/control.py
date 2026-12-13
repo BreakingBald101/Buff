@@ -186,7 +186,13 @@ class Commands:
                 self.set(PROP_MODE, HARDWARE)
 
     def turn_eco_off(self) -> None:
-        """Software mode for a moment, eco off, then hardware mode again whatever happens."""
+        """Eco off. The controller only takes it in software mode: if it's there already
+        (the driver showing Buff's light), just set it and leave the mode alone, or the
+        driver would lose its light and extra buttons without knowing. Otherwise software
+        mode for a moment, eco off, then hardware mode again whatever happens."""
+        if self.mode() == SOFTWARE:
+            self.set(PROP_ECO, 0)
+            return
         self.set(PROP_MODE, SOFTWARE)
         try:
             self.set(PROP_ECO, 0)

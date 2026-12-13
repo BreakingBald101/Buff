@@ -143,8 +143,10 @@ curl -fsSL https://raw.githubusercontent.com/BreakingBald101/Buff/main/get-buff.
 (Prefer to read it first? Download `get-buff.sh`, look it over, then `sh get-buff.sh`.)
 
 **As a package:** `packaging/` holds an Arch `PKGBUILD` and a Fedora `buff.spec`, which
-install Buff system-wide so it updates with the rest of your system. After installing
-one, start the driver as your normal user: `systemctl --user enable --now buff`.
+install Buff system-wide so it updates with the rest of your system. The driver then
+starts by itself at every login; to start it straight away, run as your normal user:
+`systemctl --user start buff`. The headset features use `pactl`, `amixer` and PipeWire's
+`pw-` commands, which most desktops already have (the packages list them as optional).
 
 **By hand:**
 

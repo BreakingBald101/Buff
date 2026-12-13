@@ -1,2 +1,8 @@
 #!/bin/sh
+# Started at every login. Without PySide6 (an optional dependency) there's no tray icon:
+# say so once in the log rather than leave a traceback.
+if ! /usr/bin/python3 -c 'import PySide6.QtWidgets' 2>/dev/null; then
+    echo "buff-tray: PySide6 isn't installed, so there's no tray icon (the driver still works)" >&2
+    exit 0
+fi
 PYTHONPATH=/usr/share/buff exec /usr/bin/python3 -m buff.tray "$@"

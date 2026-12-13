@@ -198,6 +198,20 @@ def test_turning_eco_off_goes_through_software_mode_and_back():
     assert fake.log == [(0x03, 2, True), (0x0B, 0, True), (0x03, 1, True)]
 
 
+def test_turning_eco_off_leaves_software_mode_alone():
+    """The app's "check eco mode" while the driver shows Buff's light: switching back to
+    hardware mode would take the light and extra buttons from the driver unseen."""
+    from buff import control
+    fake = FakeCommands(eco=1)
+    fake.props[0x03] = 2  # the driver has it in software mode
+    cmds = control.Commands.__new__(control.Commands)
+    cmds.request = fake.request
+    cmds.turn_eco_off()
+    assert not cmds.eco_on()
+    assert fake.props[0x03] == 2
+    assert fake.log == [(0x0B, 0, True)]
+
+
 def test_motors_repeat_while_running_and_stop_once():
     from buff.rumble import Motors
     t, sent = [0.0], []
@@ -481,7 +495,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
 
         def neutral(self): pass
         def service_ff(self, mixer): os.read(self.fd, 1)
-        def close(self): self.closed = True
+        def close(self, wait=True): self.closed = True
 
     nodes = ["/dev/hidrawA"]
     gone = set()
@@ -512,7 +526,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
         def busy(self): return False
         def render(self, now): pass
         def rumble(self, level): pass
-        def close(self): self.closed = True
+        def close(self, wait=True): self.closed = True
 
         def read(self):
             os.read(self.fd, 1)
@@ -930,6 +944,7 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
     monkeypatch.setattr(driver, "apply_eq", lambda cfg: None)
     monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
     monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
     monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)
     monkeypatch.setattr(audio, "sink", lambda: audio.SINK_PREFIX + "x")
     monkeypatch.setattr(audio, "source", lambda: None)
@@ -999,3 +1014,115 @@ def test_weak_signal_popup_once_until_it_recovers(monkeypatch):
     sig["bars"] = 1
     check(201)
     assert len(shown) == 2
+
+
+def _mic_calls(monkeypatch):
+    from buff import audio
+    calls = []
+    monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(audio, "source", lambda: "alsa_input.usb-Scuf_Gaming_x")
+    monkeypatch.setattr(audio, "set_muted", lambda kind, name, on: calls.append(on))
+    return calls
+
+
+def test_connecting_never_unmutes_a_mic_the_person_muted(monkeypatch):
+    """Without push to talk, a controller waking up or reconnecting after a dropout used
+    to switch a muted mic back on."""
+    calls = _mic_calls(monkeypatch)
+    monkeypatch.setitem(driver._PTT, "on", False)
+    cfg = tuning.Config()
+    assert not tuning.uses_ptt(cfg)
+    for _ in range(3):  # connects, drops out, reconnects...
+        driver.ptt_on_connect(cfg)
+    assert calls == []
+
+
+def test_connecting_with_push_to_talk_mutes_the_new_mic(monkeypatch):
+    calls = _mic_calls(monkeypatch)
+    cfg = tuning.Config(buttons={"PADDLE_L1": "audio:ptt"})
+    assert tuning.uses_ptt(cfg)
+    monkeypatch.setitem(driver._PTT, "on", True)  # already on for the controller before
+    driver.ptt_on_connect(cfg)
+    assert calls == [True] and driver._PTT["on"]
+    # push to talk switched off later: Buff lets go of the mute it made
+    driver.apply_ptt(tuning.Config())
+    assert calls == [True, False]
+
+
+def test_notifications_never_hold_up_the_controller(monkeypatch):
+    """The driver's loop sends notifications (low battery, dropouts, shortcuts); a slow
+    notification service used to stall the pad for up to 5 seconds."""
+    import threading
+    from buff import status
+    release, started = threading.Event(), threading.Event()
+
+    def slow(*a):
+        started.set()
+        release.wait(5)
+    monkeypatch.setattr(status, "_notify", slow)
+    import time
+    t = time.monotonic()
+    status.notify("Buff", "battery low")
+    assert time.monotonic() - t < 0.5
+    assert started.wait(2)
+    release.set()
+
+
+def test_sound_jobs_run_one_at_a_time_in_order():
+    """A controller leaving stops the sound chain; one connecting starts it. Run side by
+    side, a late stop could undo the start."""
+    import threading
+    import time
+    from buff import audio
+    done, running, overlap = [], [0], []
+    lock = threading.Lock()
+
+    def job(name, pause):
+        def run():
+            with lock:
+                running[0] += 1
+                overlap.append(running[0])
+            time.sleep(pause)
+            done.append(name)
+            with lock:
+                running[0] -= 1
+        return run
+    audio.serial(job("stop chain", 0.05))
+    audio.serial(job("start chain", 0.0))
+    audio.serial(job("sidetone", 0.0), wait=5)
+    assert done == ["stop chain", "start chain", "sidetone"]
+    assert max(overlap) == 1
+
+
+def test_a_failed_job_does_not_stop_the_queue():
+    from buff import audio
+    done = []
+    audio.serial(lambda: 1 / 0)
+    audio.serial(lambda: done.append(1), wait=5)
+    assert done == [1]
+
+
+def test_half_made_session_closes_what_it_opened(monkeypatch, tmp_path):
+    """Opening a controller that fails part way (it vanished mid-setup) is retried every
+    couple of seconds: each try used to leave files and a thread behind."""
+    from buff import device
+    node = tmp_path / "hidraw9"
+    node.write_bytes(b"")
+    match = types.SimpleNamespace(decoder=v2_decoder(), connection="wired", reason="")
+    monkeypatch.setattr(device, "classify", lambda n: match)
+    monkeypatch.setattr(device, "command_hidraw", lambda n: None)
+    monkeypatch.setattr(driver, "Motors", lambda n: (_ for _ in ()).throw(OSError("no rumble")))
+
+    def vanished(*a):
+        raise OSError("No such device")
+    monkeypatch.setattr(device, "find_gamepad", vanished)
+    opened = []
+    real_open = os.open
+    monkeypatch.setattr(driver.os, "open", lambda *a: opened.append(real_open(*a)) or opened[-1])
+    import pytest
+    with pytest.raises(OSError):
+        driver.Session(str(node), None, tuning.Config())
+    assert opened
+    for fd in opened:
+        with pytest.raises(OSError):
+            os.fstat(fd)  # closed again

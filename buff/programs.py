@@ -122,3 +122,61 @@ def restart_detached() -> None:
                       "from buff import programs; programs.restart_all()"],
                      env=env, start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _held_marker() -> Path:
+    from buff import status
+    return status.RUNTIME / "buff-driver-held"
+
+
+def hold_driver() -> None:
+    """The app has stopped the driver for a moment (its layout tools read the controller
+    themselves). Should the app end without handing it back, a crash say, a small watcher
+    starts the driver again: with Buff's hide rule, games would otherwise see no
+    controller at all until the next login."""
+    marker = _held_marker()
+    try:
+        marker.write_text(str(os.getpid()))
+    except OSError:
+        return
+    env = os.environ.copy()
+    env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parent.parent))
+    subprocess.Popen([sys.executable, "-c", "import sys; from buff import programs; "
+                      "programs.watch_held(sys.argv[1], int(sys.argv[2]))",
+                      str(marker), str(os.getpid())],
+                     env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def release_driver() -> None:
+    """The app handed the driver back itself: the watcher has nothing to do."""
+    _held_marker().unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def watch_held(marker: str, pid: int, alive=_alive, start=None, sleep=time.sleep) -> bool:
+    """Wait while the driver is held; if the app holding it ends first, start the driver.
+    True if it had to."""
+    start = start or (lambda: _run("systemctl", "--user", "start", SERVICE))
+    path = Path(marker)
+    while path.exists():
+        try:
+            if path.read_text().strip() != str(pid):
+                return False  # held again by a newer copy of the app: its own watcher
+        except OSError:
+            return False
+        if not alive(pid):
+            path.unlink(missing_ok=True)
+            start()
+            return True
+        sleep(1.0)
+    return False

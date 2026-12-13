@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -38,6 +40,64 @@ def _run(*args: str, timeout: float = 5) -> str | None:
 def background(fn, *args) -> None:
     """Run an audio command without holding up the controller."""
     threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+_jobs: queue.Queue | None = None
+_jobs_lock = threading.Lock()
+
+
+def _worker() -> None:
+    while True:
+        fn, done = _jobs.get()
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - one failed job mustn't stop the ones after it
+            import logging
+            logging.getLogger("buff").exception("audio job failed")
+        finally:
+            done.set()
+
+
+def serial(fn, wait: float = 0.0) -> None:
+    """Run a sound setup job (the headset's sound chain, the mic chain, putting the
+    speakers back) after any queued before it, one at a time, off the controller's
+    thread. Jobs that overlapped could undo each other: a chain stopped for a controller
+    that left after the next one had started it, or two copies of the sidetone loop.
+    `wait`: seconds to wait for it to finish (for shutting down)."""
+    global _jobs
+    with _jobs_lock:
+        if _jobs is None:
+            _jobs = queue.Queue()
+            threading.Thread(target=_worker, daemon=True, name="buff-audio").start()
+    done = threading.Event()
+    _jobs.put((fn, done))
+    if wait:
+        done.wait(wait)
+
+
+# The commands Buff's sound features run, and what each one is needed for.
+TOOLS = {
+    "pactl": "headset volume, mic, sidetone and switching to the headset",
+    "amixer": "the controller's own sidetone",
+    "pw-dump": "the equalizer, surround and night mode",
+    "pw-cli": "changing the equalizer live",
+    "pw-play": "the soundboard",
+    "parec": "the mic check's level meter",
+}
+# Which package has each command, by package manager
+TOOL_PACKAGES = {
+    "dnf": {"pactl": "pulseaudio-utils", "amixer": "alsa-utils", "pw-dump": "pipewire-utils",
+            "pw-cli": "pipewire-utils", "pw-play": "pipewire-utils", "parec": "pulseaudio-utils"},
+    "pacman": {"pactl": "libpulse", "amixer": "alsa-utils", "pw-dump": "pipewire",
+               "pw-cli": "pipewire", "pw-play": "pipewire", "parec": "libpulse"},
+    "apt": {"pactl": "pulseaudio-utils", "amixer": "alsa-utils", "pw-dump": "pipewire-bin",
+            "pw-cli": "pipewire-bin", "pw-play": "pipewire-bin", "parec": "pulseaudio-utils"},
+}
+
+
+def missing_tools(which=shutil.which) -> dict[str, str]:
+    """The sound commands that aren't installed: name -> what stops working without it."""
+    return {name: why for name, why in TOOLS.items() if which(name) is None}
 
 
 def _names(kind: str) -> list[str]:

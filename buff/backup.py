@@ -65,7 +65,6 @@ def restore(source: Path, folder: Path = CONFIG_DIR) -> tuple[int, Path | None]:
         save(before, folder)
     with zipfile.ZipFile(source) as z:
         for name in names:
-            target = folder / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(z.read(name))
+            # in one step each: the running driver never reads a half-written file
+            tuning.write_file(folder / name, z.read(name).decode("utf-8", errors="replace"))
     return len(names), before

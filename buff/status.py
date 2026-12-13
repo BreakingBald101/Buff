@@ -15,9 +15,31 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/buff-{os.getuid()}")
+
+def _runtime() -> Path:
+    """The login session's private folder. Without one (never the case under systemd), a
+    folder of Buff's own in /tmp, made private, and only if it's ours: another account
+    could have made that name first to read or plant Buff's files."""
+    given = os.environ.get("XDG_RUNTIME_DIR")
+    if given:
+        return Path(given)
+    folder = Path(f"/tmp/buff-{os.getuid()}")
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        st = folder.lstat()
+        if st.st_uid != os.getuid() or not folder.is_dir() or folder.is_symlink():
+            raise OSError(f"{folder} belongs to someone else")
+        os.chmod(folder, 0o700)
+    except OSError:
+        import tempfile
+        folder = Path(tempfile.mkdtemp(prefix="buff-"))
+    return folder
+
+
+RUNTIME = _runtime()
 STATUS_PATH = RUNTIME / "buff-status.json"
 CHOICE_PATH = RUNTIME / "buff-choice"
 FIND_PATH = RUNTIME / "buff-find"  # the app asks the driver to buzz and flash the controllers
@@ -87,8 +109,18 @@ def choose(value: str, path: Path = CHOICE_PATH, game: str | None = "running") -
     path.write_text(value + ("\n" + str(game) if game else ""))
 
 
-def notify(title: str, body: str, urgent: bool = False) -> None:
-    """A desktop notification, if the desktop offers them. Never raises."""
+def notify(title: str, body: str, urgent: bool = False, wait: bool = False) -> None:
+    """A desktop notification, if the desktop offers them. Never raises, and never holds
+    up the caller (the driver's controller loop): a slow or missing notification service
+    can take seconds to answer. `wait` sends it before returning, for short-lived
+    programs."""
+    if wait:
+        _notify(title, body, urgent)
+    else:
+        threading.Thread(target=_notify, args=(title, body, urgent), daemon=True).start()
+
+
+def _notify(title: str, body: str, urgent: bool) -> None:
     try:
         if shutil.which("notify-send"):
             subprocess.run(["notify-send", "--app-name=Buff", "--icon=buff",

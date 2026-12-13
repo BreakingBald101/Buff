@@ -345,3 +345,18 @@ def test_desktop_row_asks_the_driver(tmp_path, monkeypatch):
     m.note = {"connected": False}
     m.press("a")
     assert len(asked) == 1 and m.value("desktop") == "no controller"
+
+
+def test_overlay_skips_layer_shell_where_the_desktop_has_none():
+    """GNOME has no layer shell: asking Qt for it there left the Quick Menu Overlay and
+    pop-ups unable to appear, whenever layer-shell-qt happened to be installed."""
+    from buff.quickmenu import overlay_mode
+    wl = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "KDE"}, True) == "layer-shell"
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "Hyprland"}, True) == "layer-shell"
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "sway"}, True) == "layer-shell"
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "GNOME"}, True) == "xcb"
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}, True) == "xcb"
+    assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "KDE"}, False) == "xcb"
+    assert overlay_mode({"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "GNOME"}, True) == "plain"
+    assert overlay_mode({"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "XFCE"}, True) == "xcb"  # X11

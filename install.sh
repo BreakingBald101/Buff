@@ -128,6 +128,14 @@ have_ladspa() {
     done
     return 1
 }
+# GNOME (and other desktops built on its Mutter) can't show layer-shell windows: there the
+# overlay uses ordinary windows, and layer-shell-qt would be no use.
+layer_shell_desktop() {
+    case ":${XDG_CURRENT_DESKTOP:-}:" in
+        *:GNOME:*|*:Pantheon:*|*:Unity:*) return 1 ;;
+    esac
+    return 0
+}
 have_layer_shell() {
     ldconfig -p 2>/dev/null | grep -q libLayerShellQtInterface.so.6 \
         || ls /usr/lib*/libLayerShellQtInterface.so.6 /usr/lib/*/libLayerShellQtInterface.so.6 >/dev/null 2>&1
@@ -137,19 +145,37 @@ if command -v dnf >/dev/null; then
     INSTALL=(sudo dnf install -y)
     have_ladspa sc4_1882.so || EXTRAS+=(ladspa-swh-plugins)
     have_ladspa librnnoise_ladspa.so || EXTRAS+=(ladspa-noise-suppression-for-voice)
-    have_layer_shell || EXTRAS+=(layer-shell-qt)
+    layer_shell_desktop && ! have_layer_shell && EXTRAS+=(layer-shell-qt)
+    PM=dnf
 elif command -v pacman >/dev/null && ! $STEAMOS; then
     INSTALL=(sudo pacman -S --needed --noconfirm)
     have_ladspa sc4_1882.so || EXTRAS+=(swh-plugins)
     have_ladspa librnnoise_ladspa.so || EXTRAS+=(noise-suppression-for-voice)
-    have_layer_shell || EXTRAS+=(layer-shell-qt)
+    layer_shell_desktop && ! have_layer_shell && EXTRAS+=(layer-shell-qt)
+    PM=pacman
 elif command -v apt-get >/dev/null; then
     INSTALL=(sudo apt-get install -y)
     have_ladspa sc4_1882.so || EXTRAS+=(swh-plugins)
+    PM=apt
+fi
+# The sound commands Buff runs (volume, mic, equalizer, soundboard): most desktops have
+# them; a minimal system may not, and then those features would quietly do nothing.
+MISSING_TOOLS=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from buff import audio
+pm = sys.argv[2]
+names = sorted({audio.TOOL_PACKAGES.get(pm, {}).get(t, "") for t in audio.missing_tools()} - {""})
+print(" ".join(names) if pm in audio.TOOL_PACKAGES else " ".join(sorted(audio.missing_tools())))' "$HERE" "${PM:-}")
+if [[ -n "$MISSING_TOOLS" ]]; then
+    if [[ -n "${PM:-}" ]] && ! $STEAMOS; then
+        for pkg in $MISSING_TOOLS; do EXTRAS+=("$pkg"); done
+    else
+        echo "     Missing sound commands: $MISSING_TOOLS (headset volume, mic and equalizer"
+        echo "     need them; install them with your package manager)"
+    fi
 fi
 if (( ${#EXTRAS[@]} )) && ! $UPDATE; then
     echo "     Optional: ${EXTRAS[*]}"
-    echo "     (night mode, the mic noise filter, and the quick menu over fullscreen games)"
+    echo "     (sound commands for the headset, night mode, the mic noise filter, and the"
+    echo "      quick menu over fullscreen games)"
     read -r -p "     Install them now? [Y/n] " yn
     if [[ ! "$yn" =~ ^[Nn] ]]; then
         # one at a time: a system without one of them still gets the others
@@ -174,9 +200,10 @@ else
     cp -r "$HERE/buff" "$VERSIONS/$VERSION/"
     find "$VERSIONS/$VERSION" -name __pycache__ -prune -exec rm -rf {} +
     ln -sfn "$VERSION" "$VERSIONS/current"
-    # keep this version and the one before it
-    for old in $(ls -1 "$VERSIONS" | grep -v '^current$' | sort -V | head -n -2); do
-        rm -rf "${VERSIONS:?}/$old"
+    # keep this version and the newest other one (to go back to). Never the one just
+    # installed, even when it's older than what was there (going back after a bad update).
+    for old in $(ls -1 "$VERSIONS" | grep -vxF -e current -e "$VERSION" | sort -V | head -n -1); do
+        rm -rf "${VERSIONS:?}/${old:?}"
     done
     PYPATH="$VERSIONS/$VERSION"
 fi

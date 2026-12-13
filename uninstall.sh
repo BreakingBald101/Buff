@@ -17,8 +17,12 @@ if [[ -f /etc/udev/rules.d/70-buff.rules || -f /etc/udev/rules.d/71-buff-hide.ru
     echo "Removing the permission rules (needs your password)"
     sudo rm -f /etc/udev/rules.d/70-buff.rules /etc/udev/rules.d/71-buff-hide.rules
     sudo udevadm control --reload
+    # Give the controller's own gamepad back to the person at the screen now, not at its
+    # next reconnect: until then games would see no controller at all.
+    sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw || true
 fi
 if [[ "${1:-}" == "--purge" ]]; then
     rm -rf "$CONF/buff"
 fi
-echo "Buff removed. The controller is back to how Linux sees it on its own."
+echo "Buff removed. The controller is back to how Linux sees it on its own (if a game"
+echo "doesn't see it, switch it off and on, or replug the receiver)."

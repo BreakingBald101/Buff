@@ -62,3 +62,14 @@ def test_private_gamepad_spots_a_hidden_v2(tmp_path, monkeypatch):
     assert device.private_gamepad(str(tmp_path))
     monkeypatch.setattr(os, "access", lambda p, mode: True)
     assert not device.private_gamepad(str(tmp_path))
+
+
+def test_stopped_driver_wording_matches_the_hide_rule(tmp_path):
+    """With the hide rule, stopping the driver leaves games with no controller at all:
+    the app and tray must say so, not "games see the controller as Linux does"."""
+    from buff import device
+    assert not device.hide_rule_installed((str(tmp_path),))
+    assert "as Linux does" in device.stopped_effect(False)
+    (tmp_path / device.HIDE_RULE).write_text("")
+    assert device.hide_rule_installed((str(tmp_path),))
+    assert "don't see the controller" in device.stopped_effect(True)

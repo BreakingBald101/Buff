@@ -17,18 +17,27 @@ done
 
 release=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
 tag=$(printf '%s\n' "$release" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
-# The release's own file (GitHub counts its downloads); else the tag's source archive.
-asset=$(printf '%s\n' "$release" | sed -n 's/.*"browser_download_url": *"\([^"]*buff-[^"]*\.tar\.gz\)".*/\1/p' | head -1)
+# The release's own file (GitHub counts its downloads), spelt buff-... or Buff-...;
+# else the tag's source archive.
+asset=$(printf '%s\n' "$release" | sed -n 's/.*"browser_download_url": *"\([^"]*\/[Bb]uff-[^"/]*\.tar\.gz\)".*/\1/p' | head -1)
+if [ -z "$tag" ]; then
+    # GitHub's API allows 60 questions an hour per address (shared networks run out):
+    # the website's "latest release" page names the tag too, without that limit.
+    latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null || true)
+    case "$latest" in
+        */releases/tag/*) tag=${latest##*/} ;;
+    esac
+fi
 if [ -n "$asset" ]; then
     url="$asset"
-    echo "Getting Buff $tag"
 elif [ -n "$tag" ]; then
     url="https://github.com/$REPO/archive/refs/tags/$tag.tar.gz"
-    echo "Getting Buff $tag"
 else
-    url="https://github.com/$REPO/archive/refs/heads/main.tar.gz"
-    echo "Getting Buff (latest code; no release found)"
+    echo "Couldn't find Buff's latest release on GitHub (no connection, or GitHub is busy)."
+    echo "Try again in a few minutes, or download it from https://github.com/$REPO/releases"
+    exit 1
 fi
+echo "Getting Buff $tag"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

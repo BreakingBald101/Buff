@@ -888,10 +888,11 @@ def main() -> int:
     """Run the overlay on its own. On Wayland with layer-shell-qt the windows become
     overlay-layer surfaces; otherwise, under X11 (or XWayland), windows that bypass the
     window manager. Both leave the game's keyboard focus alone."""
-    wayland = os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland"
-    if wayland and ctypes.util.find_library("LayerShellQtInterface"):
+    mode = quickmenu.overlay_mode(os.environ,
+                                  bool(ctypes.util.find_library("LayerShellQtInterface")))
+    if mode == "layer-shell":
         os.environ["QT_WAYLAND_SHELL_INTEGRATION"] = "layer-shell"
-    elif os.environ.get("DISPLAY"):
+    elif mode == "xcb":
         os.environ["QT_QPA_PLATFORM"] = "xcb"  # override-redirect windows never take focus
     from buff import programs
     if not programs.only_one("overlay"):

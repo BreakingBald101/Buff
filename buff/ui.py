@@ -1984,10 +1984,18 @@ class SettingsPage(QWidget):
         self.nav.currentRowChanged.connect(
             lambda row: row in self.nav_page and self.pages.setCurrentIndex(self.nav_page[row]))
         self.nav.setCurrentRow(1)
+        # As wide as the longest entry (with room for a changed-setting dot and the scroll
+        # bar), so no font or language cuts one off behind a sideways scroll bar.
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_width = max(round(200 * T.scale),
+                         self.nav.sizeHintForColumn(0) + 2 * self.nav.frameWidth()
+                         + self.nav.verticalScrollBar().sizeHint().width()
+                         + self.nav.fontMetrics().horizontalAdvance("• ") + 8)
+        self.nav.setFixedWidth(side_width)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search: mic, rumble, dead zone…")
         self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(round(200 * T.scale))
+        self.search.setFixedWidth(side_width)
         self.search.textChanged.connect(self.find_setting)
         self.search.returnPressed.connect(lambda: self.find_setting(self.search.text()))
         self.page_reset = QPushButton("Reset this page")
@@ -2694,8 +2702,8 @@ class SettingsPage(QWidget):
                                               "Buff settings (*.toml)")
         if not path:
             return
-        tuning.save(self.gather(), Path(path))
-        Path(path).write_text(f"{profiles.NAME_LINE}{name}\n" + Path(path).read_text())
+        tuning.write_file(Path(path), f"{profiles.NAME_LINE}{' '.join(name.split())}\n"
+                          + tuning.render(self.gather()))
         self.say(f"Exported the settings shown to {path}.", T.good)
 
     def import_profile(self) -> None:
@@ -3624,8 +3632,8 @@ class MainWindow(QMainWindow):
         self.quit_button = QPushButton("Quit Buff")
         self.quit_button.setToolTip(tip_text(
             "Stops the driver, the tray icon and the Quick Menu Overlay until you start them again "
-            "(Start driver, the Buff app, or your next login). Games then see the controller "
-            "as Linux does."))
+            "(Start driver, the Buff app, or your next login). Until then, "
+            + device.stopped_effect() + "."))
         self.quit_button.clicked.connect(self.quit_buff)
         top.addWidget(self.quit_button)
         tabs = QTabWidget()
@@ -3790,8 +3798,7 @@ class MainWindow(QMainWindow):
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
-            if on else f"{theme.dot(T.muted)} Driver stopped: games see the "
-            "controller as Linux does")
+            if on else f"{theme.dot(T.muted)} Driver stopped: {device.stopped_effect()}")
         self.driver_button.setText("Stop driver" if on else "Start driver")
         self.driver_button.setVisible(True)
 
@@ -3860,6 +3867,11 @@ class MainWindow(QMainWindow):
     def toggle_driver(self) -> None:
         from buff import programs
         if driver_active():
+            if device.hide_rule_installed() and QMessageBox.question(
+                    self, "Stop the driver",
+                    "Stop Buff's driver? Until you start it again, " + device.stopped_effect()
+                    + ".") != QMessageBox.StandardButton.Yes:
+                return
             r = systemctl("stop", SERVICE)
         else:
             r = systemctl("start", SERVICE)
@@ -3884,8 +3896,8 @@ class MainWindow(QMainWindow):
         from buff import programs
         if QMessageBox.question(
                 self, "Quit Buff",
-                "Stop the driver, the tray icon and the Quick Menu Overlay? Games will see the "
-                "controller as Linux does until you start Buff again.") \
+                "Stop the driver, the tray icon and the Quick Menu Overlay? Until you start Buff "
+                "again, " + device.stopped_effect() + ".") \
                 != QMessageBox.StandardButton.Yes:
             return
         programs.quit_all()
@@ -3897,7 +3909,9 @@ class MainWindow(QMainWindow):
             return
         self.resume_driver = driver_active()
         if self.resume_driver:
+            from buff import programs
             systemctl("stop", SERVICE)
+            programs.hold_driver()  # started again even if the app crashes meanwhile
         self.tool = ToolWindow(self.tool_closed)
         if which == "map":
             self.tool.on_restart()
@@ -3909,6 +3923,8 @@ class MainWindow(QMainWindow):
     def tool_closed(self) -> None:
         self.tool = None
         if self.resume_driver:
+            from buff import programs
+            programs.release_driver()
             systemctl("start", SERVICE)
         self.show_driver()
 

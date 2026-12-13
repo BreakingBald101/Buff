@@ -13,7 +13,9 @@ import logging
 import os
 import time
 
-RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+from buff.status import RUNTIME as _RUNTIME
+
+RUNTIME = str(_RUNTIME)
 START_PATH = os.path.join(RUNTIME, "buff-capture")
 RECORD_PATH = os.path.join(RUNTIME, "buff-capture.jsonl")
 MAX_LINES = 40000  # about 30 s of busy play; plenty

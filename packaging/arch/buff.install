@@ -1,16 +1,29 @@
 post_install() {
     udevadm control --reload
-    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input
-    echo "==> Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
+    # Access to the controller and the virtual pad now. Not the input devices: the hide rule
+    # would take the controller's own gamepad from games before Buff's driver runs.
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
+    # Buff's driver starts by itself at every login, for every user.
+    systemctl --global enable buff.service >/dev/null 2>&1 || true
+    echo "==> Buff's driver starts by itself at your next login. To start it now, as your"
+    echo "    normal user:  systemctl --user start buff"
+    echo "==> Until it runs, switching the controller off and on hides it from games."
 }
 
 post_upgrade() {
     udevadm control --reload
     udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input
+    systemctl --global enable buff.service >/dev/null 2>&1 || true
     echo "==> Restart Buff's driver to use the new version:  systemctl --user restart buff"
     echo "==> If the controller's sticks ever stick, unplug and replug the receiver once."
 }
 
+pre_remove() {
+    systemctl --global disable buff.service >/dev/null 2>&1 || true
+}
+
 post_remove() {
     udevadm control --reload
+    # Give the controller's own gamepad back to games now, not at its next reconnect.
+    udevadm trigger --subsystem-match=input --subsystem-match=hidraw
 }

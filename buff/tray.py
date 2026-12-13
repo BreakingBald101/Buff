@@ -108,7 +108,9 @@ class Tray:
             d.triggered.connect(status.ask_desktop)
         m.addSeparator()
         if running:
-            m.addAction("Stop the driver (games see the controller as Linux does)",
+            from buff import device
+            m.addAction("Stop the driver (" + device.stopped_effect().replace(
+                            " until the driver starts again", " until you start it") + ")",
                         lambda: systemctl("stop", SERVICE))
         else:
             m.addAction("Start the driver", lambda: systemctl("start", SERVICE))

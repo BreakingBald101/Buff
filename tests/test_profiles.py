@@ -62,3 +62,23 @@ def test_programs_get_profiles_too(tmp_path, monkeypatch):
     (proc / "4243" / "cmdline").write_bytes(b"/steam/reaper\0SteamLaunch\0AppId=292030\0")
     assert profiles.running_appid(proc, folder) == "292030"
     assert profiles.is_id("app-dolphin-emu") and not profiles.is_id("app-../x")
+
+
+def test_saving_a_profile_never_leaves_it_empty(tmp_path, monkeypatch):
+    """The driver reloads a profile the moment it changes: it must never catch it empty
+    or without its name line (that briefly applied every default setting)."""
+    from buff import profiles, tuning
+    seen = []
+    real_replace = profiles.tuning.os.replace
+
+    def watch(src, dst):
+        seen.append(Path(src).read_text())
+        real_replace(src, dst)
+    monkeypatch.setattr(profiles.tuning.os, "replace", watch)
+    path = profiles.save(tuning.Config(deadzone=0.1), "123", "My\nGame", tmp_path)
+    assert len(seen) == 1  # one step
+    text = path.read_text()
+    assert text.startswith(profiles.NAME_LINE + "My Game\n")  # a name can't break the file
+    assert tuning.load(path).deadzone == 0.1
+    assert profiles.profiles(tmp_path) == {"123": "My Game"}
+    assert [p.name for p in tmp_path.iterdir()] == ["123.toml"]  # no temporary file left

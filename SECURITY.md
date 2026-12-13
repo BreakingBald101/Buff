@@ -13,7 +13,9 @@ So you can judge it for yourself:
   controllers' raw messages, and create virtual input devices (`/dev/uinput`). Many
   systems already allow the second through Steam's own rules. `71-buff-hide.rules` only
   takes access away: it stops programs at the screen opening the Envision Pro V2's own,
-  wrongly decoded gamepad, so Steam and games can't get stuck on it.
+  wrongly decoded gamepad, so Steam and games can't get stuck on it. While Buff's
+  driver isn't running, games therefore see no controller at all; uninstalling Buff
+  removes both rules and gives the gamepad back.
 - **Creating virtual input devices** is how Buff presents an Xbox pad, and the keyboard
   and mouse it uses for keyboard keys, macros and desktop mode. The same permission would
   let any program running as you create such devices, so on systems that didn't already

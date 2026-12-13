@@ -16,6 +16,7 @@ import os
 import select
 import signal
 import sys
+import threading
 import time
 
 from buff import __version__
@@ -33,7 +34,7 @@ VOLUME_STEP = 5
 IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
 
 
-RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+RUNTIME = str(status.RUNTIME)  # the login session's private folder
 EFFECTS_PATH = os.path.join(RUNTIME, "buff-effects.json")
 MAX_PLAYERS = 4
 GONE_GRACE = 5.0  # seconds a vanished player 2-4 keeps its pad, in case it's straight back
@@ -170,7 +171,7 @@ def load_config(path: Path = tuning.CONFIG_PATH) -> tuning.Config:
     return cfg
 
 
-DESKTOP_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "buff-desktop")
+DESKTOP_PATH = os.path.join(RUNTIME, "buff-desktop")
 
 
 def desktop_players() -> set[int]:
@@ -205,21 +206,45 @@ class Session:
         self.decoder = match.decoder
         self.kind = match.connection
         self.fd = os.open(hidraw, os.O_RDONLY | os.O_NONBLOCK)
+        self.motors: Motors | None = None
+        self.commands: control.Commands | None = None
+        self.link_watch = None
+        self.hidden = None
+        try:
+            self._open(hidraw, pad, cfg, kbd, mouse, others)
+        except BaseException:
+            self._let_go()  # retried every few seconds: never leave files or a thread open
+            raise
+
+    def _let_go(self) -> None:
+        """Close what a half-made session opened."""
+        if self.link_watch:
+            self.link_watch.stop()
+        for thing in (self.motors, self.commands, self.hidden):
+            try:
+                if thing:
+                    thing.close()
+            except OSError:
+                pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+    def _open(self, hidraw: str, pad, cfg, kbd, mouse, others: bool) -> None:
         self.pad, self.cfg, self.kbd = pad, cfg, kbd
         self.decopier = report.Decopier()
-        self.motors: Motors | None = None
         try:
             self.motors = Motors(hidraw)
         except OSError as e:
             log.warning("rumble unavailable: %s", e)
-        self.commands: control.Commands | None = None
         cmd_node = device.command_hidraw(hidraw)
         if cmd_node:
             try:
                 self.commands = control.Commands(cmd_node, control.LINK[self.kind])
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
-        self.link_watch = None  # wireless signal, judged by how fast the controller answers
+        # (self.link_watch: wireless signal, judged by how fast the controller answers)
         if cmd_node and self.kind == "wireless":
             self.link_watch = linkwatch.LinkWatch(cmd_node)
             self.link_watch.start()
@@ -814,9 +839,12 @@ class Session:
                         # pulled out (or found out) while this was switching: undo it
                         self.restore_audio()
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
-                time.sleep(3)      # as it picks the headset up: set it again after
-                audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
-        audio.background(run)
+                # as it picks the headset up: set it again a little later, in its turn
+                again = threading.Timer(3, audio.serial, args=(
+                    lambda: audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard),))
+                again.daemon = True
+                again.start()
+        audio.serial(run)
 
     def watch_headset(self, data: bytes) -> None:
         """The controller says when a headset goes into its jack or comes out. With
@@ -850,7 +878,7 @@ class Session:
             audio.set_defaults(out if audio.is_ours(now_out) else None,
                                mic if audio.is_ours(now_mic) else None)
             log.info("default sound devices put back")
-        run() if wait else audio.background(run)
+        audio.serial(run, wait=10 if wait else 0)
 
     def say(self, message: str) -> None:
         log.info(message)
@@ -949,20 +977,26 @@ class Session:
                 log.warning("rumble write failed: %s", e)
                 self.motors = None
 
-    def close(self) -> None:
+    def close(self, wait: bool = True) -> None:
+        """Let go of the controller. `wait`: finish the sound clean-up before returning
+        (when the driver stops); otherwise it runs in its turn on the sound jobs' thread,
+        so the other players' pads never stall while it does."""
         if getattr(self, "link_watch", None):
             self.link_watch.stop()
         self.menu_close()
         if getattr(self, "player_no", 1) == 1:
-            self.restore_audio(wait=True)
-            audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
-            if eq.running():
-                eq.stop()
-            if micfilter.running():
-                micfilter.stop()
-            if _PTT["on"]:  # don't leave the mic muted once Buff lets go of it
-                _PTT["on"] = False
-                audio.set_muted("source", audio.source(), False)
+            self.restore_audio()
+            ptt = _PTT["on"]
+            _PTT["on"] = False  # don't leave the mic muted once Buff lets go of it
+            def tidy() -> None:
+                audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
+                if eq.running():
+                    eq.stop()
+                if micfilter.running():
+                    micfilter.stop()
+                if ptt:
+                    audio.set_muted("source", audio.source(), False)
+            audio.serial(tidy, wait=10 if wait else 0)
         else:
             self.restore_audio()
         self.pad.neutral()
@@ -1119,6 +1153,16 @@ def apply_ptt(cfg: tuning.Config) -> None:
         audio.set_muted("source", audio.source(), want)
     audio.background(run)
     log.info("push to talk %s", "on: the mic is muted until the button is held" if want else "off")
+
+
+def ptt_on_connect(cfg: tuning.Config) -> None:
+    """Player 1's controller connected (its mic may be new). With push to talk, mute it
+    again until the button is held. Without, leave the mic exactly as it is: someone who
+    muted it themselves must never find it live because the controller woke up or
+    reconnected after a dropout."""
+    if tuning.uses_ptt(cfg):
+        _PTT["on"] = False  # so apply_ptt mutes this mic afresh
+    apply_ptt(cfg)
 
 
 def menu_page() -> str:
@@ -1278,6 +1322,14 @@ def main() -> int:
                   "to /dev/uinput: run install.sh, then log out and back in. If /dev/uinput "
                   "doesn't exist, load the module with:  sudo modprobe uinput", e)
         return 1
+    missing = audio.missing_tools()
+    for name, why in missing.items():
+        log.warning("%s isn't installed: %s won't work until it is", name, why)
+    if "pactl" in missing:
+        status.notify("Buff: a sound tool is missing",
+                      "pactl isn't installed, so Buff can't change the headset's volume, mic "
+                      "or sound devices. Install your distro's pactl package (pulseaudio-utils, "
+                      "or libpulse on Arch) and restart Buff.")
     keys = SharedKeys(kbd)
     slots: dict[int, Slot] = {1: Slot(1, pad, mixer)}
     kept = sdnotify.stored_fds() if held else {}
@@ -1313,7 +1365,7 @@ def main() -> int:
         log.info("player %d's controller disconnected", sl.player)
         if sl.session.kind == "wireless" and now - sl.session.last_input < 5:
             dropout(now)  # it was in use a moment ago: the link dropped, it wasn't switched off
-        sl.session.close()
+        sl.session.close(wait=False)
         sl.session = None
         sl.mixer.stop_all()
         if sl.player > 1:
@@ -1438,8 +1490,7 @@ def main() -> int:
                     se.apply_audio()
                     if n == 1:
                         apply_levels(cfg, path, force=True)
-                        _PTT["on"] = not tuning.uses_ptt(cfg)  # set it again for this mic
-                        apply_ptt(cfg)
+                        ptt_on_connect(cfg)
                     popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
                            else "Controller") + f" connected ({se.kind})")
                     if n in desktop_players() and se.mouse:  # kept across a driver restart

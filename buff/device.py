@@ -246,3 +246,22 @@ def connection(gamepad_node: str) -> str:
     """'wired' (controller on a cable) or 'wireless' (through the receiver)."""
     m = classify(gamepad_node)
     return m.connection if m else "wireless"
+
+
+HIDE_RULE = "71-buff-hide.rules"
+RULE_DIRS = ("/etc/udev/rules.d", "/usr/lib/udev/rules.d", "/lib/udev/rules.d")
+
+
+def hide_rule_installed(dirs: tuple[str, ...] = RULE_DIRS) -> bool:
+    """Whether Buff's rule keeps the controller's own gamepad from everyone at the screen.
+    Then, with the driver stopped, games see no controller at all (not the kernel's)."""
+    return any(os.path.exists(os.path.join(d, HIDE_RULE)) for d in dirs)
+
+
+def stopped_effect(hidden: bool | None = None) -> str:
+    """What games get while the driver is stopped, in a few words."""
+    if hidden is None:
+        hidden = hide_rule_installed()
+    return ("games don't see the controller at all until the driver starts again" if hidden
+            else "games see the controller as Linux does (sticks and triggers mixed up)")
+
