@@ -11,6 +11,7 @@ import math
 import copy
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -840,6 +841,18 @@ WELCOMED = tuning.CONFIG_PATH.parent / "welcomed"
 def needs_welcome() -> bool:
     """First time ever: no settings saved yet, and the guide not seen."""
     return not WELCOMED.exists() and not tuning.CONFIG_PATH.exists()
+
+
+def code_stamp() -> tuple:
+    """Which version of Buff's files is the newest: an installed update points "current"
+    at a new folder; working from the source, the files themselves change."""
+    here = Path(__file__).resolve().parent
+    current = here.parent.parent / "current"  # .../versions/<version>/buff -> .../versions/current
+    try:
+        newest = current.resolve() if current.is_symlink() else None
+        return newest, max(f.stat().st_mtime for f in here.glob("*.py"))
+    except (OSError, ValueError):
+        return None, 0.0
 
 
 class WelcomeGuide(QDialog):
@@ -2940,8 +2953,20 @@ class MainWindow(QMainWindow):
         self.update_label.setOpenExternalLinks(True)
         self.update_label.setVisible(False)
         self.update_label.setProperty("role", "accent")
+        self.stale = QFrame()
+        self.stale.setObjectName("savebar")
+        stale_row = QHBoxLayout(self.stale)
+        stale_row.setContentsMargins(12, 6, 12, 6)
+        stale_row.addWidget(QLabel("Buff was updated or restarted. Reopen this window to see "
+                                   "what's new."), 1)
+        reopen = QPushButton("Reopen")
+        reopen.clicked.connect(self.reopen)
+        stale_row.addWidget(reopen)
+        self.stale.setVisible(False)
+        self.code_stamp = code_stamp()
         col = QVBoxLayout()
         col.addLayout(top)
+        col.addWidget(self.stale)
         col.addWidget(self.update_label)
         col.addWidget(tabs, 1)
         root = QWidget()
@@ -2951,6 +2976,7 @@ class MainWindow(QMainWindow):
         self.resume_driver = False
         timer = QTimer(self)
         timer.timeout.connect(self.show_driver)
+        timer.timeout.connect(self.check_stale)
         timer.start(2000)
         self.show_driver()
         self.newer: list[str] = []
@@ -2961,6 +2987,21 @@ class MainWindow(QMainWindow):
             self.sponsor.append(updates.sponsor_page() or "")
         threading.Thread(target=look, daemon=True).start()
         QTimer.singleShot(8000, self.show_update)
+
+    def check_stale(self) -> None:
+        if not self.stale.isVisible() and code_stamp() != self.code_stamp:
+            self.stale.setVisible(True)
+
+    def reopen(self) -> None:
+        if self.settings.dirty() and QMessageBox.question(
+                self, "Reopen Buff", "You have unsaved settings. Reopen anyway and lose them?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        env = os.environ.copy()
+        env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parent.parent))
+        subprocess.Popen(["sh", "-c", f"sleep 1; exec {shlex.quote(sys.executable)} -m buff.ui"],
+                         env=env, start_new_session=True)
+        QApplication.quit()
 
     def welcome(self) -> None:
         if WelcomeGuide(self).exec():
