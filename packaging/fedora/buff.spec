@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.11.0
+Version:        0.11.1
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -27,7 +27,7 @@ rm -f %{buildroot}/usr/share/licenses/buff/LICENSE  # %%license puts it there
 
 %post
 udevadm control --reload || :
-udevadm trigger --subsystem-match=hidraw --subsystem-match=misc || :
+udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input || :
 echo "Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
 
 %files
@@ -38,11 +38,15 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %{_bindir}/buff-tray
 %{_userunitdir}/buff.service
 %{_udevrulesdir}/70-buff.rules
+%{_udevrulesdir}/71-buff-hide.rules
 %{_datadir}/applications/buff.desktop
 %{_datadir}/icons/hicolor/scalable/apps/buff.svg
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sat Dec 12 2026 Buff contributors - 0.11.1-1
+- Keep the controller's own gamepad away from Steam and games (stuck sticks after waking)
+
 * Sat Dec 12 2026 Buff contributors - 0.11.0-1
 - Profiles for any game, shift layout, sniper mode, live preview, auto-update
 * Sat Dec 12 2026 Buff contributors - 0.10.0-1

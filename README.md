@@ -126,8 +126,9 @@ Then, from this folder, as your normal user:
 ./install.sh
 ```
 
-It asks for your password once, to add a small permission rule
-(`/etc/udev/rules.d/70-buff.rules`) that lets the logged-in user read the receiver.
+It asks for your password once, to add two small permission rules in
+`/etc/udev/rules.d/`: one lets the logged-in user read the receiver, and the other keeps
+the controller's own, wrongly decoded gamepad away from Steam and games.
 That's the only change outside your home folder. The driver then runs as a user
 service, `buff`, and starts at login.
 
@@ -254,12 +255,18 @@ press a copy of another button (on the one Buff was built on: A, B and the d-pad
 spots the copy arriving with the extra button and hides it, so the extra button can do
 its own job.
 
-The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*`, grabs the
-kernel's own input device so games don't see it, and writes a virtual Xbox 360 pad
+The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*` and writes a virtual Xbox 360 pad
 through `/dev/uinput`, laid out like the kernel's `xpad` driver, plus a virtual keyboard
 for buttons set to keys. Both are handed to systemd's file-descriptor store, so a driver
 restart picks the same devices back up instead of making new ones (a vanished and
 reappeared pad leaves Steam holding a stuck "ghost" controller).
+
+The kernel's own, wrongly decoded gamepad has to stay out of sight. `71-buff-hide.rules`
+stops anyone at the screen opening it: without that, Steam can open it in the instant the
+controller wakes up, read sticks and triggers mixed up, and keep a virtual pad stuck on
+those values (looking at the floor, walking in circles). Where the rule isn't installed,
+or the user is in the `input` group, the driver grabs the device instead, which hides it
+from everything opened after that moment.
 
 The running Steam game is found from Steam's launcher, whose command line carries
 `SteamLaunch AppId=<id>` for native and Proton games alike. Any other game is found by

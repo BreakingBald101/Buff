@@ -1,6 +1,6 @@
 post_install() {
     udevadm control --reload
-    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input
     echo "==> Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
 }
 

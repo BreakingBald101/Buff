@@ -178,6 +178,27 @@ def find_gamepad(hidraw_node: str | None = None) -> evdev.InputDevice | None:
     return None
 
 
+def private_gamepad(root: str = "/sys/class/input") -> bool:
+    """True when the controller's own gamepad exists but nobody at the screen may open
+    it: Buff's rule 71-buff-hide.rules keeps it away from Steam and games. Buff then
+    has nothing to hide, and the layout check has nothing to read."""
+    for n in glob.glob(f"{root}/event*"):
+        try:
+            with open(f"{n}/device/id/vendor") as f:
+                vendor = f.read().strip().lower()
+            with open(f"{n}/device/id/product") as f:
+                product = f.read().strip().lower()
+        except OSError:
+            continue
+        if vendor != "1b1c" or product not in ("3a05", "3a08", "3a09"):
+            continue
+        if not glob.glob(f"{n}/device/js*"):
+            continue  # not the gamepad part of the receiver
+        if not os.access(f"/dev/input/{os.path.basename(n)}", os.R_OK):
+            return True
+    return False
+
+
 def axis_ranges(dev: evdev.InputDevice) -> dict[int, tuple[int, int]]:
     return {code: (info.min, info.max) for code, info in dev.capabilities().get(E.EV_ABS, [])}
 

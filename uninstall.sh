@@ -13,9 +13,9 @@ pkill -f "python.* -m buff.tray" 2>/dev/null || true
 rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$HOME/.local/bin/buff-tray" \
       "$DATA/applications/buff.desktop" "$CONF/autostart/buff-tray.desktop" \
       "$DATA/icons/hicolor/scalable/apps/buff.svg"
-if [[ -f /etc/udev/rules.d/70-buff.rules ]]; then
-    echo "Removing the permission rule (needs your password)"
-    sudo rm -f /etc/udev/rules.d/70-buff.rules
+if [[ -f /etc/udev/rules.d/70-buff.rules || -f /etc/udev/rules.d/71-buff-hide.rules ]]; then
+    echo "Removing the permission rules (needs your password)"
+    sudo rm -f /etc/udev/rules.d/70-buff.rules /etc/udev/rules.d/71-buff-hide.rules
     sudo udevadm control --reload
 fi
 if [[ "${1:-}" == "--purge" ]]; then

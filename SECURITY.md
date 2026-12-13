@@ -8,10 +8,12 @@ public issue: on GitHub, open the **Security** tab of this repository and choose
 
 So you can judge it for yourself:
 
-- **The installer asks for your password once**, to add one permission rule,
-  `/etc/udev/rules.d/70-buff.rules`. It lets the person logged in at the screen read SCUF
+- **The installer asks for your password once**, to add two permission rules in
+  `/etc/udev/rules.d/`. `70-buff.rules` lets the person logged in at the screen read SCUF
   controllers' raw messages, and create virtual input devices (`/dev/uinput`). Many
-  systems already allow the second through Steam's own rules.
+  systems already allow the second through Steam's own rules. `71-buff-hide.rules` only
+  takes access away: it stops programs at the screen opening the Envision Pro V2's own,
+  wrongly decoded gamepad, so Steam and games can't get stuck on it.
 - **Creating virtual input devices** is how Buff presents an Xbox pad, and the keyboard
   and mouse it uses for keyboard keys, macros and desktop mode. The same permission would
   let any program running as you create such devices, so on systems that didn't already

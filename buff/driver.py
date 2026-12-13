@@ -203,6 +203,9 @@ class Session:
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
         self.hidden = device.find_gamepad(hidraw) or (None if others else device.find_gamepad())
+        if self.hidden is None and device.private_gamepad():
+            log.info("the controller's own gamepad is kept private by Buff's rule; "
+                     "Steam and games only see Buff's pad")
         if self.hidden:
             try:
                 self.hidden.grab()  # games stop seeing the half-decoded pad

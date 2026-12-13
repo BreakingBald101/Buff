@@ -432,6 +432,9 @@ class Window(QMainWindow):
         on = self.dev is not None
         self.status.setText(
             f"{theme.dot(T.good)} Controller connected" if on else
+            f"{theme.dot(T.good)} Buff already knows this controller's layout and keeps its "
+            "built-in gamepad private, so Steam and games can't mix it up. There's nothing "
+            "to check here." if device.private_gamepad() else
             f"{theme.dot(T.bad)} Controller not found: switch it on "
             "(wireless or cable). This page will notice by itself.")
         s = self.session

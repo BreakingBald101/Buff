@@ -16,7 +16,8 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
 DEST="$DATA/buff"
 BIN="$HOME/.local/bin"
 UNITS="$CONF/systemd/user"
-RULE=/etc/udev/rules.d/70-buff.rules
+RULES_DIR=/etc/udev/rules.d
+RULES=(70-buff.rules 71-buff-hide.rules)
 
 if [[ $EUID -eq 0 ]]; then
     echo "Run this as your normal user, not with sudo. It asks for sudo itself when needed."
@@ -78,7 +79,13 @@ elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
 fi
 
 echo "1/4  Permission rule (needs your password)"
-if [[ -f "$RULE" && "$(cat "$HERE/udev/70-buff.rules")" == "$(cat "$RULE")" ]]; then
+rules_current() {
+    local r
+    for r in "${RULES[@]}"; do
+        [[ -f "$RULES_DIR/$r" && "$(cat "$HERE/udev/$r")" == "$(cat "$RULES_DIR/$r")" ]] || return 1
+    done
+}
+if rules_current; then
     echo "     already in place"
 elif $UPDATE; then
     echo "NEEDS-RULE: the permission rule changed; it needs the installer run by hand"
@@ -87,13 +94,25 @@ else
         echo "(Steam Deck: if you've never set a password, press Ctrl+C, run  passwd  to set"
         echo " one, then run this installer again.)"
     fi
-    sudo install -m 644 "$HERE/udev/70-buff.rules" "$RULE"
+    for r in "${RULES[@]}"; do
+        sudo install -m 644 "$HERE/udev/$r" "$RULES_DIR/$r"
+    done
     # An earlier hand-made rule from Buff's first tests, if present.
     if [[ -f /etc/udev/rules.d/70-scuf-envision.rules ]] && grep -q 1b1c /etc/udev/rules.d/70-scuf-envision.rules; then
         sudo rm -f /etc/udev/rules.d/70-scuf-envision.rules
     fi
     sudo udevadm control --reload
-    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
+    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input
+    # Access already given to the controller's own gamepad lasts until it reconnects;
+    # take it back now so Steam and games can't open it.
+    if command -v setfacl >/dev/null; then
+        for n in /sys/class/input/event* /sys/class/input/js*; do
+            if grep -qs "1b1c" "$n/device/id/vendor" && grep -qsE "3a0[589]" "$n/device/id/product" \
+                    && [[ -e "$n/device/capabilities/abs" && -n "$(ls -d "$n"/device/js* 2>/dev/null)" ]]; then
+                sudo setfacl -b "/dev/input/$(basename "$n")" 2>/dev/null || true
+            fi
+        done
+    fi
 fi
 
 echo "2/4  Program files"
