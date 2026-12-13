@@ -266,11 +266,19 @@ class Session:
         if not self.commands or now < self.next_battery:
             return False
         self.next_battery = now + 60
+        if not hasattr(self, "charge_watch"):
+            self.charge_watch = battery.ChargeWatch()
         try:
             level, charge = self.commands.battery()
         except (OSError, control.CommandError) as e:
             log.debug("battery read failed: %s", e)
+            self.charge_watch.failed()
             return False
+        before = self.charge_watch.state()[0]
+        self.charge_watch.update(level, charge, self.kind == "wired")
+        state, why = self.charge_watch.state()
+        if state == battery.PROBLEM and before != battery.PROBLEM:
+            log.info("charging problem: %s", why)
         changed = (level, charge) != (self.battery, self.charge)
         self.battery, self.charge = level, charge
         if changed and self.cfg.light_mode == "battery":
@@ -1402,6 +1410,8 @@ def main() -> int:
                     "charging": sl.session.charge,
                     "hours_left": (sl.session.drain.hours_left()
                                    if hasattr(sl.session, "drain") else None),
+                    "power": (sl.session.charge_watch.state()
+                              if hasattr(sl.session, "charge_watch") else None),
                     "sleep": getattr(sl.session, "sleep_now", "unknown"),
                 } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                 first = players[0] if players else {}

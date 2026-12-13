@@ -63,3 +63,63 @@ def describe(hours: float | None) -> str:
     if hours < 1:
         return f"about {max(5, round(hours * 60 / 5) * 5)} min left"
     return f"about {round(hours)} h left" if hours >= 2 else f"about {hours:.1f} h left"
+
+
+# What the battery is doing, for the app's battery icon: one of these, with a sentence.
+CHARGING, FULL, DRAINING, PROBLEM, UNKNOWN = "charging", "full", "draining", "problem", "unknown"
+KNOWN_CODES = {0, 1, 2, 3}  # not charging (0 or 2), charging (1), full (3)
+STALL = 30 * 60             # charging, yet no gain in this long: something's wrong
+CABLE_GRACE = 10 * 60       # on a cable but not charging this long: something's wrong
+READ_FAILS = 3              # battery reads failing this many times in a row
+
+
+class ChargeWatch:
+    """Turns the controller's battery level and charging code into a plain state, and
+    notices charging problems the controller doesn't report itself."""
+
+    def __init__(self) -> None:
+        self.fails = 0
+        self.level: int | None = None
+        self.code: int | None = None
+        self.wired = False
+        self.best: int | None = None        # highest level seen while charging
+        self.best_at = 0.0
+        self.cable_flat_since: float | None = None
+
+    def failed(self) -> None:
+        self.fails += 1
+
+    def update(self, level: int, code: int, wired: bool, now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        self.fails, self.level, self.code, self.wired = 0, level, code, wired
+        if code == 1:
+            if self.best is None or level > self.best:
+                self.best, self.best_at = level, now
+        else:
+            self.best = None
+        if wired and code in (0, 2):
+            if self.cable_flat_since is None:
+                self.cable_flat_since = now
+        else:
+            self.cable_flat_since = None
+
+    def state(self, now: float | None = None) -> tuple[str, str]:
+        now = time.time() if now is None else now
+        if self.fails >= READ_FAILS:
+            return PROBLEM, "Can't read the battery: the controller isn't answering."
+        if self.level is None or self.code is None:
+            return UNKNOWN, "Battery not read yet."
+        if self.code not in KNOWN_CODES:
+            return PROBLEM, (f"The controller reports a charging fault (code {self.code}). "
+                             "Try another cable, port or charger.")
+        if self.code == 3:
+            return FULL, "Fully charged."
+        if self.code == 1:
+            if self.level < 100 and now - self.best_at >= STALL:
+                return PROBLEM, ("Charging, but the battery hasn't gone up in 30 minutes. "
+                                 "Check the cable and charger.")
+            return CHARGING, "Charging."
+        if self.cable_flat_since is not None and now - self.cable_flat_since >= CABLE_GRACE:
+            return PROBLEM, ("On a cable but not charging. Try another cable or USB port; "
+                             "some ports don't give enough power.")
+        return DRAINING, "On battery."

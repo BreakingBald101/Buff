@@ -13,9 +13,8 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from buff import profiles, status
@@ -24,33 +23,11 @@ from buff.ui import SERVICE, battery_text, driver_active, players_text, systemct
 GREEN, YELLOW, RED, GREY = "#66bb6a", "#f2c94c", "#eb5757", "#8b949e"
 
 
-def gauge(level: int | None, charging: bool, connected: bool) -> QIcon:
-    """A battery-shaped icon filled to the level."""
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    body = QRectF(4, 16, 50, 32)
-    colour = QColor(GREY)
-    if connected and level is not None:
-        colour = QColor(GREEN if level > 30 else YELLOW if level > 15 else RED)
-    p.setPen(colour)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    pen = p.pen()
-    pen.setWidthF(4)
-    p.setPen(pen)
-    p.drawRoundedRect(body, 6, 6)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(colour)
-    p.drawRoundedRect(QRectF(55, 26, 6, 12), 2, 2)  # the battery's nub
-    if connected and level is not None:
-        p.drawRoundedRect(QRectF(9, 21, 40 * max(level, 4) / 100, 22), 3, 3)
-    if charging:
-        p.setBrush(QColor("#ffffff"))
-        p.drawPolygon(QPolygonF([QPointF(32, 12), QPointF(18, 34), QPointF(29, 34),
-                                 QPointF(24, 52), QPointF(40, 28), QPointF(29, 28)]))
-    p.end()
-    return QIcon(pm)
+def gauge(level: int | None, charging, connected: bool) -> QIcon:
+    """The battery icon; `charging` is a battery state, or True/False from older callers."""
+    from buff import battery, batteryicon
+    state = charging if isinstance(charging, str) else (battery.CHARGING if charging else battery.DRAINING)
+    return QIcon(batteryicon.pixmap(level, state, connected))
 
 
 class Tray:
@@ -90,8 +67,8 @@ class Tray:
         # With several controllers the gauge shows whichever battery is lowest.
         low = min((c for c in note.get("controllers") or [] if c.get("battery") is not None),
                   key=lambda c: c["battery"], default=note)
-        self.icon.setIcon(gauge(low.get("battery"),
-                                low.get("charging") == status.CHARGING,
+        from buff import batteryicon
+        self.icon.setIcon(gauge(low.get("battery"), batteryicon.state_of(low)[0],
                                 running and bool(note.get("connected"))))
         self.icon.setToolTip(self.summary(note, running))
 

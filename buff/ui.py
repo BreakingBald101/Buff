@@ -137,8 +137,6 @@ def controller_summary(note: dict) -> str:
         text = f" · {len(note['controllers'])} controllers: {players_text(note)}"
     else:
         text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
-        if battery_text(note):
-            text += f" · battery {battery_text(note)}"
         first = (note.get("controllers") or [{}])[0]
         if first.get("firmware"):
             text += f" · firmware {first['firmware']}"
@@ -3584,6 +3582,13 @@ class MainWindow(QMainWindow):
         self.driver_button = QPushButton()
         self.driver_button.clicked.connect(self.toggle_driver)
         top = QHBoxLayout()
+        # The battery at a glance: level, charging, full, draining, or a charging problem.
+        self.power_icon = QLabel()
+        self.power_text = QLabel()
+        for w in (self.power_icon, self.power_text):
+            top.addWidget(w)
+            w.setVisible(False)
+        top.addSpacing(8)
         top.addWidget(self.driver_label, 1)
         top.addWidget(self.driver_button)
         self.restart_button = QPushButton("Restart Buff")
@@ -3757,6 +3762,7 @@ class MainWindow(QMainWindow):
             self.driver_button.setVisible(False)
             return
         on = driver_active()
+        self.show_power(status.read() if on else {})
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
@@ -3764,6 +3770,39 @@ class MainWindow(QMainWindow):
             "controller as Linux does")
         self.driver_button.setText("Stop driver" if on else "Start driver")
         self.driver_button.setVisible(True)
+
+    def show_power(self, note: dict) -> None:
+        """The battery icon at the top: with several controllers, a problem first, then
+        whichever battery is lowest."""
+        from buff import battery, batteryicon
+        players = [c for c in note.get("controllers") or [] if c.get("battery") is not None
+                   or batteryicon.state_of(c)[0] == battery.PROBLEM]
+        if not note.get("connected") or not players:
+            self.power_icon.setVisible(False)
+            self.power_text.setVisible(False)
+            return
+        pick = min(players, key=lambda c: (batteryicon.state_of(c)[0] != battery.PROBLEM,
+                                           c.get("battery") if c.get("battery") is not None else 101))
+        state, why = batteryicon.state_of(pick)
+        level = pick.get("battery")
+        words = {battery.CHARGING: "charging", battery.FULL: "full",
+                 battery.PROBLEM: "charging problem"}.get(state, "")
+        if state == battery.DRAINING and pick.get("hours_left"):
+            words = battery.describe(pick["hours_left"])
+        who = f"P{pick['player']} " if len(players) > 1 else ""
+        text = who + (f"{level}%" if level is not None else "") + (f" · {words}" if words else "")
+        self.power_icon.setPixmap(batteryicon.pixmap(level, state, True, 28))
+        self.power_text.setText(text)
+        tip = f"Controller battery: {why}"
+        if state == battery.DRAINING and pick.get("hours_left"):
+            tip += f" {battery.describe(pick['hours_left']).capitalize()}, at the rate it's been draining."
+        for w in (self.power_icon, self.power_text):
+            w.setToolTip(tip)
+            w.setVisible(True)
+        if state == battery.PROBLEM:
+            self.power_text.setStyleSheet(f"color: {batteryicon.RED}; font-weight: bold;")
+        else:
+            self.power_text.setStyleSheet("")
 
     def toggle_driver(self) -> None:
         from buff import programs
