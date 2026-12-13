@@ -404,6 +404,39 @@ def pct(v: float) -> str:
     return f"{v * 100:.0f}%"
 
 
+def feel(v: float) -> str:
+    if abs(v - 1) < 0.02:
+        return "normal"
+    return f"finer ({v:.1f})" if v > 1 else f"quicker ({v:.1f})"
+
+
+def explain(name: str, hint: str) -> QLabel:
+    """A setting's name in bold with a plain sentence under it."""
+    label = QLabel()
+    label.setWordWrap(True)
+    label.setMaximumWidth(360)
+    label.setProperty("hint", hint)
+    set_explained(label, name)
+    return label
+
+
+def set_explained(label: QLabel, name: str) -> None:
+    label.setText(f"<b>{name}</b><br><span style='color:{T.muted}'>{label.property('hint')}</span>")
+
+
+HINTS = {
+    "deadzone": "Ignores tiny movements near the middle. Raise it if you move or look around "
+                "without touching the stick.",
+    "outer": "How far you push before it counts as all the way. Lower it if you have to shove "
+             "the stick right to the edge.",
+    "curve": "Normal reacts evenly. Finer makes small pushes slower, for careful aiming. "
+             "Quicker makes small pushes react more.",
+    "x_speed": "How fast left and right goes (on the aiming stick, how fast you turn). Under "
+               "100% is slower; over 100% reaches top speed with a smaller push.",
+    "y_speed": "How fast up and down goes. On the aiming stick, lower it if your aim keeps "
+               "ending up in the sky or the floor.",
+}
+
 SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top speed in that "
              "direction; above 100% reaches full speed with a smaller push. Handy for slower "
              "up/down aiming than left/right turning.")
@@ -414,7 +447,7 @@ class SettingsPage(QWidget):
         super().__init__()
         self.deadzone = Slider(0.0, 0.5, pct)
         self.outer = Slider(0.5, 1.0, pct)
-        self.curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        self.curve = Slider(0.3, 3.0, feel)
         self.x_speed = Slider(0.25, 2.0, pct)
         self.y_speed = Slider(0.25, 2.0, pct)
         self.t_start = Slider(0.0, 0.9, pct)
@@ -442,25 +475,24 @@ class SettingsPage(QWidget):
             w.setToolTip(tip)
         sticks = QGroupBox("Sticks")
         f = QFormLayout(sticks)
-        f.addRow("Dead zone (ignore movement near the centre)", self.deadzone)
-        f.addRow("Full tilt reached at", self.outer)
-        f.addRow("Response curve (above 1 = finer near the centre)", self.curve)
-        f.addRow("Left/right speed", self.x_speed)
-        f.addRow("Up/down speed", self.y_speed)
-        self.right_same = QCheckBox("Right stick uses the same settings")
+        names = {"deadzone": "Dead zone", "outer": "Full push at", "curve": "Aim feel",
+                 "x_speed": "Left/right speed", "y_speed": "Up/down speed"}
+        self.left_labels = []
+        for key in ("deadzone", "outer", "curve", "x_speed", "y_speed"):
+            label = explain(names[key], HINTS[key])
+            self.left_labels.append((label, names[key]))
+            f.addRow(label, getattr(self, key))
+        self.right_same = QCheckBox("Use the same settings for the right stick")
         self.r_deadzone = Slider(0.0, 0.5, pct)
         self.r_outer = Slider(0.5, 1.0, pct)
-        self.r_curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        self.r_curve = Slider(0.3, 3.0, feel)
         self.r_x_speed = Slider(0.25, 2.0, pct)
         self.r_y_speed = Slider(0.25, 2.0, pct)
         self.r_x_speed.setToolTip(SPEED_TIP.format("left and right"))
         self.r_y_speed.setToolTip(SPEED_TIP.format("up and down"))
         f.addRow(self.right_same)
-        self.right_rows = [("Right stick dead zone", self.r_deadzone),
-                           ("Right stick full tilt at", self.r_outer),
-                           ("Right stick response curve", self.r_curve),
-                           ("Right stick left/right speed", self.r_x_speed),
-                           ("Right stick up/down speed", self.r_y_speed)]
+        self.right_rows = [(explain("Right stick: " + names[key].lower(), HINTS[key]), getattr(self, "r_" + key))
+                           for key in ("deadzone", "outer", "curve", "x_speed", "y_speed")]
         for label, w in self.right_rows:
             f.addRow(label, w)
         self.sticks_form = f
@@ -468,17 +500,24 @@ class SettingsPage(QWidget):
         def same_changed(on: bool) -> None:
             for _, w in self.right_rows:
                 f.setRowVisible(w, not on)
+            for label, name in self.left_labels:
+                set_explained(label, name if on else "Left stick: " + name.lower())
         self.right_same.toggled.connect(same_changed)
+        self.same_changed = same_changed
         trig = QGroupBox("Triggers")
         f = QFormLayout(trig)
-        f.addRow("Start registering after", self.t_start)
-        f.addRow("Full at", self.t_end)
+        f.addRow(explain("Starts at", "How far you pull before anything happens. Raise it if "
+                                       "light touches set the trigger off."), self.t_start)
+        f.addRow(explain("Full press at", "How far you pull for a full press. Lower it for "
+                                          "shorter pulls."), self.t_end)
         self.hair = QCheckBox("Hair triggers: the slightest pull counts as a full pull")
         f.addRow(self.hair)
         rum = QGroupBox("Rumble")
         f = QFormLayout(rum)
-        f.addRow("Strength (above 100% boosts games' lighter rumbles)", self.rumble)
-        f.addRow("Make short rumbles last at least (helps gunshots)", self.min_ms)
+        f.addRow(explain("Strength", "100% is what the game asks for. Raise it if rumble feels "
+                                     "weak; all the way down turns it off."), self.rumble)
+        f.addRow(explain("Shortest rumble", "Stretches very quick rumbles, like gunshots, so "
+                                            "they last long enough to feel."), self.min_ms)
         f.addRow(self.keep_eco_off)
 
         self.combos: dict[str, QComboBox] = {}
@@ -647,7 +686,8 @@ class SettingsPage(QWidget):
         col.addLayout(grid)
         f = QFormLayout()
         self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second")
-        f.addRow("Speed", self.turbo_rate)
+        f.addRow(explain("Speed", "How many times a second a turbo button fires while you "
+                                  "hold it."), self.turbo_rate)
         col.addLayout(f)
         return box
 
@@ -716,7 +756,8 @@ class SettingsPage(QWidget):
         note.setWordWrap(True)
         f.addRow(note)
         self.mouse_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
-        f.addRow("Pointer speed", self.mouse_speed)
+        f.addRow(explain("Pointer speed", "How fast the left stick moves the mouse pointer."),
+                 self.mouse_speed)
         return box
 
     # ---- lights ---------------------------------------------------------------------
@@ -736,7 +777,7 @@ class SettingsPage(QWidget):
         self.light_bright = Slider(0.05, 1.0, pct)
         f.addRow("Show", self.light_mode)
         f.addRow("Colour", self.colour_button)
-        f.addRow("Brightness", self.light_bright)
+        f.addRow(explain("Brightness", "How bright the light strip is."), self.light_bright)
         self.dim_idle = QComboBox()
         for minutes, label in ((0, "Never"), (1, "After 1 minute"), (2, "After 2 minutes"),
                                (5, "After 5 minutes")):
@@ -904,8 +945,7 @@ class SettingsPage(QWidget):
         for name, box in self.toggle_checks.items():
             box.setChecked(name in c.toggle)
         self.right_same.setChecked(c.right_same)
-        for _, w in self.right_rows:
-            self.sticks_form.setRowVisible(w, not c.right_same)
+        self.same_changed(c.right_same)
         self.r_deadzone.set(c.r_deadzone)
         self.r_outer.set(c.r_outer)
         self.r_curve.set(c.r_curve)
@@ -1026,7 +1066,9 @@ class SettingsPage(QWidget):
                            ("both", "Both sticks")):
             self.sniper_stick.addItem(label, key)
         f.addRow("Sniper button", self.sniper_button)
-        f.addRow("Stick speed while held", self.sniper_speed)
+        f.addRow(explain("Speed while held", "How fast the stick moves while you hold the "
+                                             "sniper button. 40% is a bit under half speed."),
+                 self.sniper_speed)
         f.addRow("Which stick", self.sniper_stick)
         return box
 
