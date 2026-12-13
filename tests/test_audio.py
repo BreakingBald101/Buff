@@ -62,3 +62,12 @@ def test_mic_chain_layouts():
     if micfilter.voices_available():
         assert '"Pitch co-efficient" = 0.7' in custom
     assert micfilter.layout(True, "radio", 1.0) in radio.splitlines()
+
+
+def test_mic_check_suggestion():
+    # quiet room, speech peaking at 0.1 at 100%: raise to put it about half way
+    level, noisy = audio.suggest_mic([0.002] * 50, [0.1] * 100, 100)
+    assert level == 300 and not noisy  # capped at the boost limit
+    level, noisy = audio.suggest_mic([0.08] * 50, [0.5] * 100, 160)
+    assert level == 160 and noisy
+    assert audio.suggest_mic([0.0] * 10, [0.0] * 10, 120) == (120, False)

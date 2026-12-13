@@ -711,6 +711,17 @@ class AudioLive(QGroupBox):
         f.addRow(self.mic_mute)
         f.addRow(explain("Mic test", "Talk: the bar should move. If it doesn't, check "
                                      "the mic isn't muted."), self.meter)
+        check_row = QHBoxLayout()
+        self.check_button = QPushButton("Check my mic")
+        self.check_button.clicked.connect(self.start_check)
+        self.check_note = QLabel("")
+        self.check_note.setWordWrap(True)
+        check_row.addWidget(self.check_button)
+        check_row.addWidget(self.check_note, 1)
+        f.addRow(explain("Set it for me", "10 seconds: stay quiet for 4, then talk normally "
+                         "for 6. Buff sets the mic level so you're clearly heard, and says "
+                         "whether the noise filter would help."), check_row)
+        self.check: dict | None = None
         f.addRow(self.default_note)
         f.addRow(self.use_now)
         f.addRow(theme.muted(QLabel("On the controller: hold the Player button and press "
@@ -823,7 +834,44 @@ class AudioLive(QGroupBox):
 
     def tick(self) -> None:
         self.meter.setValue(round(min(1.0, self.level * 1.6) * 100))
+        if self.check is not None:
+            self.check_tick()
         self.level *= 0.7
+
+    def start_check(self) -> None:
+        from buff import audio
+        if not self.mic:
+            self.check_note.setText("No mic found.")
+            return
+        self.check = {"start": time.monotonic(), "quiet": [], "talk": [],
+                      "level": audio.volume("source", self.mic) or 100}
+        self.check_button.setEnabled(False)
+
+    def check_tick(self) -> None:
+        from buff import audio
+        c = self.check
+        t = time.monotonic() - c["start"]
+        if t < 4:
+            self.check_note.setText(f"Stay quiet… {4 - int(t)}")
+            if t > 0.8:
+                c["quiet"].append(self.level)
+        elif t < 10:
+            self.check_note.setText(f"Now talk normally… {10 - int(t)}")
+            if t > 4.5:
+                c["talk"].append(self.level)
+        else:
+            self.check = None
+            self.check_button.setEnabled(True)
+            new, noisy = audio.suggest_mic(c["quiet"], c["talk"], c["level"])
+            if not c["talk"] or max(c["talk"]) < 0.01:
+                self.check_note.setText("Didn't hear you. Is the mic muted, or flipped up?")
+                return
+            audio.set_volume("source", self.mic, new)
+            self.read()
+            text = f"Mic level set to {new}% (was {c['level']}%)."
+            if noisy:
+                text += " There's background noise: the noise filter would help (below)."
+            self.check_note.setText(text)
 
     def stop_meter(self) -> None:
         if self.notifier:

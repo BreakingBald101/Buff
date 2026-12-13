@@ -257,6 +257,21 @@ def level_meter(name: str | None) -> subprocess.Popen | None:
         return None
 
 
+def suggest_mic(quiet: list[float], talking: list[float], level: int) -> tuple[int, bool]:
+    """From a mic check (peaks while quiet, then while talking, at the current level in %):
+    the level that puts speech at a healthy loudness, and whether the background is noisy
+    enough to want the noise filter."""
+    def high(xs: list[float]) -> float:
+        xs = sorted(xs)
+        return xs[int(len(xs) * 0.9)] if xs else 0.0
+    speech, noise = high(talking), high(quiet)
+    if speech < 0.01:
+        return level, noise > 0.05  # nothing heard: leave it alone
+    new = round(level * 0.5 / speech / 5) * 5  # speech peaking around half way
+    new = max(25, min(MIC_BOOST_MAX, new))
+    return new, noise * new / max(1, level) > 0.06
+
+
 def peak(chunk: bytes) -> float:
     """0-1: the loudest sample in a chunk of 16-bit audio."""
     if len(chunk) < 2:
