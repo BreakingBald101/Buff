@@ -4,7 +4,7 @@ from buff import cli, status
 def test_profile_commands(tmp_path, monkeypatch, capsys):
     choice = tmp_path / "choice"
     monkeypatch.setattr(status, "CHOICE_PATH", choice)
-    monkeypatch.setattr(status.choose, "__defaults__", (choice,))
+    monkeypatch.setattr(status.choose, "__defaults__", (choice, None))
     monkeypatch.setattr(status.choice, "__defaults__", (choice,))
     monkeypatch.setattr(cli.profiles, "profiles", lambda: {"1091500": "Cyberpunk 2077"})
     monkeypatch.setattr(status, "read", lambda: {})

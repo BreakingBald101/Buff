@@ -143,6 +143,12 @@ def chosen_path(appid: str | None) -> Path:
     """The settings to use: a profile picked by hand (tray or controller), else the
     running game's profile, else the default."""
     pick = status.choice()
+    made_in = status.choice_game()
+    if pick != status.AUTO and made_in and made_in != appid:
+        # picked while a game ran, and that game has closed: follow the game again
+        log.info("the game the settings were picked in has closed: following the game again")
+        status.choose(status.AUTO)
+        pick = status.AUTO
     if pick == status.DEFAULT:
         return tuning.CONFIG_PATH
     if pick != status.AUTO and profiles.path_for(pick).exists():

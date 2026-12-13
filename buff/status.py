@@ -47,21 +47,35 @@ def clear(path: Path = STATUS_PATH) -> None:
     path.unlink(missing_ok=True)
 
 
+def _choice_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text().split("\n")
+    except OSError:
+        return []
+
+
 def choice(path: Path = CHOICE_PATH) -> str:
     """AUTO, DEFAULT, or a profile's Steam app id."""
-    try:
-        value = path.read_text().strip()
-    except OSError:
-        return AUTO
-    return value or AUTO
+    lines = _choice_lines(path)
+    return (lines[0].strip() if lines else "") or AUTO
 
 
-def choose(value: str, path: Path = CHOICE_PATH) -> None:
+def choice_game(path: Path = CHOICE_PATH) -> str | None:
+    """The game that was running when the choice was made: the choice lasts until it closes.
+    None: made with no game running, so it stays until changed."""
+    lines = _choice_lines(path)
+    return lines[1].strip() or None if len(lines) > 1 else None
+
+
+def choose(value: str, path: Path = CHOICE_PATH, game: str | None = "running") -> None:
+    """Pick the settings to use. Picked during a game, it ends when that game closes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if value == AUTO:
         path.unlink(missing_ok=True)
-    else:
-        path.write_text(value)
+        return
+    if game == "running":
+        game = read(path.parent / STATUS_PATH.name).get("game") or None
+    path.write_text(value + ("\n" + str(game) if game else ""))
 
 
 def notify(title: str, body: str, urgent: bool = False) -> None:

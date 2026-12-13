@@ -5,7 +5,7 @@ import signal
 
 from buff import ecodes as E
 
-from buff import report, tuning
+from buff import report, status, tuning
 from buff import driver
 from buff.pad import VirtualKeyboard, VirtualPad
 
@@ -881,3 +881,20 @@ def test_rainbow_and_staying_in_software_mode():
     c.hold["G2"] = "none"
     c.light_mode = "rainbow"
     assert tuning.light_rgb(c, now=0.0) == (round(255 * c.light_brightness), 0, 0)
+
+
+def test_a_pick_made_in_a_game_ends_when_it_closes(tmp_path, monkeypatch):
+    path = tmp_path / "buff-choice"
+    monkeypatch.setattr(status.choice, "__defaults__", (path,))
+    monkeypatch.setattr(status.choice_game, "__defaults__", (path,))
+    monkeypatch.setattr(status.choose, "__defaults__", (path, "running"))
+    (tmp_path / "buff-status.json").write_text('{"game": "379720"}')
+    status.choose(status.DEFAULT)
+    assert status.choice() == status.DEFAULT and status.choice_game() == "379720"
+    assert driver.chosen_path("379720") == tuning.CONFIG_PATH  # still in the game
+    driver.chosen_path(None)  # the game closed
+    assert status.choice() == status.AUTO
+    (tmp_path / "buff-status.json").write_text('{"game": null}')
+    status.choose(status.DEFAULT)  # picked on the desktop: stays
+    driver.chosen_path("379720")
+    assert status.choice() == status.DEFAULT and status.choice_game() is None

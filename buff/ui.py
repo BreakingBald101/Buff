@@ -2011,8 +2011,12 @@ class SettingsPage(QWidget):
         col.addWidget(self.playing)
         col.addLayout(body, 1)
         col.addWidget(self.savebar)
-        self.fill_profiles(None)
-        self.show_config(tuning.load())
+        game = status.read().get("game")  # a running game with its own settings: show those
+        start = game if game and game in profiles.profiles() and \
+            status.choice() in (status.AUTO, game) else None
+        self.fill_profiles(start)
+        self.shown_profile = start
+        self.show_config(tuning.load(self.current_path()))
         self.show_playing()
         dirty_timer = QTimer(self)
         dirty_timer.timeout.connect(self.check_dirty)
@@ -3022,6 +3026,12 @@ class SettingsPage(QWidget):
         self.baseline = self.gather()
         self.was_dirty = True  # so the bar's colour resets
         running = driver_active()
+        game = status.read().get("game")
+        if game and self.profile.currentData() is None:  # all games, while one is running
+            self.say("Saved for all games. To change only the game you're playing, make it "
+                     "its own profile (New profile…) so it goes back when the game closes.",
+                     T.good)
+            return
         self.say("Saved. The driver uses it within a second." if running else
                  "Saved. It takes effect when the driver runs.", T.good)
 
