@@ -503,6 +503,8 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
         def check_eco(self): pass
         def apply_sleep(self): pass
         def apply_audio(self): pass
+        def find_tick(self, now): pass
+        def find(self, now): pass
         def apply_lights(self): pass
         def poll_battery(self, now): pass
         def idle_check(self, now): pass
@@ -729,3 +731,26 @@ def test_saving_adds_settings_an_older_file_lacks(tmp_path):
     c = tuning.load(path)
     assert (c.sidetone, c.sidetone_via, c.problems) == (50, "buff", [])
     assert path.read_text().count("sidetone_via") == 1
+
+
+def test_finding_pulses_the_motors_and_flashes_then_stops():
+    s = _session_with(tuning.Config())
+    sent = []
+    s.motors = types.SimpleNamespace(set=lambda a, b: sent.append((a, b)))
+    s.find(100.0)
+    import buff.driver as d
+    real = d.time.monotonic
+    try:
+        for t in (100.0, 100.3, 100.5, 100.8):
+            d.time.monotonic = lambda t=t: t
+            s.rumble((0, 0))
+            s.find_tick(t)
+        assert {0, 255} == {a for a, _ in sent}  # on and off
+        d.time.monotonic = lambda: 105.0
+        s.find_tick(105.0)
+        assert s.finding_until == 0.0
+        sent.clear()
+        s.rumble((0, 0))
+        assert sent == [(0, 0)]
+    finally:
+        d.time.monotonic = real

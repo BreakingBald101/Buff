@@ -20,6 +20,7 @@ from pathlib import Path
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/buff-{os.getuid()}")
 STATUS_PATH = RUNTIME / "buff-status.json"
 CHOICE_PATH = RUNTIME / "buff-choice"
+FIND_PATH = RUNTIME / "buff-find"  # the app asks the driver to buzz and flash the controllers
 
 AUTO = "auto"  # no choice: follow the running game
 DEFAULT = "default"  # the all-games settings, even while a profiled game runs

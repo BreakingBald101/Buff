@@ -641,8 +641,40 @@ class Session:
                 self.last = data
                 self.handle(data)
 
+    FIND_FOR = 4.0  # seconds of buzzing and flashing
+
+    def find(self, now: float) -> None:
+        """Help someone find the controller: pulse the motors and flash the light."""
+        self.finding_until = now + self.FIND_FOR
+
+    def find_tick(self, now: float) -> None:
+        until = getattr(self, "finding_until", 0.0)
+        if not until:
+            return
+        if now >= until:
+            self.finding_until = 0.0
+            self.shown_light = None
+            self.apply_lights()  # back to its usual light
+            return
+        on = int((until - now) / 0.25) % 2 == 0
+        if not self.commands or on == getattr(self, "find_lit", None):
+            return
+        self.find_lit = on
+        try:
+            if not self.soft:
+                self.commands.software_mode()
+                self.commands.open_lights()
+                self.soft = True
+            self.commands.write_lights([(255, 255, 255) if on else (0, 0, 0)] * control.LEDS)
+            self.shown_light = None
+        except (OSError, control.CommandError) as e:
+            log.warning("couldn't flash the light: %s", e)
+
     def rumble(self, level: tuple[int, int]) -> None:
-        if time.monotonic() < self.buzz_until:  # a short buzz confirms a shortcut
+        now = time.monotonic()
+        if now < getattr(self, "finding_until", 0.0):  # pulses, to be heard under a cushion
+            level = (255, 255) if int(now / 0.25) % 2 == 0 else (0, 0)
+        elif now < self.buzz_until:  # a short buzz confirms a shortcut
             level = (max(level[0], 150), max(level[1], 150))
         if self.motors:
             try:
@@ -761,6 +793,7 @@ def main() -> int:
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_check = 0.0
+    next_find = 0.0
     waiting_said = False
     denied = 0
     announced: set[tuple] = set()
@@ -897,6 +930,13 @@ def main() -> int:
                 except OSError:
                     pass
             many = len(sessions()) > 1
+            if now >= next_find and status.FIND_PATH.exists():  # the app's "find my controller"
+                status.FIND_PATH.unlink(missing_ok=True)
+                for se in sessions():
+                    se.find(now)
+                log.info("finding the controller: buzzing and flashing")
+            if now >= next_find:
+                next_find = now + 0.5
             for se in sessions():
                 se.many = many
                 se.poll_battery(now)
@@ -972,6 +1012,7 @@ def main() -> int:
                                  if sl.mixer.last_length else "no set length")
                         sl.quiet_until = now + 10  # at most one line per 10 s
                     sl.rumbling = any(level)
+                    se.find_tick(now)
                     if CAPTURE.active:
                         CAPTURE.changed("rumble", sl.player, level=list(level))
                     se.rumble(level)

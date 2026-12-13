@@ -479,6 +479,25 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
                  ("Never", 0)]
 
 
+def find_box() -> QGroupBox:
+    box = QGroupBox("Find my controller")
+    row = QHBoxLayout(box)
+    text = QLabel("Lost in the couch? It buzzes and flashes its light for a few seconds. "
+                  "It has to be switched on.")
+    text.setWordWrap(True)
+    button = QPushButton("Buzz and flash")
+
+    def find() -> None:
+        try:
+            status.FIND_PATH.touch()
+        except OSError:
+            pass
+    button.clicked.connect(find)
+    row.addWidget(text, 1)
+    row.addWidget(button)
+    return box
+
+
 def quick_menu_box() -> QGroupBox:
     """The quick menu's button: one choice for every game, saved straight away."""
     box = QGroupBox("Quick menu")
@@ -2086,7 +2105,7 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, quick_menu_box(), self.rumble_box(), DriftCheck(main))
+        self.tools = scrolling(checks, find_box(), quick_menu_box(), self.rumble_box(), DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
