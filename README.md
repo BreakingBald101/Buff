@@ -65,6 +65,21 @@ mode for battery life.
 
 ## Install
 
+**Quickest:** one line, as your normal user. It fetches the latest release and runs its
+installer, which explains each step and asks for your password once:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BreakingBald101/Buff/main/get-buff.sh | sh
+```
+
+(Prefer to read it first? Download `get-buff.sh`, look it over, then `sh get-buff.sh`.)
+
+**As a package:** `packaging/` holds an Arch `PKGBUILD` and a Fedora `buff.spec`, which
+install Buff system-wide so it updates with the rest of your system. After installing
+one, start the driver as your normal user: `systemctl --user enable --now buff`.
+
+**By hand:**
+
 You need a Linux system with systemd (nearly all desktops) and Python 3.10 or newer.
 The driver needs nothing else: it talks to Linux's input system in plain Python. The
 app needs PySide6; if your system doesn't package it, the installer offers to download

@@ -1,0 +1,10 @@
+post_install() {
+    udevadm control --reload
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
+    echo "==> Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
+}
+
+post_upgrade() {
+    udevadm control --reload
+    echo "==> Restart Buff's driver to use the new version:  systemctl --user restart buff"
+}

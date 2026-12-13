@@ -1,0 +1,46 @@
+Name:           buff
+Version:        0.9.0
+Release:        1%{?dist}
+Summary:        Linux driver and app for SCUF Envision Pro controllers
+License:        MIT
+URL:            https://github.com/BreakingBald101/Buff
+Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
+BuildArch:      noarch
+BuildRequires:  systemd-rpm-macros
+Requires:       python3 >= 3.10
+Requires:       systemd
+Recommends:     python3-pyside6
+
+%description
+Makes the SCUF Envision Pro V2 work properly on Linux: games see a standard Xbox pad
+with the right layout, rumble works, and the back paddles, side buttons and G-keys can
+be set to any button, key or macro, per game. Includes a settings app and a tray icon.
+
+%prep
+%autosetup -n Buff-%{version}
+
+%build
+
+%install
+sh packaging/files/install-files.sh . %{buildroot}
+rm -f %{buildroot}/usr/share/licenses/buff/LICENSE  # %%license puts it there
+
+%post
+udevadm control --reload || :
+udevadm trigger --subsystem-match=hidraw --subsystem-match=misc || :
+echo "Start Buff's driver, as your normal user:  systemctl --user enable --now buff"
+
+%files
+%license LICENSE
+%doc README.md
+/usr/share/buff
+%{_bindir}/buff
+%{_bindir}/buff-tray
+%{_userunitdir}/buff.service
+%{_udevrulesdir}/70-buff.rules
+%{_datadir}/applications/buff.desktop
+%config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
+
+%changelog
+* Sat Dec 12 2026 Buff contributors - 0.9.0-1
+- First package

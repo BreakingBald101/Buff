@@ -1,0 +1,15 @@
+[Unit]
+Description=Buff: driver for SCUF Envision Pro controllers
+
+[Service]
+Type=notify
+NotifyAccess=main
+# Keeps the virtual pads open across restarts, so games never lose the controller.
+FileDescriptorStoreMax=8
+Environment=PYTHONPATH=/usr/share/buff
+ExecStart=/usr/bin/python3 -m buff.driver
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

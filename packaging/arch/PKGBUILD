@@ -1,0 +1,19 @@
+# Maintainer: the Buff contributors
+pkgname=buff
+pkgver=0.9.0
+pkgrel=1
+pkgdesc="Linux driver and app for SCUF Envision Pro controllers: correct layout, rumble, paddles, profiles"
+arch=('any')
+url="https://github.com/BreakingBald101/Buff"
+license=('MIT')
+depends=('python>=3.10' 'systemd')
+optdepends=('pyside6: the settings app and tray icon'
+            'wireplumber: the full headset volume option')
+install=buff.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')  # set with updpkgsums once the release exists
+
+package() {
+    cd "Buff-$pkgver"
+    sh packaging/files/install-files.sh . "$pkgdir"
+}

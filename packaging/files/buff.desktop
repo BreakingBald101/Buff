@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Buff
+Comment=SCUF Envision Pro controller: test, settings and driver
+Exec=buff
+Icon=input-gaming
+Categories=Game;Settings;
