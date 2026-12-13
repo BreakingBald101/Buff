@@ -277,3 +277,33 @@ def test_history_button_shows_and_hides_it(monkeypatch):
         assert "G5" not in st.pressed  # the game never sees it
     assert sent == [{"history": "on"}, {"history": "off"}]
     assert quickmenu  # (the menu's own button closing it: test_menu_closes_by_itself...)
+
+
+def test_software_mode_extra_buttons_come_from_the_command_channel(monkeypatch):
+    """With Buff's light on (software mode) the controller leaves G1-G5, the paddles and
+    side buttons out of the gamepad message and sends them as key messages instead."""
+    import types
+    from buff import control, report
+    from test_driver import _session_with
+    sent = []
+    monkeypatch.setattr(driver.quickmenu, "send", lambda m: sent.append(m) or True)
+    monkeypatch.setattr(driver, "menu_button", lambda: "G1")
+    monkeypatch.setattr(driver, "menu_page", lambda: "main")
+    s = _session_with(tuning.Config())
+    s.decopier, s.g5_down = report.Decopier(), False
+    s.pad = types.SimpleNamespace(show=lambda *a: None, neutral=lambda: None)
+    s.kbd = None
+    s.soft = True
+    plain = bytes([report.REPORT_ID]) + (0x8 << 84).to_bytes(report.REPORT_LEN - 1, "little")
+    s.last = plain
+    queue = []
+    s.commands.read_events = lambda: [queue.pop(0)] if queue else []
+
+    def key_msg(*names):
+        mask = sum(1 << bit for bit, n in control.SOFT_KEYS.items() if n in names)
+        return bytes([control.EVENT, 0x09, control.KEYS]) + mask.to_bytes(4, "little")
+    assert control.soft_keys(control.key_mask(key_msg("G1", "PADDLE_R2"))) == {"G1", "PADDLE_R2"}
+    for msg in (key_msg("G1"), key_msg(), key_msg("G1"), key_msg()):
+        queue.append(msg)
+        s.read_keys()
+    assert sent == [{"menu": "open"}, {"menu": "close"}]

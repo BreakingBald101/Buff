@@ -334,6 +334,7 @@ class Session:
                 if self.soft:
                     self.commands.hardware_mode()
                     self.soft, self.shown_light = False, None
+                    self.soft_pressed = set()
                 return
             if not self.soft:
                 self.commands.software_mode()
@@ -381,6 +382,8 @@ class Session:
         st = self.decoder.parse(data)
         if st is None:
             return
+        if self.soft:  # software mode: the extra buttons come on the command channel
+            st.pressed |= getattr(self, "soft_pressed", set())
         if CAPTURE.active:
             CAPTURE.write("in", p=self.player_no, raw=data.hex(), pressed=sorted(st.pressed),
                           sticks=[st.lx, st.ly, st.rx, st.ry], triggers=[st.lt, st.rt])
@@ -549,6 +552,8 @@ class Session:
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
         if down and not getattr(self, "menu_btn_down", False):
+            log.info("quick menu button %s pressed: menu %s", b,
+                     "open, closing it" if getattr(self, "menu_open", False) else "closed, opening it")
             if getattr(self, "menu_open", False):
                 self.menu_close()
             elif getattr(self, "player_no", 1) == 1 or not self.many:
@@ -592,7 +597,8 @@ class Session:
     def menu_close(self) -> None:
         if getattr(self, "menu_open", False):
             self.menu_open = False
-            quickmenu.send({"menu": "close"})
+            sent = quickmenu.send({"menu": "close"})
+            log.info("quick menu closed%s", "" if sent else " (the overlay didn't get it)")
             self.apply_lights()
 
     def menu_step(self, st: report.State, now: float) -> bool:
@@ -743,6 +749,25 @@ class Session:
         log.info(message)
         self.buzz_until = time.monotonic() + 0.15
         status.notify("Buff", message)
+
+    def read_keys(self) -> None:
+        """Software mode's extra-button messages (the gamepad message leaves them out then):
+        remember what's held and handle the controller's state again with them."""
+        if not self.commands:
+            return
+        for pkt in self.commands.read_events():
+            mask = control.key_mask(pkt)
+            if mask is None:
+                continue
+            keys = control.soft_keys(mask)
+            unknown = mask & ~sum(1 << b for b in control.SOFT_KEYS)
+            if unknown and unknown != getattr(self, "soft_unknown", 0):
+                log.info("software mode: unknown key bits %#010x", unknown)
+            self.soft_unknown = unknown
+            if keys != getattr(self, "soft_pressed", set()):
+                self.soft_pressed = keys
+                if self.last:
+                    self.handle(self.last)
 
     def read(self) -> None:
         """Handle the newest message waiting (OSError means the controller went away)."""
@@ -1330,8 +1355,11 @@ def main() -> int:
                         log.debug("couldn't write the status note: %s", e)
             pads = {sl.pad.fd: sl for sl in slots.values()}
             reading = {sl.session.fd: sl for sl in slots.values() if sl.session}
+            key_fds = {sl.session.commands.fd: sl for sl in slots.values()
+                    if sl.session and getattr(sl.session, "commands", None)
+                    and getattr(sl.session, "soft", False)}
             busy = {sl.player for sl in slots.values() if sl.session and sl.session.busy()}
-            ready, _, _ = select.select(list(pads) + list(reading), [], [],
+            ready, _, _ = select.select(list(pads) + list(reading) + list(key_fds), [], [],
                                         0.008 if busy else 0.05)
             for fd in ready:
                 if fd in pads:
@@ -1348,6 +1376,9 @@ def main() -> int:
                 try:
                     if se.fd in ready:
                         se.read()
+                    cmds = getattr(se, "commands", None)
+                    if cmds and (cmds.fd in ready or getattr(cmds, "events", None)):
+                        se.read_keys()  # (or key messages kept while waiting for a reply)
                     if sl.player in busy:  # turbo, a macro, or the desktop pointer
                         se.render(time.monotonic())
                     level = sl.mixer.level()

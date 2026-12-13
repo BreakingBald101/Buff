@@ -33,6 +33,24 @@ HARDWARE, SOFTWARE = 1, 2
 LINK = {"wired": 0x08, "wireless": 0x09}
 
 
+EVENT, KEYS = 0x03, 0x02  # unasked messages: in software mode, the extra buttons arrive here
+# Bits of a software-mode key message (a 32-bit mask in bytes 3-6): the extra buttons, which
+# the gamepad message leaves out in that mode. Same order as the gamepad message's vendor bits.
+SOFT_KEYS = {18: "PADDLE_L1", 19: "PADDLE_L2", 20: "PADDLE_R1", 21: "PADDLE_R2",
+             22: "SAX_L", 23: "SAX_R", 26: "G1", 27: "G2", 28: "G3", 29: "G4", 30: "G5"}
+
+
+def key_mask(pkt: bytes) -> int | None:
+    """The pressed-keys mask in a software-mode key message; None for other messages."""
+    if len(pkt) >= 7 and pkt[0] == EVENT and pkt[2] == KEYS:
+        return int.from_bytes(pkt[3:7], "little")
+    return None
+
+
+def soft_keys(mask: int) -> set[str]:
+    return {name for bit, name in SOFT_KEYS.items() if mask >> bit & 1}
+
+
 class CommandError(Exception):
     pass
 
@@ -41,6 +59,21 @@ class Commands:
     def __init__(self, node: str, link: int):
         self.fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
         self.link = link
+        self.events: list[bytes] = []  # key messages that came while waiting for a reply
+
+    def read_events(self) -> list[bytes]:
+        """Key messages waiting (software mode's extra buttons), oldest first."""
+        while True:
+            try:
+                pkt = os.read(self.fd, 128)
+            except (BlockingIOError, InterruptedError):
+                break
+            if not pkt:
+                break
+            if pkt[0] == EVENT:
+                self.events.append(pkt)
+        out, self.events = self.events, []
+        return out
 
     def close(self) -> None:
         try:
@@ -49,11 +82,13 @@ class Commands:
             pass
 
     def request(self, body: list[int], timeout: float = 1.0) -> bytes:
-        while select.select([self.fd], [], [], 0)[0]:  # drop stale replies
+        while select.select([self.fd], [], [], 0)[0]:  # drop stale replies (keep key messages)
             try:
-                os.read(self.fd, 128)
+                stale = os.read(self.fd, 128)
             except BlockingIOError:
                 break
+            if stale and stale[0] == EVENT:
+                self.events.append(stale)
         pkt = bytes([0x02, self.link, *body])
         os.write(self.fd, pkt + bytes(64 - len(pkt)))
         end = time.monotonic() + timeout
@@ -63,6 +98,9 @@ class Commands:
             try:
                 reply = os.read(self.fd, 128)
             except BlockingIOError:
+                continue
+            if reply and reply[0] == EVENT:
+                self.events.append(reply)
                 continue
             if len(reply) >= 4 and reply[0] == 0x01 and reply[2] == body[0]:
                 return reply
