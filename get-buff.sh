@@ -34,7 +34,7 @@ mv "$tmp"/Buff-* "$SRC"
 echo "Saved in $SRC (run its install.sh again any time to repair; uninstall.sh removes Buff)"
 echo
 # install.sh asks questions: read them from the keyboard even when this script is piped.
-if [ -r /dev/tty ]; then
+if (exec </dev/tty) 2>/dev/null; then
     exec "$SRC/install.sh" </dev/tty
 else
     exec "$SRC/install.sh"
