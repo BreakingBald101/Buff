@@ -18,7 +18,8 @@ from buff import tray, ui  # noqa: E402
 from buff.macro_dialog import MacroDialog  # noqa: E402
 
 app = QApplication(sys.argv)
-app.setStyleSheet(ui.calibrate.STYLE)
+from buff import theme  # noqa: E402
+theme.start(app)
 w = ui.MainWindow()
 w.show()
 tabs = w.centralWidget().findChild(QTabWidget)
@@ -30,4 +31,16 @@ d.show()
 app.processEvents()
 assert d.text() == "A 60, wait 200, B+X 120, key:F5 50", d.text()
 tray.gauge(55, False, True)
-print(f"app OK: {tabs.count()} tabs, macro editor, tray icon")
+# unsaved changes: a slider moved shows Undo; Undo goes back
+w.settings.deadzone.set(0.2)
+assert w.settings.dirty()
+w.settings.undo_changes()
+assert not w.settings.dirty()
+# every look builds and applies
+for look in (theme.Appearance(theme="light", shell="white", size="larger"),
+             theme.Appearance(theme="dark", accent="#ffb300", shell="red")):
+    theme.use(look)
+    theme.apply(app)
+    w.test.view.grab()
+    app.processEvents()
+print(f"app OK: {tabs.count()} tabs, macro editor, tray icon, themes, unsaved changes")

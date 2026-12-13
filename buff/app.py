@@ -26,21 +26,10 @@ from buff import device, discover, mapping
 from buff.discover import DSTEPS, Recorder
 from buff.mapping import STEPS, InputState, Reader, Session
 from buff.view import ControllerView
+from buff import theme
+from buff.theme import T
 
-STYLE = """
-QCheckBox::indicator { width: 16px; height: 16px; border: 2px solid #59606b;
-                       border-radius: 4px; background: #1d2025; }
-QCheckBox::indicator:checked { background: #4fc3f7; border-color: #4fc3f7; }
-QCheckBox::indicator:disabled { border-color: #30353c; }
-QWidget { background: #16181c; color: #c9d1d9; }
-QPushButton { background: #2b2f36; border: 1px solid #454b55; border-radius: 8px;
-              padding: 9px 18px; font-size: 14px; }
-QPushButton:hover { background: #353a42; }
-QPushButton#primary { background: #1f6f99; border-color: #4fc3f7; color: white; }
-QPushButton:disabled { color: #5c636d; }
-QProgressBar { background: #2b2f36; border: none; border-radius: 4px; height: 8px; }
-QProgressBar::chunk { background: #4fc3f7; border-radius: 4px; }
-"""
+
 
 NAMES = {
     "LB": "the left bumper", "RB": "the right bumper", "LT": "the left trigger",
@@ -244,14 +233,14 @@ class Window(QMainWindow):
             self.view.flash = label
             if label.startswith("P"):
                 self.view.extras.append(label)
-            self.say("Got it ✓", "#66bb6a")
+            self.say("Got it ✓", T.good)
             self.wait_letgo()
         elif result == "taken":
             self.say(f"That one is already recorded as {self.name(detail)}. "
-                     "Let go, then press the highlighted one.", "#f2c94c")
+                     "Let go, then press the highlighted one.", T.warn)
             self.wait_letgo(advance=False)
         elif result == "wrong":
-            self.say(KIND_HINT[detail], "#f2c94c")
+            self.say(KIND_HINT[detail], T.warn)
             self.wait_letgo(advance=False)
 
     def wait_letgo(self, advance: bool = True) -> None:
@@ -298,7 +287,7 @@ class Window(QMainWindow):
             return
         self.session.skip()
         self.mode = "mapping"
-        self.say("Skipped.", "#8b949e")
+        self.say("Skipped.", T.muted)
         self.refresh()
 
     def on_restart(self) -> None:
@@ -306,7 +295,7 @@ class Window(QMainWindow):
             self.close_raw()
             self.view.back = False
             self.mode = "test"
-            self.say("Stopped. Nothing was saved.", "#8b949e")
+            self.say("Stopped. Nothing was saved.", T.muted)
             self.refresh()
             return
         self.session = Session()
@@ -334,37 +323,37 @@ class Window(QMainWindow):
         path = mapping.save(data)
         self.enter_test(data, fresh=True)
         if not self.dev:
-            self.say(f"Saved to {path}", "#66bb6a")
+            self.say(f"Saved to {path}", T.good)
             return
         from buff import layout
         ids = (self.dev.info.vendor, self.dev.info.product)
         if ids in device.MODELS and device.MODELS[ids].layout:
             self.say(f"Saved to {path}. Buff already knows this model, so this is a check: "
-                     "nothing about the driver changes.", "#66bb6a")
+                     "nothing about the driver changes.", T.good)
         elif layout.from_map(data) is None:
             self.say("Saved, but the layout is missing something Buff needs (all four stick "
-                     "directions, both triggers and the main buttons). Run it again.", "#eb5757")
+                     "directions, both triggers and the main buttons). Run it again.", T.bad)
         else:
             mapping.save(data, layout.learned_path(*ids))
             self.say("Learned. Buff now drives this controller: it takes over within a "
-                     "second once the driver runs again.", "#66bb6a")
+                     "second once the driver runs again.", T.good)
 
     # -- finding hidden buttons ---------------------------------------------
 
     def start_discover(self) -> None:
         if self.dev is None:
-            self.say("Switch the controller on first.", "#f2c94c")
+            self.say("Switch the controller on first.", T.warn)
             return
         failed = self.open_raw()
         if not self.raw:
             self.say("Can't read the controller's private channel yet: the permission rule "
-                     "isn't active for it.", "#eb5757")
+                     "isn't active for it.", T.bad)
             return
         self.rec = Recorder()
         self.dindex = 0
         self.rec.begin(DSTEPS[0].id)
         self.mode = "discover"
-        self.say("Could not open: " + ", ".join(failed) if failed else "", "#f2c94c")
+        self.say("Could not open: " + ", ".join(failed) if failed else "", T.warn)
         self.refresh()
 
     def next_discover(self) -> None:
@@ -382,7 +371,7 @@ class Window(QMainWindow):
         self.view.back = False
         self.view.target = None
         self.mode = "test"
-        self.say(f"Recorded. Thank you! Saved to {path}", "#66bb6a")
+        self.say(f"Recorded. Thank you! Saved to {path}", T.good)
         self.refresh()
 
     def refresh_discover_detail(self) -> None:
@@ -403,7 +392,7 @@ class Window(QMainWindow):
                     + ". Press Next after a few seconds.")
         else:
             text = ("Heard: " + " · ".join(bits)) if bits else "Nothing heard yet."
-        self.say(text, "#66bb6a" if bits and step.id != "REST" else "#8b949e")
+        self.say(text, T.good if bits and step.id != "REST" else T.muted)
 
     def enter_test(self, data: dict, fresh: bool) -> None:
         self.reader = Reader(data)
@@ -415,7 +404,7 @@ class Window(QMainWindow):
         self.view.extras = sorted((c for c in controls if c.startswith("P")),
                                   key=lambda c: int(c[1:]))
         if not fresh:
-            self.say("Using your saved map. Press anything to see it light up.", "#8b949e")
+            self.say("Using your saved map. Press anything to see it light up.", T.muted)
         self.refresh()
 
     def show_live(self) -> None:
@@ -435,15 +424,15 @@ class Window(QMainWindow):
             return f"paddle {cid[1:]}"
         return NAMES.get(cid, cid)
 
-    def say(self, text: str, colour: str = "#c9d1d9") -> None:
+    def say(self, text: str, colour: str | None = None) -> None:
         self.detail.setText(text)
-        self.detail.setStyleSheet(f"color: {colour}; font-size: 14px;")
+        self.detail.setStyleSheet(f"color: {colour or T.text}; font-size: {round(14 * T.scale)}px;")
 
     def refresh(self) -> None:
         on = self.dev is not None
         self.status.setText(
-            "<span style='color:#66bb6a'>●</span> Controller connected" if on else
-            "<span style='color:#eb5757'>●</span> Controller not found: switch it on "
+            f"{theme.dot(T.good)} Controller connected" if on else
+            f"{theme.dot(T.bad)} Controller not found: switch it on "
             "(wireless or cable). This page will notice by itself.")
         s = self.session
         v = self.view
@@ -493,13 +482,13 @@ class Window(QMainWindow):
             v.target, v.arrow = step.control, step.arrow
             self.prompt.setText(step.prompt)
         if self.mode == "letgo" and not self.detail.text():
-            self.say("Let go…", "#8b949e")
+            self.say("Let go…", T.muted)
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Buff: SCUF Envision setup")
-    app.setStyleSheet(STYLE)
+    theme.start(app)
     w = Window()
     w.show()
     return app.exec()

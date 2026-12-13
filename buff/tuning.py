@@ -314,6 +314,23 @@ def parse_colour(text: str) -> tuple[int, int, int] | None:
         return None
 
 
+def keyboard_use(c: Config) -> list[str]:
+    """Plain lines saying which buttons press keyboard keys, directly or in a macro (shown
+    before importing someone else's settings)."""
+    lines = []
+    for button, target in sorted(c.buttons.items()):
+        if key_code(target) is not None:
+            lines.append(f"{button} presses the {target[len(KEY_PREFIX):].upper()} key")
+        elif target.startswith("macro:"):
+            m = target.split(":", 1)[1]
+            steps = parse_macro(c.macros.get(m, "")) or []
+            keys = sorted({n[len(KEY_PREFIX):].upper() for names, _ms in steps for n in names
+                           if n.startswith(KEY_PREFIX)})
+            if keys:
+                lines.append(f"{button} plays macro {m}, which presses {', '.join(keys)}")
+    return lines
+
+
 def light_rgb(c: Config, player: int = 1) -> tuple[int, int, int] | None:
     """The colour to show, or None to leave the controller's own lighting alone."""
     if c.light_mode == "controller":

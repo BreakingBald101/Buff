@@ -2,7 +2,7 @@
 
 It asks GitHub's public API for the latest release of Buff and sends nothing about
 you or your computer beyond what any web request carries. Turn it off in the app
-(Advanced → "Check for new versions"), or with BUFF_NO_UPDATE_CHECK=1.
+(Help and reports → "Check for new versions"), or with BUFF_NO_UPDATE_CHECK=1.
 """
 
 from __future__ import annotations

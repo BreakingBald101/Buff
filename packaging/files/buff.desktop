@@ -3,5 +3,5 @@ Type=Application
 Name=Buff
 Comment=SCUF Envision Pro controller: test, settings and driver
 Exec=buff
-Icon=input-gaming
+Icon=buff
 Categories=Game;Settings;

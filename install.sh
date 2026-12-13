@@ -98,6 +98,7 @@ fi
 
 echo "3/4  App launcher"
 mkdir -p "$BIN" "$DATA/applications"
+install -Dm644 "$HERE/buff/icon.svg" "$DATA/icons/hicolor/scalable/apps/buff.svg"
 # The launchers check the app's Python still works: a big system update can replace
 # Python and leave a downloaded PySide6 behind. Then they fall back to the system's
 # Python if it has PySide6, or say how to repair it.
@@ -124,7 +125,7 @@ Type=Application
 Name=Buff
 Comment=SCUF Envision Pro V2 controller: test, settings and driver
 Exec=$BIN/buff-setup
-Icon=input-gaming
+Icon=buff
 Categories=Game;Settings;
 DESKTOP
 # The tray icon (battery, quick profile switch), started at every login.
@@ -137,7 +138,7 @@ Type=Application
 Name=Buff tray icon
 Comment=SCUF controller battery and quick profile switch
 Exec=$BIN/buff-tray
-Icon=input-gaming
+Icon=buff
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 DESKTOP

@@ -10,7 +10,8 @@ systemctl --user daemon-reload
 rm -rf "$DATA/buff" "$DATA/buff-app-env"
 pkill -f "python.* -m buff.tray" 2>/dev/null || true
 rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$HOME/.local/bin/buff-tray" \
-      "$DATA/applications/buff.desktop" "$CONF/autostart/buff-tray.desktop"
+      "$DATA/applications/buff.desktop" "$CONF/autostart/buff-tray.desktop" \
+      "$DATA/icons/hicolor/scalable/apps/buff.svg"
 if [[ -f /etc/udev/rules.d/70-buff.rules ]]; then
     echo "Removing the permission rule (needs your password)"
     sudo rm -f /etc/udev/rules.d/70-buff.rules

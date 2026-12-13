@@ -39,6 +39,7 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %{_userunitdir}/buff.service
 %{_udevrulesdir}/70-buff.rules
 %{_datadir}/applications/buff.desktop
+%{_datadir}/icons/hicolor/scalable/apps/buff.svg
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog

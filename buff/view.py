@@ -10,23 +10,29 @@ from PySide6.QtWidgets import QWidget
 
 W, H = 1000, 700
 
+# Colours come from the theme (see refresh_colours); these are the dark defaults.
 ACCENT = QColor("#4fc3f7")
 DONE = QColor("#66bb6a")
 PRESSED = QColor("#ffffff")
+PRESSED_INK = QColor("#111111")
 PART = QColor("#2b2f36")
 PART_EDGE = QColor("#59606b")
-TEXT = QColor("#c9d1d9")
+LABEL = QColor("#c9d1d9")  # writing on the controller's parts
+TEXT = QColor("#c9d1d9")  # writing beside the controller
+INK = QColor("#8b949e")  # small symbols (SCUF, Player, View, Menu)
+FACE_FILL = QColor("#16181c")
+RECESS = QColor("#15171b")
+GRILLE = QColor("#262a30")
+STICK_BASE = QColor("#24272d")
+STICK_CAP = QColor("#363b43")
+WELL = QColor("#2a2e35")
+BODY_TOP, BODY_BOTTOM, BODY_EDGE = QColor("#3a3f47"), QColor("#1d2025"), QColor("#4a505a")
 
 # Positions follow the SCUF Envision Pro V2: d-pad top left, face buttons top right, the
 # two sticks side by side below them, the SCUF button between the sticks with the Player
 # button under it, and the G1-G5 strip along the bottom edge.
 LETTER = QColor("#9aa0a6")  # the face buttons are black with grey letters
-FACE = {  # id: (centre, letter colour)
-    "Y": ((731, 186), LETTER),
-    "X": ((684, 230), LETTER),
-    "B": ((784, 232), LETTER),
-    "A": ((737, 277), LETTER),
-}
+FACE = {"Y": (731, 186), "X": (684, 230), "B": (784, 232), "A": (737, 277)}
 ROUND = {  # id: (centre, radius, label)
     "HOME": ((505, 330), 22, ""),  # drawn with its logo below
 }
@@ -54,6 +60,30 @@ PADDLES = {  # id: (centre, tilt in degrees)
     "PADDLE_RI": ((700, 410), -18), "PADDLE_RO": ((785, 430), -12),
 }
 ARROWS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
+
+
+def refresh_colours() -> None:
+    """Take the colours from the theme: the app's palette and the chosen shell."""
+    from buff import theme
+    from buff.theme import T
+    g = globals()
+    sh = T.shell
+    light_shell = theme._lum(sh.part) > 0.5
+    g.update(
+        ACCENT=QColor(T.accent), DONE=QColor(T.good), TEXT=QColor(T.text),
+        PRESSED=QColor("#1f2328" if light_shell else "#ffffff"),
+        PRESSED_INK=QColor("#ffffff" if light_shell else "#111111"),
+        PART=QColor(sh.part), PART_EDGE=QColor(sh.part_edge),
+        LABEL=QColor("#2a2e34" if light_shell else "#c9d1d9"),
+        INK=QColor(sh.ink), FACE_FILL=QColor(sh.face), RECESS=QColor(sh.recess),
+        LETTER=QColor(sh.letter),
+        GRILLE=QColor(theme._mix(sh.part, sh.recess, 0.4)),
+        STICK_BASE=QColor(theme._mix(sh.part, sh.recess, 0.5)),
+        STICK_CAP=QColor(theme._mix(sh.part, "#ffffff" if not light_shell else "#000000", 0.08)),
+        WELL=QColor(theme._mix(sh.part, sh.recess, 0.2)),
+        BODY_TOP=QColor(sh.top), BODY_BOTTOM=QColor(sh.bottom), BODY_EDGE=QColor(sh.edge),
+        STICK_RING=QColor(T.look.ring),
+    )
 
 
 class ControllerView(QWidget):
@@ -91,6 +121,7 @@ class ControllerView(QWidget):
         scale = min(self.width() / W, self.height() / H)
         p.translate((self.width() - W * scale) / 2, (self.height() - H * scale) / 2)
         p.scale(scale, scale)
+        refresh_colours()
         self._body(p)
         if self.back:
             self._back(p)
@@ -100,12 +131,12 @@ class ControllerView(QWidget):
             self._trigger(p, cid, r)
         for cid, r in BUMPERS.items():
             self._rect(p, cid, r, 15, cid)
-        for cid, ((x, y), colour) in FACE.items():
-            self._circle(p, cid, x, y, 25, cid, colour, QColor("#16181c"))
+        for cid, (x, y) in FACE.items():
+            self._circle(p, cid, x, y, 25, cid, LETTER, FACE_FILL)
         for cid, ((x, y), tilt) in PILLS.items():
             self._pill(p, cid, x, y, tilt)
         for cid, ((x, y), rad, label) in ROUND.items():
-            self._circle(p, cid, x, y, rad, label, TEXT)
+            self._circle(p, cid, x, y, rad, label, LABEL)
         for cid, (x, y) in STICKS.items():
             self._stick(p, cid, x, y)
         self._dpad(p)
@@ -119,7 +150,7 @@ class ControllerView(QWidget):
     def _front_extras(self, p: QPainter) -> None:
         """The light panel, the Player button and the G1-G5 strip."""
         p.setPen(QPen(PART_EDGE, 2))
-        p.setBrush(QColor("#262a30"))
+        p.setBrush(GRILLE)
         p.drawRoundedRect(LIGHTS, 10, 10)
         p.setPen(QPen(QColor(0, 0, 0, 60), 1.5))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -134,7 +165,7 @@ class ControllerView(QWidget):
         self._player_logo(p)
         strip = QRectF(312, 437, 376, 36)
         p.setPen(QPen(PART_EDGE, 2))
-        p.setBrush(QColor("#15171b"))
+        p.setBrush(RECESS)
         p.drawRoundedRect(strip, 8, 8)
         if self.light:  # the controller's light: the strip's edge and a glow below it
             glow = QLinearGradient(0, strip.bottom(), 0, strip.bottom() + 46)
@@ -154,7 +185,7 @@ class ControllerView(QWidget):
             self._rect(p, cid, r, 8, cid)
 
     def _ink(self, cid: str) -> QColor:
-        return QColor("#111") if cid in self.pressed else QColor("#8b949e")
+        return PRESSED_INK if cid in self.pressed else INK
 
     def _home_logo(self, p: QPainter) -> None:
         """The SCUF button's mark: a ring open at the top, with an 'i' inside."""
@@ -192,18 +223,18 @@ class ControllerView(QWidget):
             r = QRectF(x0 + i * (width + gap), 626, width, 44)
             self._style(p, cid)
             p.drawRoundedRect(r, 14 if label.startswith("S") else 22, 22)
-            self._label(p, r, label, TEXT, cid, 13)
+            self._label(p, r, label, LABEL, cid, 13)
 
     def _glow(self) -> QColor:
         c = QColor(ACCENT)
         c.setAlphaF(0.55 + 0.45 * math.sin(self._phase))
         return c
 
-    def _style(self, p: QPainter, cid: str, fill: QColor = PART) -> None:
+    def _style(self, p: QPainter, cid: str, fill: QColor | None = None) -> None:
         if cid in self.pressed or cid == self.flash:
             p.setBrush(PRESSED if cid in self.pressed else DONE)
         else:
-            p.setBrush(fill)
+            p.setBrush(fill if fill is not None else PART)
         if cid == self.target:
             p.setPen(QPen(self._glow(), 7))
         elif cid in self.done:
@@ -212,7 +243,7 @@ class ControllerView(QWidget):
             p.setPen(QPen(PART_EDGE, 2))
 
     def _label(self, p: QPainter, rect: QRectF, text: str, colour: QColor, cid: str, size=14):
-        p.setPen(QColor("#111") if cid in self.pressed else colour)
+        p.setPen(PRESSED_INK if cid in self.pressed else colour)
         f = QFont()
         f.setPointSizeF(size)
         f.setBold(True)
@@ -247,22 +278,22 @@ class ControllerView(QWidget):
             grip.addEllipse(QRectF(x, 250, 250, 340))
             main = main.united(grip)
         g = QLinearGradient(0, 104, 0, 590)
-        g.setColorAt(0, QColor("#3a3f47"))
-        g.setColorAt(1, QColor("#1d2025"))
+        g.setColorAt(0, BODY_TOP)
+        g.setColorAt(1, BODY_BOTTOM)
         p.setBrush(QBrush(g))
-        p.setPen(QPen(QColor("#4a505a"), 3))
+        p.setPen(QPen(BODY_EDGE, 3))
         p.drawPath(main)
 
     def _rect(self, p, cid, r: QRectF, radius, label) -> None:
         self._style(p, cid)
         p.drawRoundedRect(r, radius, radius)
-        self._label(p, r, label, TEXT, cid, 11)
+        self._label(p, r, label, LABEL, cid, 11)
 
     def _pill(self, p, cid, x, y, tilt) -> None:
         p.save()
         p.translate(x, y)
         p.rotate(tilt)
-        self._style(p, cid, QColor("#16181c"))
+        self._style(p, cid, FACE_FILL)
         p.drawRoundedRect(QRectF(-9, -17, 18, 34), 9, 9)
         ink = self._ink(cid)
         if cid == "VIEW":  # two overlapping squares
@@ -278,7 +309,7 @@ class ControllerView(QWidget):
                 p.drawLine(QPointF(-4, dy), QPointF(4, dy))
         p.restore()
 
-    def _circle(self, p, cid, x, y, rad, label, colour, fill: QColor = PART) -> None:
+    def _circle(self, p, cid, x, y, rad, label, colour, fill: QColor | None = None) -> None:
         self._style(p, cid, fill)
         p.drawEllipse(QPointF(x, y), rad, rad)
         self._label(p, QRectF(x - rad, y - rad, 2 * rad, 2 * rad), label, colour, cid, rad * 0.55)
@@ -293,10 +324,10 @@ class ControllerView(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(ACCENT)
             p.drawRoundedRect(fill, 8, 8)
-        self._label(p, r, cid, TEXT, cid, 12)
+        self._label(p, r, cid, LABEL, cid, 12)
 
     def _stick(self, p, cid, x, y) -> None:
-        self._style(p, cid, QColor("#24272d"))
+        self._style(p, cid, STICK_BASE)
         p.drawEllipse(QPointF(x, y), STICK_R, STICK_R)
         p.setPen(QPen(STICK_RING, 4))  # the orange ring round each stick
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -304,7 +335,7 @@ class ControllerView(QWidget):
         dx, dy = self.sticks.get(cid, (0.0, 0.0))
         cap = QPointF(x + dx * STICK_R * 0.55, y + dy * STICK_R * 0.55)
         p.setPen(QPen(PART_EDGE, 2))
-        p.setBrush(PRESSED if cid in self.pressed else QColor("#363b43"))
+        p.setBrush(PRESSED if cid in self.pressed else STICK_CAP)
         p.drawEllipse(cap, 30, 30)
         if cid == self.target and self.arrow:
             ax, ay = ARROWS[self.arrow]
@@ -319,8 +350,8 @@ class ControllerView(QWidget):
 
     def _dpad(self, p) -> None:
         cx, cy = DPAD
-        p.setPen(QPen(QColor("#15171b"), 3))  # the round recess the d-pad sits in
-        p.setBrush(QColor("#2a2e35"))
+        p.setPen(QPen(RECESS, 3))  # the round recess the d-pad sits in
+        p.setBrush(WELL)
         p.drawEllipse(QPointF(cx, cy), 60, 60)
         for cid, (ax, ay) in DPAD_ARMS.items():
             if ax:
@@ -355,4 +386,4 @@ class ControllerView(QWidget):
                 if cid not in self.pressed and cid != self.flash and self.extras_done:
                     p.setPen(QPen(DONE, 3))
                 p.drawRoundedRect(r, 20, 20)
-                self._label(p, r, label, TEXT, cid, 11)
+                self._label(p, r, label, LABEL, cid, 11)

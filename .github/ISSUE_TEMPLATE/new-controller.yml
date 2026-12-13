@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Buff leaves controllers it doesn't know as Linux sees them. To add yours:
-        1. Switch it on and open **Buff → Advanced → Copy a report**, and paste it below.
+        1. Switch it on and open **Buff → Help and reports → Copy a report**, and paste it below.
         2. If you can, also run **Check the button layout** and say whether everything worked
            afterwards. That alone may be enough to use it today.
   - type: input

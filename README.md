@@ -39,7 +39,7 @@ the **rumble motors work** in games.
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
   stick moves the mouse, A clicks, the d-pad is the arrow keys). Desktop mode stays on
   through a driver restart.
-- **Full headset volume** (opt-in, Advanced tab): with headphones in the controller,
+- **Full headset volume** (opt-in, Tools tab): with headphones in the controller,
   Linux's 100% only reaches about half of what they can do; this fixes it.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
@@ -122,12 +122,16 @@ It asks for your password once, to add a small permission rule
 That's the only change outside your home folder. The driver then runs as a user
 service, `buff`, and starts at login.
 
-Open **Buff** from your menu (or run `buff`). It has three tabs:
+Open **Buff** from your menu (or run `buff`). It has these tabs:
 
 - **Test:** a picture of the controller that lights up as you press, paddles included.
 - **Settings:** sticks, triggers, rumble and what each extra button does, for all games
   or one game's profile. Changes apply within a second, even mid-game.
-- **Advanced:** a guided button-layout check, and a recorder for the hidden buttons. Useful for bug reports.
+- **Appearance:** light or dark, an accent colour, your controller's colours in the
+  picture, and bigger text.
+- **Tools:** a guided button-layout check, a hidden-button recorder, a rumble test, a
+  stick drift check and full headset volume.
+- **Help and reports:** record a problem or copy a report for an issue, and the version.
 
 ![The Settings tab](docs/settings.png)
 
@@ -158,10 +162,10 @@ drives a controller whose layout it knows. If it finds a SCUF controller it does
 or a firmware that describes itself differently, it **leaves that controller exactly as
 Linux sees it** and the app says so. To teach it:
 
-1. Open Buff → **Advanced** → **Check the button layout**, and press what it asks for.
+1. Open Buff → **Tools** → **Check the button layout**, and press what it asks for.
 2. When it says "Learned", Buff drives that controller from then on.
 
-Then, please help everyone else: **Advanced → Copy a report**, and paste it into a new
+Then, please help everyone else: **Help and reports → Copy a report**, and paste it into a new
 issue. It holds the controller's ids, firmware, its description of its buttons and a few
 sample messages, nothing personal. With that, the model can be built in.
 
@@ -173,15 +177,15 @@ paddles and side buttons) can't be taught this way yet; a report lets them be ad
 Buff never sends anything about you on its own. When something goes wrong, it can
 gather what's needed for a fix, for you to attach:
 
-- **Advanced → Record the problem:** press it, make the problem happen within 30
+- **Help and reports → Record the problem:** press it, make the problem happen within 30
   seconds, and Buff saves one file (`~/buff-problem-….zip`) with what the controller
   sent, what Buff passed to games and what it decided, plus the report below, your Buff
   settings and recent logs. Your home folder and user name are taken out.
-- **Advanced → Copy a report:** a shorter text version to paste.
+- **Help and reports → Copy a report:** a shorter text version to paste.
 
 Then [open an issue](../../issues/new/choose) and drag the file in. The only thing Buff
 fetches from the internet is a once-a-day look at whether a newer version is out; turn
-that off under Advanced.
+that off under Help and reports.
 
 ## Troubleshooting
 
@@ -195,7 +199,7 @@ that off under Advanced.
   Steam keeps its own copy of every pad. Quit Steam fully (Steam menu > Exit) and start it
   again. Buff's own restarts keep the same pad, so this only follows a stop and start.
 - **Something else.** Open an issue with the output of
-  `journalctl --user -u buff -n 50` and, from the app's Advanced tab, a hidden-button
+  `journalctl --user -u buff -n 50` and, from the app's Tools tab, a hidden-button
   recording.
 
 ## Commands
@@ -277,6 +281,11 @@ controller, a simple app, the hidden buttons, and rumble in games.
 ```sh
 python3 -m pytest
 ```
+
+## Security
+
+What Buff can do on your computer, and how to report a security problem privately:
+[SECURITY.md](SECURITY.md).
 
 ## Disclaimer
 

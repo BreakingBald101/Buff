@@ -581,7 +581,7 @@ def main() -> int:
                                     m.vendor, m.product, m.reason)
                         status.notify("Buff: new controller",
                                       f"{m.name}: {m.reason}. It works as Linux sees it. To "
-                                      "use it with Buff, open Buff → Advanced → Check the "
+                                      "use it with Buff, open Buff → Tools → Check the "
                                       "button layout.")
                 if not new and not open_nodes and not waiting_said:
                     log.info("controller off or asleep; waiting")

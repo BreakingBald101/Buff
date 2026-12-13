@@ -3,6 +3,6 @@ Type=Application
 Name=Buff tray icon
 Comment=SCUF controller battery and quick profile switch
 Exec=buff-tray
-Icon=input-gaming
+Icon=buff
 X-GNOME-Autostart-enabled=true
 NoDisplay=true

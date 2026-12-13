@@ -123,7 +123,7 @@ class MacroDialog(QDialog):
         outer = QVBoxLayout(holder)
         outer.addLayout(self.list)
         self.empty = QLabel("No steps yet.")
-        self.empty.setStyleSheet("color: #8b949e;")
+        self.empty.setProperty("role", "muted")
         outer.addWidget(self.empty)
         outer.addStretch(1)
         scroll = QScrollArea()
@@ -146,10 +146,10 @@ class MacroDialog(QDialog):
 
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet("color: #4fc3f7;")
+        self.summary.setProperty("role", "accent")
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("color: #8b949e;")
+        self.note.setProperty("role", "muted")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                    | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)

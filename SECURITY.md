@@ -1,0 +1,29 @@
+# Security
+
+If you find a security problem in Buff, please report it privately rather than in a
+public issue: on GitHub, open the **Security** tab of this repository and choose
+**Report a vulnerability**. You'll get a reply as soon as possible.
+
+## What Buff can do on your computer
+
+So you can judge it for yourself:
+
+- **The installer asks for your password once**, to add one permission rule,
+  `/etc/udev/rules.d/70-buff.rules`. It lets the person logged in at the screen read SCUF
+  controllers' raw messages, and create virtual input devices (`/dev/uinput`). Many
+  systems already allow the second through Steam's own rules.
+- **Creating virtual input devices** is how Buff presents an Xbox pad, and the keyboard
+  and mouse it uses for keyboard keys, macros and desktop mode. The same permission would
+  let any program running as you create such devices, so on systems that didn't already
+  allow it, the rule widens what your own programs can do. Everything else in Buff runs as
+  you, never as root.
+- **The driver** reads the controller and Buff's settings, writes to its virtual
+  devices, and sends the controller commands for rumble, lights, eco mode and battery
+  readings. It never writes the controller's firmware or stored profiles.
+- **Network:** the app asks GitHub once a day whether a newer version exists, and whether
+  the project accepts sponsorship. It never downloads or installs anything by itself. Turn
+  it off under Help and reports.
+- **Reports** you choose to make (Help and reports) stay on your computer until you
+  attach them somewhere; your user name and home folder are taken out.
+- **Shared settings files** can make buttons press keyboard keys. Buff lists those keys
+  and asks before importing one.

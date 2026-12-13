@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -47,6 +48,8 @@ from buff import app as calibrate
 from buff import __version__, device, profiles, status, tuning, updates
 from buff import control, rumble
 from buff.view import ControllerView
+from buff import theme
+from buff.theme import T
 
 SERVICE = "buff"
 
@@ -68,6 +71,9 @@ TARGET_NAMES = [
     ("MENU", "Menu"), ("HOME", "Guide / home"),
     ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
 ]
+
+
+ICON = os.path.join(os.path.dirname(__file__), "icon.svg")
 
 
 def systemctl(*args: str) -> subprocess.CompletedProcess:
@@ -108,7 +114,7 @@ def strangers_text(note: dict) -> str:
         return ""
     names = ", ".join(s["name"] for s in strangers)
     return (f" · new controller found ({names}): Buff isn't driving it yet. "
-            "Advanced → Check the button layout teaches it")
+            "Tools → Check the button layout teaches it")
 
 
 def controller_summary(note: dict) -> str:
@@ -343,6 +349,21 @@ class SettingsPage(QWidget):
         self.min_ms = Slider(0.0, 300.0, lambda v: "off" if v < 1 else f"{v:.0f} ms")
         self.keep_eco_off = QCheckBox("Keep eco mode off (eco mode silences rumble; G5 toggles it)")
 
+        for w, tip in (
+                (self.deadzone, "Movement smaller than this is ignored. Raise it a little if a "
+                                "stick drifts when you let go (Tools → Check my sticks measures it)."),
+                (self.outer, "The stick counts as fully pushed at this point, so you don't have "
+                             "to push all the way to the edge."),
+                (self.curve, "Above 1: small movements are finer, for precise aiming. "
+                             "Below 1: the stick responds faster near the centre."),
+                (self.t_start, "How far you pull before the game sees anything. Removes a "
+                               "trigger's slack at the start."),
+                (self.t_end, "How far you pull to reach full. Lower it for shorter pulls."),
+                (self.rumble, "100% is what the game asks for. Many games ask for light rumble, "
+                              "so more can feel better."),
+                (self.min_ms, "Very short rumbles can be too quick for the motors to spin up; "
+                              "this makes them last at least this long.")):
+            w.setToolTip(tip)
         sticks = QGroupBox("Sticks")
         f = QFormLayout(sticks)
         f.addRow("Dead zone (ignore movement near the centre)", self.deadzone)
@@ -392,15 +413,29 @@ class SettingsPage(QWidget):
             grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
 
         self.status = QLabel()
+        self.status.setWordWrap(True)
         save = QPushButton("Save")
         save.setObjectName("primary")
+        save.setToolTip("Keep these settings (Ctrl+S). The driver uses them within a second.")
         save.clicked.connect(self.save)
+        QShortcut(QKeySequence.StandardKey.Save, self, activated=self.save)
+        self.undo = QPushButton("Undo changes")
+        self.undo.setToolTip("Go back to the settings as they were last saved")
+        self.undo.clicked.connect(self.undo_changes)
         reset = QPushButton("Back to defaults")
+        reset.setToolTip("Show Buff's defaults (the controller exactly as it is). "
+                         "Nothing changes until you Save.")
         reset.clicked.connect(self.reset)
-        row = QHBoxLayout()
+        self.savebar = QFrame()
+        self.savebar.setObjectName("savebar")
+        row = QHBoxLayout(self.savebar)
+        row.setContentsMargins(12, 8, 12, 8)
         row.addWidget(self.status, 1)
+        row.addWidget(self.undo)
         row.addWidget(reset)
         row.addWidget(save)
+        self.baseline: tuning.Config | None = None
+        self.was_dirty = False
 
         self.profile = QComboBox()
         self.profile.activated.connect(lambda _i: self.switch_profile())
@@ -410,7 +445,8 @@ class SettingsPage(QWidget):
         self.remove.clicked.connect(self.delete_profile)
         self.playing = QLabel()
         self.names: dict[str, str] = {}
-        self.playing.setStyleSheet("color: #8b949e;")
+        self.shown_profile: str | None = None
+        self.playing.setProperty("role", "muted")
         top = QHBoxLayout()
         top.addWidget(QLabel("Settings for:"))
         top.addWidget(self.profile, 1)
@@ -428,23 +464,89 @@ class SettingsPage(QWidget):
         timer.timeout.connect(self.show_playing)
         timer.start(3000)
 
+        sections = [
+            ("Sticks and triggers", [sticks, trig]),
+            ("Extra buttons", [buttons, self.toggle_box()]),
+            ("Rumble", [rum]),
+            ("Lights", [self.lights_box()]),
+            ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
+            ("Desktop mode", [self.desktop_box()]),
+        ]
+        self.nav = QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setFixedWidth(round(190 * T.scale))
+        self.pages = QStackedWidget()
+        for title, boxes in sections:
+            self.nav.addItem(title)
+            inner = QWidget()
+            lay = QVBoxLayout(inner)
+            lay.setContentsMargins(4, 0, 8, 0)
+            for b in boxes:
+                lay.addWidget(b)
+            lay.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidget(inner)
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.pages.addWidget(scroll)
+        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.nav.setCurrentRow(0)
+        body = QHBoxLayout()
+        body.addWidget(self.nav)
+        body.addWidget(self.pages, 1)
+
         col = QVBoxLayout(self)
         col.addLayout(top)
         col.addWidget(self.playing)
-        col.addWidget(sticks)
-        col.addWidget(trig)
-        col.addWidget(buttons)
-        col.addWidget(rum)
-        col.addWidget(self.lights_box())
-        col.addWidget(self.turbo_box())
-        col.addWidget(self.toggle_box())
-        col.addWidget(self.macros_box())
-        col.addWidget(self.desktop_box())
-        col.addStretch(1)
-        col.addLayout(row)
+        col.addLayout(body, 1)
+        col.addWidget(self.savebar)
         self.fill_profiles(None)
         self.show_config(tuning.load())
         self.show_playing()
+        dirty_timer = QTimer(self)
+        dirty_timer.timeout.connect(self.check_dirty)
+        dirty_timer.start(400)
+        self.check_dirty()
+
+    # ---- unsaved changes ------------------------------------------------------------------
+    @staticmethod
+    def _same(a: tuning.Config, b: tuning.Config) -> bool:
+        from dataclasses import replace
+        return replace(a, problems=[]) == replace(b, problems=[])
+
+    def dirty(self) -> bool:
+        return self.baseline is not None and not self._same(self.gather(), self.baseline)
+
+    def check_dirty(self) -> None:
+        d = self.dirty()
+        self.undo.setVisible(d)
+        if d != self.was_dirty:
+            self.was_dirty = d
+            self.savebar.setProperty("dirty", d)
+            self.savebar.style().unpolish(self.savebar)
+            self.savebar.style().polish(self.savebar)
+            if d:
+                self.say("You have unsaved changes.", T.warn)
+            elif self.status.text() == "You have unsaved changes.":
+                self.say("", T.muted)
+
+    def undo_changes(self) -> None:
+        if self.baseline is not None:
+            self.show_config(self.baseline)
+            self.say("Changes undone.", T.muted)
+
+    def keep_or_lose(self) -> bool:
+        """True if it's fine to move on: no unsaved changes, or the person says so."""
+        if not self.dirty():
+            return True
+        answer = QMessageBox.question(
+            self, "Unsaved changes", "Save the changes you made first?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Save:
+            self.save()
+            return not self.dirty()
+        return answer == QMessageBox.StandardButton.Discard
 
     # ---- turbo, macros, desktop mode ----------------------------------------------------
     def turbo_box(self) -> QGroupBox:
@@ -481,7 +583,7 @@ class SettingsPage(QWidget):
         note = QLabel("Make a macro here, then choose <b>Macro 1</b>, <b>2</b> or <b>3</b> "
                       "for a paddle or other button under <i>Extra buttons</i> (near the top).")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #8b949e;")
+        note.setProperty("role", "muted")
         f.addRow(note)
         self.macro_texts: dict[str, str] = {m: "" for m in tuning.MACROS}
         self.macro_labels: dict[str, QLabel] = {}
@@ -504,7 +606,7 @@ class SettingsPage(QWidget):
         if dialog.exec():
             self.macro_texts[m] = dialog.text()
             self.show_macros()
-            self.say(f"Macro {m} changed: press Save to keep it.", "#4fc3f7")
+            self.say(f"Macro {m} changed: press Save to keep it.", T.accent)
 
     def show_macros(self) -> None:
         from buff import macros
@@ -512,7 +614,9 @@ class SettingsPage(QWidget):
         for m, label in self.macro_labels.items():
             text = macros.describe(self.macro_texts[m])
             label.setText(text)
-            label.setStyleSheet("color: #8b949e;" if text == "Not set" else "")
+            label.setProperty("role", "muted" if text == "Not set" else "")
+            label.style().unpolish(label)
+            label.style().polish(label)
 
     def desktop_box(self) -> QGroupBox:
         box = QGroupBox("Shortcuts and desktop mode")
@@ -551,7 +655,7 @@ class SettingsPage(QWidget):
         note = QLabel("Buff's colours put the controller in software mode while it's in use; "
                       "after 10 idle minutes it gets its own lighting back so it can sleep.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #8b949e;")
+        note.setProperty("role", "muted")
         f.addRow(note)
         return box
 
@@ -583,9 +687,13 @@ class SettingsPage(QWidget):
         return profiles.path_for(appid) if appid else tuning.CONFIG_PATH
 
     def switch_profile(self) -> None:
+        if self.shown_profile != self.profile.currentData() and not self.keep_or_lose():
+            self.profile.setCurrentIndex(max(0, self.profile.findData(self.shown_profile)))
+            return
+        self.shown_profile = self.profile.currentData()
         self.remove.setEnabled(self.profile.currentData() is not None)
         self.show_config(tuning.load(self.current_path()))
-        self.say(f"Showing the settings for {self.profile.currentText()}.", "#8b949e")
+        self.say(f"Showing the settings for {self.profile.currentText()}.", T.muted)
 
     def new_profile(self) -> None:
         dialog = GameDialog(set(profiles.profiles()), self)
@@ -596,7 +704,7 @@ class SettingsPage(QWidget):
         self.fill_profiles(appid)
         self.show_config(tuning.load(self.current_path()))
         self.say(f"Made a profile for {name}, starting from the settings shown. Change "
-                 "anything, then Save. Buff switches to it whenever the game runs.", "#66bb6a")
+                 "anything, then Save. Buff switches to it whenever the game runs.", T.good)
 
     def delete_profile(self) -> None:
         appid, name = self.profile.currentData(), self.profile.currentText()
@@ -610,7 +718,7 @@ class SettingsPage(QWidget):
         profiles.delete(appid)
         self.fill_profiles(None)
         self.show_config(tuning.load())
-        self.say(f"Deleted the profile for {name}.", "#8b949e")
+        self.say(f"Deleted the profile for {name}.", T.muted)
 
     def export_profile(self) -> None:
         name = self.profile.currentText()
@@ -622,7 +730,7 @@ class SettingsPage(QWidget):
             return
         tuning.save(self.gather(), Path(path))
         Path(path).write_text(f"{profiles.NAME_LINE}{name}\n" + Path(path).read_text())
-        self.say(f"Exported the settings shown to {path}.", "#66bb6a")
+        self.say(f"Exported the settings shown to {path}.", T.good)
 
     def import_profile(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Import settings", os.path.expanduser("~"),
@@ -631,8 +739,20 @@ class SettingsPage(QWidget):
             return
         c = tuning.load(Path(path))
         if c.problems and any(p.startswith("couldn't read") for p in c.problems):
-            self.say(f"That file isn't Buff settings: {c.problems[0]}", "#eb5757")
+            self.say(f"That file isn't Buff settings: {c.problems[0]}", T.bad)
             return
+        typing = tuning.keyboard_use(c)
+        if typing:
+            ok = QMessageBox.warning(
+                self, "This file types on the keyboard",
+                "These shared settings make controller buttons press keyboard keys:\n\n"
+                + "\n".join(f"• {line}" for line in typing)
+                + "\n\nKeys go to whatever window is in front, not just the game. Only "
+                "import settings from someone you trust. Import them?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if ok != QMessageBox.StandardButton.Yes:
+                return
         dialog = GameDialog(set(), self)
         dialog.setWindowTitle("Which game are these settings for?")
         if not dialog.exec() or not dialog.choice:
@@ -647,7 +767,7 @@ class SettingsPage(QWidget):
         self.fill_profiles(appid)
         self.show_config(tuning.load(self.current_path()))
         extra = f" (some settings were skipped: {'; '.join(c.problems)})" if c.problems else ""
-        self.say(f"Imported as the profile for {name}.{extra}", "#66bb6a")
+        self.say(f"Imported as the profile for {name}.{extra}", T.good)
 
     def show_playing(self) -> None:
         appid = profiles.running_appid()
@@ -662,7 +782,7 @@ class SettingsPage(QWidget):
             "Its profile is in use." if appid in have else
             "It has no profile, so the default settings are in use."))
 
-    def show_config(self, c: tuning.Config) -> None:
+    def show_config(self, c: tuning.Config, baseline: bool = True) -> None:
         self.deadzone.set(c.deadzone)
         self.outer.set(c.outer)
         self.curve.set(c.curve)
@@ -692,8 +812,10 @@ class SettingsPage(QWidget):
         self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
+        if baseline:
+            self.baseline = self.gather()
         if c.problems:
-            self.say("Your settings file had problems: " + "; ".join(c.problems), "#f2c94c")
+            self.say("Your settings file had problems: " + "; ".join(c.problems), T.warn)
 
     @staticmethod
     def select(combo: QComboBox, target: str) -> None:
@@ -739,31 +861,32 @@ class SettingsPage(QWidget):
         for m, text in c.macros.items():
             if tuning.parse_macro(text) is None:
                 self.say(f"Macro {m} isn't understood: press its Edit… button to fix it.",
-                         "#eb5757")
+                         T.bad)
                 return
         if c.t_end <= c.t_start:
-            self.say("Triggers: 'Full at' must be above 'Start registering after'.", "#eb5757")
+            self.say("Triggers: 'Full at' must be above 'Start registering after'.", T.bad)
             return
         if c.outer <= c.deadzone:
-            self.say("Sticks: 'Full tilt' must be above the dead zone.", "#eb5757")
+            self.say("Sticks: 'Full tilt' must be above the dead zone.", T.bad)
             return
         appid = self.profile.currentData()
         if appid:
             profiles.save(c, appid, self.profile.currentText())
         else:
             tuning.save(c)
+        self.baseline = self.gather()
+        self.was_dirty = True  # so the bar's colour resets
         running = driver_active()
         self.say("Saved. The driver uses it within a second." if running else
-                 "Saved. It takes effect when the driver runs.", "#66bb6a")
+                 "Saved. It takes effect when the driver runs.", T.good)
 
     def reset(self) -> None:
-        self.show_config(tuning.Config())
-        self.say("Defaults shown: press Save to keep them.", "#8b949e")
+        self.show_config(tuning.Config(), baseline=False)
+        self.say("Defaults shown: press Save to keep them.", T.muted)
 
     def say(self, text: str, colour: str) -> None:
         self.status.setText(text)
-        self.status.setStyleSheet(f"color: {colour};")
-        self.status.setWordWrap(True)
+        self.status.setStyleSheet(f"color: {colour}; background: transparent;")
 
 
 class DriftCheck(QGroupBox):
@@ -878,46 +1001,188 @@ class DriftCheck(QGroupBox):
                           f"{self.suggested:.0%} dead zone.")
 
 
+class Swatch(QPushButton):
+    """A round colour button; checked shows a ring."""
+
+    def __init__(self, colour: str, tip: str) -> None:
+        super().__init__()
+        self.colour = colour
+        self.setToolTip(tip)
+        self.setCheckable(True)
+        size = round(30 * T.scale)
+        self.setFixedSize(size, size)
+        self.restyle()
+
+    def restyle(self) -> None:
+        ring = T.text if self.isChecked() else T.border_strong
+        width = 3 if self.isChecked() else 1
+        self.setStyleSheet(f"QPushButton {{ background: {self.colour}; border: {width}px solid "
+                           f"{ring}; border-radius: {self.width() // 2}px; padding: 0; }}")
+
+
+class AppearancePage(QWidget):
+    """How the app looks. Applies straight away; nothing to save."""
+
+    def __init__(self, main: QWidget) -> None:
+        super().__init__()
+        self.main = main
+        self.look = theme.Appearance.load()
+        box = QGroupBox("The app")
+        f = QFormLayout(box)
+        self.theme_box = QComboBox()
+        for key, label in theme.THEMES.items():
+            self.theme_box.addItem(label, key)
+        self.theme_box.setCurrentIndex(self.theme_box.findData(self.look.theme))
+        self.theme_box.activated.connect(lambda _i: self.change(theme=self.theme_box.currentData()))
+        f.addRow("Theme", self.theme_box)
+        self.size_box = QComboBox()
+        for key, (label, _k) in theme.SIZES.items():
+            self.size_box.addItem(label, key)
+        self.size_box.setCurrentIndex(self.size_box.findData(self.look.size))
+        self.size_box.activated.connect(lambda _i: self.change(size=self.size_box.currentData()))
+        f.addRow("Text size", self.size_box)
+        self.accents = self.swatches(theme.ACCENTS, "accent", f, "Accent colour")
+
+        pic = QGroupBox("The controller picture")
+        g = QFormLayout(pic)
+        self.shell_box = QComboBox()
+        for key, shell in theme.SHELLS.items():
+            self.shell_box.addItem(shell.name, key)
+        self.shell_box.setCurrentIndex(self.shell_box.findData(self.look.shell))
+        self.shell_box.activated.connect(lambda _i: self.change(shell=self.shell_box.currentData()))
+        g.addRow("Body colour", self.shell_box)
+        self.rings = self.swatches(theme.RINGS, "ring", g, "Ring round the sticks")
+        self.preview = ControllerView()
+        self.preview.setMinimumSize(420, 290)
+        self.preview.back_row = True
+        self.preview.pressed = {"A", "RB"}
+        self.preview.triggers = {"LT": 0.0, "RT": 0.6}
+        g.addRow(self.preview)
+
+        reset = QPushButton("Back to Buff's look")
+        reset.clicked.connect(self.reset)
+        note = theme.muted(QLabel("Changes show straight away and are kept for next time."))
+        row = QHBoxLayout()
+        row.addWidget(note, 1)
+        row.addWidget(reset)
+        col = QVBoxLayout(self)
+        col.addWidget(scrolling(box, pic))
+        col.addLayout(row)
+
+    def swatches(self, colours: dict[str, str], key: str, form: QFormLayout, label: str):
+        row = QHBoxLayout()
+        buttons = []
+        for name, colour in colours.items():
+            b = Swatch(colour, name)
+            b.clicked.connect(lambda _c=False, c=colour: self.change(**{key: c}))
+            buttons.append(b)
+            row.addWidget(b)
+        more = QPushButton("Other…")
+        more.clicked.connect(lambda: self.pick(key, label))
+        row.addWidget(more)
+        row.addStretch(1)
+        form.addRow(label, row)
+        return buttons
+
+    def pick(self, key: str, label: str) -> None:
+        c = QColorDialog.getColor(QColor(getattr(self.look, key)), self, label)
+        if c.isValid():
+            self.change(**{key: c.name()})
+
+    def mark(self) -> None:
+        for buttons, value in ((self.accents, self.look.accent), (self.rings, self.look.ring)):
+            for b in buttons:
+                b.setChecked(b.colour.lower() == value.lower())
+                b.restyle()
+
+    def change(self, **changes) -> None:
+        for k, v in changes.items():
+            setattr(self.look, k, v)
+        try:
+            self.look.save()
+        except OSError:
+            pass
+        theme.use(self.look)
+        theme.apply()
+        self.mark()
+
+    def reset(self) -> None:
+        self.look = theme.Appearance()
+        for box, value in ((self.theme_box, self.look.theme), (self.size_box, self.look.size),
+                           (self.shell_box, self.look.shell)):
+            box.setCurrentIndex(box.findData(value))
+        self.change()
+
+    def showEvent(self, event) -> None:
+        self.mark()
+        super().showEvent(event)
+
+
+def scrolling(*widgets: QWidget, intro: QWidget | None = None) -> QScrollArea:
+    """A page of boxes, one under another, that scrolls when the window is small."""
+    inner = QWidget()
+    col = QVBoxLayout(inner)
+    if intro:
+        col.addWidget(intro)
+    for w in widgets:
+        col.addWidget(w)
+    col.addStretch(1)
+    scroll = QScrollArea()
+    scroll.setWidget(inner)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    return scroll
+
+
 class AdvancedPage(QWidget):
+    """Builds two tabs: Tools (checks and tests) and Help (reports, updates, version)."""
+
     def __init__(self, main: MainWindow) -> None:
         super().__init__()
         self.main = main
+        checks = QGroupBox("Button layout and hidden buttons")
+        c = QVBoxLayout(checks)
         text = QLabel(
-            "These tools read the controller the way Linux sees it, so the driver is paused "
-            "while one is open and started again when you close it.\n\n"
-            "• Check the button layout: press each control when it lights up. Teaches Buff a "
-            "controller it doesn't know yet (another SCUF model, or new firmware); on one it "
-            "knows, it's just a check.\n"
-            "• Find hidden buttons: records what the paddles and side buttons send, for "
+            "These read the controller the way Linux sees it, so the driver pauses while one "
+            "is open and starts again when you close it.<br><br>"
+            "<b>Check the button layout:</b> press each control when it lights up. It "
+            "teaches Buff a controller it doesn't know yet (another SCUF model, or new "
+            "firmware); on one it knows, it's just a check.<br>"
+            "<b>Find hidden buttons:</b> records what the paddles and side buttons send, for "
             "reporting a problem.")
         text.setWordWrap(True)
         b1 = QPushButton("Check the button layout")
         b1.clicked.connect(lambda: main.open_tool("map"))
         b2 = QPushButton("Find hidden buttons")
         b2.clicked.connect(lambda: main.open_tool("discover"))
-        col = QVBoxLayout(self)
-        col.addWidget(text)
-        col.addWidget(b1)
-        col.addWidget(b2)
-        col.addWidget(self.rumble_box())
-        col.addWidget(DriftCheck(main))
-        col.addWidget(self.report_box())
-        col.addWidget(self.record_box())
-        col.addWidget(self.headset_box())
+        row = QHBoxLayout()
+        row.addWidget(b1)
+        row.addWidget(b2)
+        c.addWidget(text)
+        c.addLayout(row)
+        self.tools = scrolling(checks, self.rumble_box(), DriftCheck(main), self.headset_box())
+
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
         check.setChecked(updates.enabled())
         check.toggled.connect(updates.set_enabled)
-        col.addWidget(check)
-        about = QLabel(f"Buff {__version__}")
-        about.setStyleSheet("color: #8b949e;")
+        about_box = QGroupBox("About")
+        a = QVBoxLayout(about_box)
+        about = QLabel(
+            f"<b>Buff {__version__}</b> · free and open source (MIT) · "
+            f"{theme.link('https://github.com/BreakingBald101/Buff', 'project page')} · "
+            f"{theme.link('https://github.com/BreakingBald101/Buff#readme', 'guide')}<br>"
+            "Not made by or affiliated with SCUF or Corsair.")
+        about.setOpenExternalLinks(True)
+        about.setWordWrap(True)
         main.sponsor_label = QLabel()
         main.sponsor_label.setOpenExternalLinks(True)
         main.sponsor_label.setWordWrap(True)
         main.sponsor_label.setVisible(False)  # shown once the project has Sponsors set up
-        col.addWidget(main.sponsor_label)
-        col.addWidget(about)
-        col.addStretch(1)
+        a.addWidget(about)
+        a.addWidget(check)
+        a.addWidget(main.sponsor_label)
+        self.help = scrolling(self.record_box(), self.report_box(), about_box)
 
     def report_box(self) -> QGroupBox:
         box = QGroupBox("Report a problem or a new controller")
@@ -1112,7 +1377,13 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Buff")
-        self.resize(1040, 900)
+        self.resize(1040, 860)
+        try:  # the size and place it had last time
+            import json
+            g = json.loads(theme.WINDOW_PATH.read_text())
+            self.resize(int(g["w"]), int(g["h"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         self.driver_label = QLabel()
         self.driver_button = QPushButton()
         self.driver_button.clicked.connect(self.toggle_driver)
@@ -1123,16 +1394,16 @@ class MainWindow(QMainWindow):
         self.test = TestPage()
         tabs.addTab(self.test, "Test")
         self.settings = SettingsPage()
-        scroll = QScrollArea()  # the settings outgrow small screens
-        scroll.setWidget(self.settings)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        tabs.addTab(scroll, "Settings")
-        tabs.addTab(AdvancedPage(self), "Advanced")
+        tabs.addTab(self.settings, "Settings")
+        self.appearance = AppearancePage(self)
+        tabs.addTab(self.appearance, "Appearance")
+        self.advanced = AdvancedPage(self)
+        tabs.addTab(self.advanced.tools, "Tools")
+        tabs.addTab(self.advanced.help, "Help and reports")
         self.update_label = QLabel()
         self.update_label.setOpenExternalLinks(True)
         self.update_label.setVisible(False)
-        self.update_label.setStyleSheet("color: #4fc3f7;")
+        self.update_label.setProperty("role", "accent")
         col = QVBoxLayout()
         col.addLayout(top)
         col.addWidget(self.update_label)
@@ -1160,27 +1431,27 @@ class MainWindow(QMainWindow):
         if page:
             self.sponsor_label.setText(
                 f"Buff is free and made in spare time. If it's useful to you, you can "
-                f"<a style='color:#4fc3f7' href='{page}'>support it on GitHub Sponsors</a>.")
+                f"{theme.link(page, 'support it on GitHub Sponsors')}.")
             self.sponsor_label.setVisible(True)
         tag = self.newer[0] if self.newer else ""
         if tag:
             self.update_label.setText(
                 f"A new version of Buff is out ({tag}; you have {__version__}): "
-                f"<a style='color:#4fc3f7' href='{updates.PAGE}'>see what's new</a>, then "
+                f"{theme.link(updates.PAGE, 'see what is new')}, then "
                 "get it and run install.sh again. Your settings are kept.")
             self.update_label.setVisible(True)
 
     def show_driver(self) -> None:
         if not driver_installed():
-            self.driver_label.setText("<span style='color:#f2c94c'>●</span> Driver not installed "
+            self.driver_label.setText(f"{theme.dot(T.warn)} Driver not installed "
                                       "(run install.sh)")
             self.driver_button.setVisible(False)
             return
         on = driver_active()
         self.driver_label.setText(
-            "<span style='color:#66bb6a'>●</span> Driver running: games see a standard Xbox pad"
+            f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
-            if on else "<span style='color:#8b949e'>●</span> Driver stopped: games see the "
+            if on else f"{theme.dot(T.muted)} Driver stopped: games see the "
             "controller as Linux does")
         self.driver_button.setText("Stop driver" if on else "Start driver")
         self.driver_button.setVisible(True)
@@ -1213,8 +1484,17 @@ class MainWindow(QMainWindow):
         self.show_driver()
 
     def closeEvent(self, event) -> None:
+        if not self.settings.keep_or_lose():
+            event.ignore()
+            return
         if self.tool is not None:
             self.tool.close()
+        try:
+            import json
+            theme.WINDOW_PATH.parent.mkdir(parents=True, exist_ok=True)
+            theme.WINDOW_PATH.write_text(json.dumps({"w": self.width(), "h": self.height()}))
+        except OSError:
+            pass
         super().closeEvent(event)
 
 
@@ -1224,14 +1504,9 @@ def main() -> int:
     application = QApplication(sys.argv)
     application.setApplicationName("Buff")
     application.setDesktopFileName("buff")
-    application.setStyleSheet(calibrate.STYLE + """
-QTabWidget::pane { border: 1px solid #2b2f36; }
-QTabBar::tab { background: #1d2025; padding: 8px 18px; }
-QTabBar::tab:selected { background: #2b2f36; }
-QGroupBox { border: 1px solid #2b2f36; border-radius: 8px; margin-top: 14px; padding: 10px; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; color: #8b949e; }
-QComboBox { background: #2b2f36; border: 1px solid #454b55; border-radius: 6px; padding: 4px 8px; }
-""")
+    theme.start(application)
+    application.setWindowIcon(QIcon(ICON))
+
     w = MainWindow()
     w.show()
     return application.exec()

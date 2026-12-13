@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! The quickest way to a fix: open **Buff → Advanced → Record the
+        Thanks for reporting! The quickest way to a fix: open **Buff → Help and reports → Record the
         problem**, make the problem happen within 30 seconds, and drag the file it saves
         (`buff-problem-….zip`, in your home folder) into the box at the bottom. It holds
         what the controller sent, what Buff did, your Buff settings and logs: nothing else.
@@ -38,7 +38,7 @@ body:
     attributes:
       label: Buff's report or recording
       description: >-
-        Drag the buff-problem-….zip here, or paste Advanced → Copy a report.
+        Drag the buff-problem-….zip here, or paste Help and reports → Copy a report.
         If the app won't open, run `python3 -m buff.diagnose` in Buff's folder and paste that.
     validations:
       required: true

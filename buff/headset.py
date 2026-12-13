@@ -17,7 +17,7 @@ from pathlib import Path
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 RULE_PATH = CONF / "wireplumber" / "wireplumber.conf.d" / "90-buff-scuf-headset.conf"
 RULE = """\
-# Written by Buff (Advanced → Headset volume). Delete this file to undo.
+# Written by Buff (Tools → Headset volume). Delete this file to undo.
 # The SCUF controller's headset: volume handled in software, so the system's 100% is
 # the headset's full volume.
 monitor.alsa.rules = [
