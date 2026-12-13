@@ -144,17 +144,14 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Buff")
     app.setQuitOnLastWindowClosed(False)
-    from buff import overlay
-    try:
-        app.overlay = overlay.Overlay()  # the quick menu and pop-ups, tray or not
-        app.aboutToQuit.connect(app.overlay.close)
-    except OSError as e:  # another copy is already showing them
-        print(f"Quick menu not started here: {e}", file=sys.stderr)
-        app.overlay = None
+    # the quick menu and pop-ups: their own program, so they can be overlay windows
+    # without turning the tray's own menus into overlays too
+    app.overlay = subprocess.Popen([sys.executable, "-m", "buff.overlay"], env=os.environ.copy())
+    app.aboutToQuit.connect(app.overlay.terminate)
     if not QSystemTrayIcon.isSystemTrayAvailable():
         print("No system tray here (GNOME needs the 'AppIndicator' extension). "
               "Buff works without it.", file=sys.stderr)
-        return app.exec() if app.overlay else 0
+        return app.exec()
     app.tray = Tray(app)  # kept alive for the app's lifetime
     return app.exec()
 
