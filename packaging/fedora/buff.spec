@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.1
+Version:        0.13.2
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -47,6 +47,13 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.2-1
+- Fix a driver crash whenever Buff set the lights (the quick menu vanished);
+  Save in Settings no longer resets the button history button; the light signals
+  use the whole light; the Quick Menu Overlay gets its own Settings page with
+  regrouped pages, your own layout, placement anywhere and look options; the app
+  refreshes itself after updates; find my controller buzzes longer.
+
 * Sun Dec 13 2026 Buff contributors - 0.13.1-1
 - Voice changer, soundboard, push to talk, mic check; button history overlay;
   lights that pulse with rumble, show the battery or act as signals; battery time

@@ -618,14 +618,14 @@ def quick_menu_box() -> QGroupBox:
         except OSError as e:
             note.setText(f"Couldn't save it: {e}")
     combo.currentIndexChanged.connect(picked)
-    text = QLabel("Press this button in a game to open a menu over it. It has nearly "
+    text = QLabel("Changes here save straight away and apply to every game. Press the "
+                  "button below in a game to open a menu over it. It has nearly "
                   "everything: settings in use, starter setups, volume and mic, sound, stick "
                   "and trigger presets and sliders with sniper speed, what each extra button "
                   "does with rumble and light, and making a profile for the game you're in. While "
                   "it's open the game doesn't see the controller; the d-pad chooses and "
                   "changes, A opens or uses, B goes back and closes. The button does only this, "
-                  "in every game. (G5 also switches the controller's eco mode.) Everything "
-                  "here saves straight away and applies to every game.")
+                  "in every game. (G5 also switches the controller's eco mode.)")
     text.setWordWrap(True)
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
@@ -734,7 +734,11 @@ def quick_menu_box() -> QGroupBox:
     solid.setRange(50, 100)
     solid.setValue(round(look.menu_opacity * 100))
     solid.sliderReleased.connect(lambda: setting("menu_opacity", solid.value() / 100))
-    f.addRow(explain("Background", "Left: see the game through the menu. Right: solid."), solid)
+    ends = QHBoxLayout()
+    ends.addWidget(theme.muted(QLabel("See-through")))
+    ends.addWidget(solid, 1)
+    ends.addWidget(theme.muted(QLabel("Solid")))
+    f.addRow(explain("Background", "How much of the game shows through the menu."), ends)
 
     accents = [("Blue", "#4c9aff"), ("Purple", "#a970ff"), ("Pink", "#ff5fa2"),
                ("Red", "#ff5555"), ("Orange", "#ff9a3c"), ("Yellow", "#f5d442"),
@@ -1828,6 +1832,9 @@ class SettingsPage(QWidget):
             "Puts the settings on this page back to Buff's defaults. A dot in the list marks "
             "pages you've changed. Nothing is kept until you Save."))
         self.page_reset.clicked.connect(self.reset_page)
+        # pages whose settings save straight away (no Save) have nothing to reset here
+        self.nav.currentRowChanged.connect(
+            lambda _row: self.page_reset.setEnabled(bool(PAGE_FIELDS.get(self.current_title()))))
         side = QVBoxLayout()
         side.addWidget(self.search)
         side.addWidget(self.nav, 1)

@@ -117,6 +117,8 @@ def menu_spot(position: str, x: float, y: float, screen: tuple[int, int],
     if position == "custom":
         left = round(max(0.0, min(1.0, x)) * max(0, sw - w))
         top = round(max(0.0, min(1.0, y)) * max(0, sh - h))
+        if y > 0.5:  # held from the bottom, so a longer page grows upwards
+            return ANCHOR_BOTTOM | ANCHOR_LEFT, (left, 0, 0, sh - h - top), (left, top)
         return ANCHOR_TOP | ANCHOR_LEFT, (left, top, 0, 0), (left, top)
     col = "left" if "left" in position else "right" if "right" in position else "middle"
     row = "top" if "top" in position else "bottom" if "bottom" in position else "middle"
@@ -186,6 +188,7 @@ class Panel(QWidget):
         self.layered = False
         self.scale = 1.0
         self.visible_rows = 99  # how many rows fit on the screen
+        self.reach = 0  # the height it may take from the edge it's held to (0: the screen)
         self.first = 0  # the first row shown, when a page is longer than that
 
     def open(self) -> None:
@@ -203,6 +206,11 @@ class Panel(QWidget):
         anchors, margins, point = menu_spot(look.menu_position, look.menu_x, look.menu_y,
                                             (g.width(), g.height()) if g else (1920, 1080),
                                             (self.width(), self.height()))
+        # how much height that leaves, from the edge it's held to
+        sh = g.height() if g else 1080
+        held = margins[1] if anchors & ANCHOR_TOP else margins[3] if anchors & ANCHOR_BOTTOM else 0
+        self.reach = sh - held - 20 if held else 0
+        self.fit()
         # (each time, while it's hidden: the position may have changed)
         self.layered = make_layer(self, anchors, margins)
         if not self.layered and g:
@@ -216,7 +224,8 @@ class Panel(QWidget):
         """As tall as the page's rows."""
         if self.menu:
             screen = QApplication.primaryScreen()
-            room = (screen.availableGeometry().height() if screen else 1080) / self.scale - 180
+            tall = screen.availableGeometry().height() if screen else 1080
+            room = min(tall - 120, self.reach or tall) / self.scale - 20
             self.visible_rows = max(4, int((room - 142) // ROW))
             h = 72 + ROW * min(len(self.menu.ROWS), self.visible_rows) + 70
             self.setFixedSize(round(WIDTH * self.scale), round(h * self.scale))

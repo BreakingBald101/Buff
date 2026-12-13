@@ -242,7 +242,9 @@ def test_menu_spots():
     a, m, pt = o.menu_spot("right", 0, 0, screen, size)
     assert a == o.ANCHOR_RIGHT and pt[1] == 290  # middle of the right side
     a, m, pt = o.menu_spot("custom", 0.5, 1.0, screen, size)
-    assert a == o.ANCHOR_TOP | o.ANCHOR_LEFT and m == (730, 580, 0, 0) and pt == (730, 580)
+    assert a == o.ANCHOR_BOTTOM | o.ANCHOR_LEFT and m == (730, 0, 0, 0) and pt == (730, 580)
+    a, m, pt = o.menu_spot("custom", 0.25, 0.2, screen, size)
+    assert a == o.ANCHOR_TOP | o.ANCHOR_LEFT and m == (365, 116, 0, 0)
     for where in tuning.MENU_POSITIONS:  # always fully on screen
         _, _, (x, y) = o.menu_spot(where, 1.0, 1.0, screen, size)
         assert 0 <= x <= 1920 - 460 and 0 <= y <= 1080 - 500
