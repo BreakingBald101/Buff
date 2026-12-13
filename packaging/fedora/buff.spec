@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.2
+Version:        0.13.3
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -47,6 +47,13 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.3-1
+- The paddles, side buttons and G-keys keep working while Buff sets the light (G1
+  closes the quick menu, G5 works with it open); G2-G4 given another job no longer
+  change the volume, with the controller's rainbow copied; settings picked during
+  a game go back when it closes; Button History Overlay settings; fixes from a
+  stress test (broken settings files, an overlay crash).
+
 * Sun Dec 13 2026 Buff contributors - 0.13.2-1
 - Fix a driver crash whenever Buff set the lights (the quick menu vanished);
   Save in Settings no longer resets the button history button; the light signals

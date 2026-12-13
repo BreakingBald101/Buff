@@ -59,7 +59,8 @@ the **rumble motors work** in games.
 - **Shortcuts:** hold the Player button and press G1 to follow the running game's
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
   stick moves the mouse, A clicks, the d-pad is the arrow keys). Desktop mode stays on
-  through a driver restart.
+  through a driver restart. Settings picked by hand during a game go back to following
+  the game when it closes.
 - **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
   test; mute the mic from any button (a short buzz and a notification say which), or hold
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
@@ -305,6 +306,12 @@ Depending on the profile stored in the controller, the side buttons and paddles 
 press a copy of another button (on the one Buff was built on: A, B and the d-pad). Buff
 spots the copy arriving with the extra button and hides it, so the extra button can do
 its own job.
+
+G2, G3 and G4 also have the controller's own jobs: headset volume down, up and mute. Give
+one of them another job and Buff takes over the controller's light so that job stops
+(the controller does it by itself otherwise); its own lighting is then copied as a
+fading rainbow. While Buff runs the light, the controller sends G1-G5, the paddles and
+the side buttons on its command channel instead, and Buff reads them there.
 
 The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*` and writes a virtual Xbox 360 pad
 through `/dev/uinput`, laid out like the kernel's `xpad` driver, plus a virtual keyboard
