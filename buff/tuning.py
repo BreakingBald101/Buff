@@ -21,6 +21,8 @@ CONFIG_PATH = CONFIG_DIR / "config.toml"
 # What a button can be set to do on the virtual Xbox pad.
 TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
            "DUP", "DDOWN", "DLEFT", "DRIGHT", "LT", "RT", "none"}
+AUDIO_TARGETS = {"audio:mic": "Mute or unmute the headset mic",
+                 "audio:up": "Headset volume up", "audio:down": "Headset volume down"}
 KEY_PREFIX = "key:"  # e.g. "key:R", "key:LEFTSHIFT", "key:F5": a keyboard key
 
 
@@ -39,7 +41,7 @@ TURBO_ABLE = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
 
 
 def is_target(target: str) -> bool:
-    return (target in TARGETS or key_code(target) is not None
+    return (target in TARGETS or target in AUDIO_TARGETS or key_code(target) is not None
             or target in {f"macro:{m}" for m in MACROS})
 
 
@@ -105,6 +107,11 @@ colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
 dim_low_battery = true  # dim the light when the battery is low (20% or less, not charging)
+
+[audio]
+# The headset plugged into the controller.
+switch_to_headset = false  # true = headset and mic become the computer's default while the controller is on
+sidetone = -1        # hear your own voice: -1 = leave it as it is; 0 = off; 1-100 = on, this loud
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -236,6 +243,8 @@ class Config:
     dim_idle: float = 0.0
     dim_low_battery: bool = True
     sleep: int = -1
+    switch_audio: bool = False
+    sidetone: int = -1
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -337,6 +346,10 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
+    au = raw.get("audio", {})
+    sw = au.get("switch_to_headset", False)
+    c.switch_audio = sw if isinstance(sw, bool) else False
+    c.sidetone = int(_num(au, "sidetone", -1, -1, 100, c.problems))
     dl = lt.get("dim_low_battery", True)
     c.dim_low_battery = dl if isinstance(dl, bool) else True
     eco = r.get("keep_eco_off", True)
@@ -570,6 +583,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "dim_idle", f"{c.dim_idle:g}")
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
+    text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")
+    text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
         text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')

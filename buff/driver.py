@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import control, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, control, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -27,6 +27,8 @@ from buff.rumble import Mixer, Motors
 log = logging.getLogger("buff")
 
 SHIFT_KEYS = ("G1", "G2", "G3", "G4")
+AUDIO_KEYS = {"DUP": "audio:up", "DDOWN": "audio:down", "DLEFT": "audio:mic"}  # with Player
+VOLUME_STEP = 5
 
 IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
 
@@ -360,14 +362,7 @@ class Session:
         self.g5_down = g5
         st = self.decopier.apply(st)
         now = time.monotonic()
-        if "PROFILE" in st.pressed:  # Player is a shift: Player + G1-G4 are Buff's own
-            for g in SHIFT_KEYS:
-                if g in st.pressed and g not in self.shift_down:
-                    self.shift(g)
-            self.shift_down = {g for g in SHIFT_KEYS if g in st.pressed}
-            st.pressed -= set(SHIFT_KEYS) | {"G5"}
-        else:
-            self.shift_down = set()
+        self.player_shortcuts(st)
         self.state = st
         self.render(now)
 
@@ -394,6 +389,11 @@ class Session:
                 self.player.start(steps, now)
         self.macros_down = held_macros
         outs -= held_macros
+        held_audio = {o for o in outs if o in tuning.AUDIO_TARGETS}
+        for a in held_audio - getattr(self, "audio_down", set()):
+            self.audio_action(a)
+        self.audio_down = held_audio
+        outs -= held_audio
         if self.player.busy:
             outs |= self.player.current(now)
         lt, rt = tuning.trigger(st.lt, cfg), tuning.trigger(st.rt, cfg)
@@ -488,6 +488,63 @@ class Session:
             set_desktop(self.player_no, self.desktop is not None)
         self.wake = True
 
+    def player_shortcuts(self, st: report.State) -> None:
+        """Player is a shift: Player + G1-G4 (profiles, desktop mode) and Player + d-pad
+        (headset volume, mic) are Buff's own, and never reach the game."""
+        if "PROFILE" not in st.pressed:
+            self.shift_down = set()
+            return
+        for g in SHIFT_KEYS:
+            if g in st.pressed and g not in self.shift_down:
+                self.shift(g)
+        for b, action in AUDIO_KEYS.items():
+            if b in st.pressed and b not in self.shift_down:
+                self.audio_action(action)
+        self.shift_down = {g for g in (*SHIFT_KEYS, *AUDIO_KEYS) if g in st.pressed}
+        st.pressed -= set(SHIFT_KEYS) | set(AUDIO_KEYS) | {"G5"}
+
+    def audio_action(self, action: str) -> None:
+        """Mic mute and headset volume, off the controller's own thread."""
+        def run() -> None:
+            if action == "audio:mic":
+                now = audio.toggle_mic()
+                if now is not None:
+                    self.say("Mic muted" if now else "Mic on")
+            else:
+                now = audio.nudge_volume(VOLUME_STEP if action == "audio:up" else -VOLUME_STEP)
+                if now is not None:
+                    log.info("headset volume %d%%", now)
+                    self.buzz_until = time.monotonic() + 0.05
+        audio.background(run)
+
+    def apply_audio(self) -> None:
+        """On connecting: the sidetone setting, and the headset as the default device if
+        the settings ask (remembering what was default, to put it back)."""
+        cfg, first = self.cfg, getattr(self, "player_no", 1) == 1
+        def run() -> None:
+            if cfg.sidetone >= 0:
+                audio.set_sidetone(cfg.sidetone)
+            if cfg.switch_audio and first and not getattr(self, "audio_before", None):
+                out, mic = audio.sink(), audio.source()
+                if out or mic:
+                    self.audio_before = audio.defaults()
+                    audio.set_defaults(out, mic)
+                    log.info("headset and mic are now the default sound devices")
+        audio.background(run)
+
+    def restore_audio(self) -> None:
+        """Put the previous default sound devices back, unless someone changed them."""
+        before = getattr(self, "audio_before", None)
+        if not before:
+            return
+        self.audio_before = None
+        def run() -> None:
+            now_out, now_mic = audio.defaults()
+            audio.set_defaults(before[0] if now_out and now_out.startswith(audio.SINK_PREFIX) else None,
+                               before[1] if now_mic and now_mic.startswith(audio.SOURCE_PREFIX) else None)
+            log.info("default sound devices put back")
+        audio.background(run)
+
     def say(self, message: str) -> None:
         log.info(message)
         self.buzz_until = time.monotonic() + 0.15
@@ -519,6 +576,7 @@ class Session:
                 self.motors = None
 
     def close(self) -> None:
+        self.restore_audio()
         self.pad.neutral()
         if self.desktop:
             self.desktop.mouse.release()
@@ -627,6 +685,9 @@ def main() -> int:
                         se.check_eco()
                         se.apply_sleep()
                         se.apply_lights()
+                        se.apply_audio()
+                        if not cfg.switch_audio:
+                            se.restore_audio()
                     log.info("settings reloaded")
             if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
@@ -696,6 +757,7 @@ def main() -> int:
                     se.check_eco()
                     se.apply_sleep()
                     se.apply_lights()
+                    se.apply_audio()
                     if n in desktop_players() and se.mouse:  # kept across a driver restart
                         se.desktop = extras.Desktop(se.mouse)
                         log.info("player %d: desktop mode still on", n)

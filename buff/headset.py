@@ -72,7 +72,7 @@ def set_full() -> list[str]:
     problems = []
     for card in cards():
         for name in CONTROLS:
-            for index in (0, 1):
+            for index in (1,):  # index 0 is the sidetone (buff/audio.py): leave it alone
                 try:
                     r = subprocess.run(["amixer", "-q", "-c", str(card), "cset",
                                         f"name={name},index={index}", "100%"],

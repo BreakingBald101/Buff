@@ -60,8 +60,11 @@ the **rumble motors work** in games.
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
   stick moves the mouse, A clicks, the d-pad is the arrow keys). Desktop mode stays on
   through a driver restart.
-- **Full headset volume** (opt-in, Tools tab): with headphones in the controller,
-  Linux's 100% only reaches about half of what they can do; this fixes it.
+- **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
+  test; mute the mic from any button (a short buzz and a notification say which), or hold
+  Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
+  voice (sidetone); use the headset and its mic as the computer's default while the
+  controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
   light strip can show the player number. A cable plugged in while the controller's

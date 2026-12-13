@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -79,6 +80,8 @@ TARGET_NAMES = [
     ("DLEFT", "D-pad left"), ("DRIGHT", "D-pad right"), ("VIEW", "View"),
     ("MENU", "Menu"), ("HOME", "Guide / home"),
     ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
+    ("audio:mic", "Mute mic (on/off)"), ("audio:up", "Headset volume up"),
+    ("audio:down", "Headset volume down"),
 ]
 
 
@@ -476,6 +479,188 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
                  ("Never", 0)]
 
 
+def headset_volume_box() -> QGroupBox:
+    from buff import headset
+
+    box = QGroupBox("Full headset volume")
+    col = QVBoxLayout(box)
+    text = QLabel(
+        "With headphones in the controller, Linux's 100% only reaches about half of "
+        "what they can do. This lets the volume slider go all the way. Switching it "
+        "on or off restarts the computer's sound for a second, so not mid-game.")
+    text.setWordWrap(True)
+    check = QCheckBox("Full headset volume")
+    check.setChecked(headset.enabled())
+    note = QLabel()
+
+    def toggled(on: bool) -> None:
+        try:
+            headset.enable() if on else headset.disable()
+            note.setText("On. Set the headset's volume as usual." if on else "Off.")
+        except OSError as e:
+            note.setText(f"Couldn't change it: {e}")
+    check.toggled.connect(toggled)
+    col.addWidget(text)
+    col.addWidget(check)
+    col.addWidget(note)
+    return box
+
+
+class AudioLive(QGroupBox):
+    """The headset and mic right now: volumes, mutes and a mic level meter. These change
+    straight away; they're the computer's own sound settings, not Buff's."""
+
+    def __init__(self) -> None:
+        super().__init__("Headset and mic right now")
+        self.sink = self.mic = None
+        f = QFormLayout(self)
+        self.missing = QLabel("No headset found. Plug headphones into the controller and "
+                              "switch it on.")
+        self.missing.setWordWrap(True)
+        f.addRow(self.missing)
+        self.volume = Slider(0.0, 1.0, pct)
+        self.mute = QCheckBox("Mute the headset")
+        self.mic_level = Slider(0.0, 1.0, pct)
+        self.mic_mute = QCheckBox("Mute the mic")
+        self.meter = QProgressBar()
+        self.meter.setRange(0, 100)
+        self.meter.setTextVisible(False)
+        self.meter.setMaximumHeight(14)
+        self.default_note = QLabel()
+        self.default_note.setWordWrap(True)
+        self.use_now = QPushButton("Use the headset and mic now")
+        self.use_now.clicked.connect(self.make_default)
+        f.addRow(explain("Headset volume", "Changes straight away."), self.volume)
+        f.addRow(self.mute)
+        f.addRow(explain("Mic level", "How loud you are to others. Changes straight away."),
+                 self.mic_level)
+        f.addRow(self.mic_mute)
+        f.addRow(explain("Mic test", "Talk: the bar should move. If it doesn't, check "
+                                     "the mic isn't muted."), self.meter)
+        f.addRow(self.default_note)
+        f.addRow(self.use_now)
+        f.addRow(theme.muted(QLabel("On the controller: hold the Player button and press "
+                                    "d-pad up or down for volume, d-pad left to mute the mic.")))
+        self.volume.s.sliderReleased.connect(lambda: self.push("volume"))
+        self.volume.s.valueChanged.connect(lambda _v: self.volume.s.isSliderDown() or self.push("volume"))
+        self.mic_level.s.sliderReleased.connect(lambda: self.push("mic_level"))
+        self.mic_level.s.valueChanged.connect(lambda _v: self.mic_level.s.isSliderDown() or self.push("mic_level"))
+        self.mute.toggled.connect(lambda on: self.push("mute"))
+        self.mic_mute.toggled.connect(lambda on: self.push("mic_mute"))
+        self.loading = False
+        self.rec = None
+        self.notifier = None
+        self.level = 0.0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.refresh = QTimer(self)
+        self.refresh.timeout.connect(self.read)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.read()
+        self.start_meter()
+        self.timer.start(50)
+        self.refresh.start(3000)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.stop_meter()
+        self.timer.stop()
+        self.refresh.stop()
+
+    def read(self) -> None:
+        if self.volume.s.isSliderDown() or self.mic_level.s.isSliderDown():
+            return
+        from buff import audio
+        self.sink, self.mic = audio.sink(), audio.source()
+        have = bool(self.sink or self.mic)
+        self.missing.setVisible(not have)
+        for w in (self.volume, self.mute, self.mic_level, self.mic_mute, self.meter, self.use_now):
+            w.setEnabled(have)
+        self.loading = True
+        try:
+            v = audio.volume("sink", self.sink)
+            self.volume.set((v or 0) / 100)
+            self.mute.setChecked(bool(audio.muted("sink", self.sink)))
+            m = audio.volume("source", self.mic)
+            self.mic_level.set((m or 0) / 100)
+            self.mic_mute.setChecked(bool(audio.muted("source", self.mic)))
+        finally:
+            self.loading = False
+        out, mic = audio.defaults()
+        both = out == self.sink and mic == self.mic
+        self.use_now.setVisible(have and not both)
+        if not have:
+            self.default_note.setText("")
+        elif both:
+            self.default_note.setText("The headset and its mic are the computer's default sound devices.")
+        else:
+            parts = []
+            if out != self.sink:
+                parts.append("sound plays elsewhere by default")
+            if mic != self.mic:
+                parts.append("programs use a different mic by default (your voice chat may "
+                             "not be hearing the headset)")
+            self.default_note.setText("Right now " + " and ".join(parts) + ".")
+
+    def push(self, what: str) -> None:
+        if self.loading:
+            return
+        from buff import audio
+        sink, mic = self.sink, self.mic
+        value = {"volume": round(self.volume.value() * 100), "mic_level": round(self.mic_level.value() * 100),
+                 "mute": self.mute.isChecked(), "mic_mute": self.mic_mute.isChecked()}[what]
+        action = {"volume": lambda: audio.set_volume("sink", sink, value),
+                  "mic_level": lambda: audio.set_volume("source", mic, value),
+                  "mute": lambda: audio.set_muted("sink", sink, value),
+                  "mic_mute": lambda: audio.set_muted("source", mic, value)}[what]
+        audio.background(action)
+
+    def make_default(self) -> None:
+        from buff import audio
+        audio.set_defaults(self.sink, self.mic)
+        self.read()
+
+    def start_meter(self) -> None:
+        from buff import audio
+        if self.rec or not self.mic:
+            return
+        self.rec = audio.level_meter(self.mic)
+        if self.rec and self.rec.stdout:
+            os.set_blocking(self.rec.stdout.fileno(), False)
+            self.notifier = QSocketNotifier(self.rec.stdout.fileno(), QSocketNotifier.Type.Read, self)
+            self.notifier.activated.connect(self.chunk)
+
+    def chunk(self) -> None:
+        from buff import audio
+        try:
+            data = os.read(self.rec.stdout.fileno(), 4096)
+        except (BlockingIOError, OSError, AttributeError):
+            return
+        if not data:
+            self.stop_meter()
+            return
+        self.level = max(self.level, audio.peak(data))
+
+    def tick(self) -> None:
+        self.meter.setValue(round(min(1.0, self.level * 1.6) * 100))
+        self.level *= 0.7
+
+    def stop_meter(self) -> None:
+        if self.notifier:
+            self.notifier.setEnabled(False)
+            self.notifier = None
+        if self.rec:
+            self.rec.terminate()
+            try:
+                self.rec.wait(timeout=1)
+            except Exception:  # noqa: BLE001
+                self.rec.kill()
+            self.rec = None
+        self.meter.setValue(0)
+
+
 class StarterDialog(QDialog):
     """Pick a starter setup for a kind of game."""
 
@@ -733,6 +918,7 @@ class SettingsPage(QWidget):
             ("Rumble", [rum]),
             ("Lights", [self.lights_box()]),
             ("Sleep", [self.sleep_box()]),
+            ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ("Keyboard and mouse games", [self.kbm_box()]),
             ("Desktop mode", [self.desktop_box()]),
@@ -925,6 +1111,26 @@ class SettingsPage(QWidget):
                 if key not in values:
                     getattr(self, "r_" + key).set(AIM_PRESETS[0][1]["values"][key])
         self.say(preset["done"], T.muted)
+
+    def audio_box(self) -> QGroupBox:
+        box = QGroupBox("Headset settings Buff looks after")
+        f = QFormLayout(box)
+        self.sidetone = QComboBox()
+        for text, value in (("As it is", -1), ("Off", 0), ("On", 1)):
+            self.sidetone.addItem(text, value)
+        self.sidetone_level = Slider(0.05, 1.0, pct)
+        self.sidetone.currentIndexChanged.connect(
+            lambda _i: self.sidetone_level.setEnabled(self.sidetone.currentData() == 1))
+        f.addRow(explain("Hear your own voice", "Plays your mic quietly in the headset "
+                                                 "(sidetone), so you don't shout."), self.sidetone)
+        f.addRow(explain("How loud", "How loud your own voice is in the headset."),
+                 self.sidetone_level)
+        self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
+                                      "and switch back when it turns off")
+        f.addRow(self.switch_audio)
+        f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
+                                    "controller connects.")))
+        return box
 
     def sleep_box(self) -> QGroupBox:
         box = QGroupBox("Sleep: when the controller switches itself off")
@@ -1204,6 +1410,10 @@ class SettingsPage(QWidget):
             i = self.dim_idle.count() - 1
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
+        self.switch_audio.setChecked(c.switch_audio)
+        self.sidetone.setCurrentIndex(0 if c.sidetone < 0 else 1 if c.sidetone == 0 else 2)
+        self.sidetone_level.set(c.sidetone / 100 if c.sidetone > 0 else 0.3)
+        self.sidetone_level.setEnabled(c.sidetone > 0)
         i = self.sleep.findData(c.sleep)
         if i < 0:  # a value set by hand in the file: show it too
             self.sleep.addItem(f"{c.sleep} minutes", c.sleep)
@@ -1373,6 +1583,9 @@ class SettingsPage(QWidget):
                           dim_idle=self.dim_idle.currentData(),
                           dim_low_battery=self.dim_low.isChecked(),
                           sleep=self.sleep.currentData(),
+                          switch_audio=self.switch_audio.isChecked(),
+                          sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
+                                    else max(1, round(self.sidetone_level.value() * 100))),
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),
@@ -1750,7 +1963,7 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, self.rumble_box(), DriftCheck(main), self.headset_box())
+        self.tools = scrolling(checks, self.rumble_box(), DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
@@ -1809,32 +2022,6 @@ class AdvancedPage(QWidget):
         row.addWidget(self.report_note, 1)
         col.addWidget(text)
         col.addLayout(row)
-        return box
-
-    def headset_box(self) -> QGroupBox:
-        from buff import headset
-
-        box = QGroupBox("Headset volume")
-        col = QVBoxLayout(box)
-        text = QLabel(
-            "With headphones in the controller, Linux's 100% only reaches about half of "
-            "what they can do. This lets the volume slider go all the way. Switching it "
-            "on or off restarts the computer's sound for a second, so not mid-game.")
-        text.setWordWrap(True)
-        check = QCheckBox("Full headset volume")
-        check.setChecked(headset.enabled())
-        note = QLabel()
-
-        def toggled(on: bool) -> None:
-            try:
-                headset.enable() if on else headset.disable()
-                note.setText("On. Set the headset's volume as usual." if on else "Off.")
-            except OSError as e:
-                note.setText(f"Couldn't change it: {e}")
-        check.toggled.connect(toggled)
-        col.addWidget(text)
-        col.addWidget(check)
-        col.addWidget(note)
         return box
 
     def record_box(self) -> QGroupBox:

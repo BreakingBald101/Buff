@@ -98,3 +98,14 @@ def test_sleep_choice_greys_out_while_wired(monkeypatch):
         {"connection": "wireless", "sleep": 10}]})
     page.show_sleep_note()
     assert page.sleep.isEnabled() and "10 minutes" in page.sleep_now.text()
+
+
+def test_audio_settings_on_the_page():
+    page = ui.SettingsPage()
+    page.show_config(ui.tuning.Config(sidetone=-1))
+    assert page.gather().sidetone == -1
+    page.show_config(ui.tuning.Config(sidetone=40, switch_audio=True))
+    c = page.gather()
+    assert (c.sidetone, c.switch_audio) == (40, True)
+    page.sidetone.setCurrentIndex(1)
+    assert page.gather().sidetone == 0

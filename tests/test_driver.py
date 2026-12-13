@@ -1,3 +1,4 @@
+import types
 import os
 import select as _select
 import signal
@@ -501,6 +502,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
 
         def check_eco(self): pass
         def apply_sleep(self): pass
+        def apply_audio(self): pass
         def apply_lights(self): pass
         def poll_battery(self, now): pass
         def idle_check(self, now): pass
@@ -680,3 +682,39 @@ def test_switching_wired_and_wireless_stays_player_one(monkeypatch):
     assert all(s <= {1} for s in seen)
     assert made["/dev/hidrawWired"].pad is first and made["/dev/hidrawA2"].pad is first
     assert pads == [first]  # no second pad was ever made
+
+
+def test_audio_buttons_act_once_per_press_and_never_reach_the_game(monkeypatch):
+    done = []
+    s = _session_with(tuning.Config(buttons={"PADDLE_L1": "audio:mic", "PADDLE_R1": "A"}))
+    monkeypatch.setattr(s, "audio_action", lambda a: done.append(a), raising=False)
+    shown = []
+    s.pad = types.SimpleNamespace(show=lambda *a: shown.append(set(a[-1])), neutral=lambda: None)
+    s.kbd = None
+    for pressed in ({"PADDLE_L1"}, {"PADDLE_L1"}, set(), {"PADDLE_L1", "PADDLE_R1"}):
+        s.state = report.State(pressed=set(pressed))
+        s.render(0.0)
+    assert done == ["audio:mic", "audio:mic"]  # two separate presses
+    assert all("audio:mic" not in o for o in shown) and "A" in shown[-1]
+
+
+def test_player_and_dpad_are_volume_and_mic(monkeypatch):
+    done = []
+    s = _session_with(tuning.Config())
+    monkeypatch.setattr(s, "audio_action", lambda a: done.append(a), raising=False)
+    for pressed in ({"PROFILE", "DUP"}, {"PROFILE", "DUP"}, {"PROFILE"}, {"PROFILE", "DLEFT"}, {"DUP"}):
+        st = report.State(pressed=set(pressed))
+        s.player_shortcuts(st)
+        if "PROFILE" in pressed:
+            assert not st.pressed & {"DUP", "DLEFT"}  # the game doesn't see them
+    assert done == ["audio:up", "audio:mic"]
+    assert st.pressed == {"DUP"}  # without Player the d-pad is the d-pad
+
+
+def test_audio_settings_round_trip(tmp_path):
+    path = tmp_path / "c.toml"
+    tuning.save(tuning.Config(switch_audio=True, sidetone=40), path)
+    c = tuning.load(path)
+    assert (c.switch_audio, c.sidetone, c.problems) == (True, 40, [])
+    assert tuning.load(tmp_path / "none.toml").sidetone == -1
+    assert tuning.is_target("audio:mic") and not tuning.is_target("audio:nope")
