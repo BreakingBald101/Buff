@@ -56,6 +56,9 @@ class Tray:
             parts = ["Buff", "cable" if note.get("connection") == "wired" else "wireless"]
             if battery_text(note):
                 parts.append(f"battery {battery_text(note)}")
+            sig = ((note.get("controllers") or [{}])[0]).get("signal")
+            if note.get("connection") == "wireless" and sig:
+                parts.append(f"{sig['words']} signal")
         parts.append(note.get("profile_name") or "All games (default)")
         if note.get("desktop"):
             parts.append("desktop mode (Player + G4 to stop)")

@@ -123,3 +123,16 @@ class ChargeWatch:
             return PROBLEM, ("On a cable but not charging. Try another cable or USB port; "
                              "some ports don't give enough power.")
         return DRAINING, "On battery."
+
+
+def state_of(entry: dict) -> tuple[str, str]:
+    """(state, sentence) from one controller's entry in the driver's status note."""
+    power = entry.get("power")
+    if power:
+        return power[0], power[1]
+    code = entry.get("charging")  # from a driver older than the charge watch
+    if code == 1:
+        return CHARGING, "Charging."
+    if code == 3:
+        return FULL, "Fully charged."
+    return (DRAINING, "On ") if entry.get("battery") is not None else (UNKNOWN, "")

@@ -95,14 +95,16 @@ def systemctl(*args: str) -> subprocess.CompletedProcess:
 
 def battery_text(note: dict) -> str:
     """'95%', '95%, charging', or '' when unknown."""
+    from buff import battery
     level = note.get("battery")
     if level is None:
         return ""
-    state = {status.CHARGING: ", charging", status.FULL: ", charged"}.get(note.get("charging"), "")
-    first = (note.get("controllers") or [{}])[0]
-    if not state and first.get("hours_left"):
-        from buff import battery
-        state = ", " + battery.describe(first["hours_left"])
+    entry = note if "power" in note or "hours_left" in note else (note.get("controllers") or [note])[0]
+    kind = battery.state_of(entry)[0]
+    state = {battery.CHARGING: ", charging", battery.FULL: ", charged",
+             battery.PROBLEM: ", charging problem"}.get(kind, "")
+    if kind == battery.DRAINING and entry.get("hours_left"):
+        state = ", " + battery.describe(entry["hours_left"])
     return f"{level}%{state}"
 
 

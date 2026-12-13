@@ -17,10 +17,9 @@ from __future__ import annotations
 
 import json
 import socket
-import time
 from pathlib import Path
 
-from buff import audio, battery, eq, micfilter, presets, profiles, programs, status, tuning
+from buff import audio, eq, micfilter, presets, profiles, programs, status, tuning
 
 SOCKET = status.RUNTIME / "buff-menu.sock"
 IDLE_CLOSE = 30.0  # seconds without a press before the menu closes by itself
@@ -255,19 +254,6 @@ class Menu:
                       "mic_muted": audio.muted("source", mic)}
 
     # -- showing
-    def header(self) -> str:
-        if self.page != "main":
-            return "Buff · " + PAGE_TITLES[self.page]
-        bits = ["Buff"]
-        c = (self.note.get("controllers") or [{}])[0]
-        if c.get("battery") is not None:
-            bits.append(f"battery {c['battery']}%"
-                        + (" charging" if c.get("charging") == status.CHARGING else ""))
-            if c.get("hours_left"):
-                bits.append(battery.describe(c["hours_left"]))
-        bits.append(time.strftime("%H:%M"))
-        return " · ".join(bits)
-
     def switch_desktop(self) -> None:
         if not self.note.get("connected"):
             return

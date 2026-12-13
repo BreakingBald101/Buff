@@ -62,17 +62,7 @@ def pixmap(level: int | None, state: str, connected: bool, size: int = 64) -> QP
     return pm
 
 
-def state_of(entry: dict) -> tuple[str, str]:
-    """(state, sentence) from one controller's entry in the driver's status note."""
-    power = entry.get("power")
-    if power:
-        return power[0], power[1]
-    code = entry.get("charging")  # from a driver older than the charge watch
-    if code == 1:
-        return battery.CHARGING, "Charging."
-    if code == 3:
-        return battery.FULL, "Fully charged."
-    return (battery.DRAINING, "On battery.") if entry.get("battery") is not None else (battery.UNKNOWN, "")
+state_of = battery.state_of
 
 
 def signal_pixmap(bars: int | None, size: int = 64) -> QPixmap:

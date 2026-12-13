@@ -23,7 +23,7 @@ from PySide6.QtCore import QRectF, QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
-from buff import quickmenu
+from buff import battery, quickmenu
 
 BG = QColor(18, 20, 26, 235)
 FG = QColor(235, 238, 245)
@@ -392,7 +392,7 @@ class Panel(QWidget):
         p.drawRoundedRect(QRectF(22, 24, 6, 20), 3, 3)
         p.setPen(FG)
         title = "Buff" if m.page == "main" else quickmenu.PAGE_TITLES[m.page]
-        p.drawText(QRectF(38, 16, WIDTH - 260, 36), Qt.AlignmentFlag.AlignVCenter, title)
+        title_font = QFont(f)
         f.setBold(False)
         f.setPointSizeF(10)
         p.setFont(f)
@@ -411,14 +411,26 @@ class Panel(QWidget):
         if c.get("battery") is not None:
             state = batteryicon.state_of(c)[0]
             words = f"{c['battery']}%"
-            if state == quickmenu.battery.DRAINING and c.get("hours_left"):
-                words += " · " + quickmenu.battery.describe(c["hours_left"]).replace("about ", "~")
-            elif state == quickmenu.battery.PROBLEM:
+            if m.page != "main":
+                pass  # the icon says the rest; the page's title needs the room
+            elif state == battery.DRAINING and c.get("hours_left"):
+                words += " · " + battery.describe(c["hours_left"]).replace("about ", "~")
+            elif state == battery.PROBLEM:
                 words += " · charging problem"
             w = p.fontMetrics().horizontalAdvance(words)
             p.drawText(QRectF(x - w, 16, w, 36), Qt.AlignmentFlag.AlignVCenter, words)
             x -= w + 4
             p.drawPixmap(int(x - 28), 20, batteryicon.pixmap(c["battery"], state, True, 28))
+            x -= 28
+        # the title takes what's left, shortened with "…" if it must
+        p.setFont(title_font)
+        p.setPen(FG)
+        room = int(x - 12 - 38)
+        p.drawText(QRectF(38, 16, room, 36), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, room))
+        f.setBold(False)
+        f.setPointSizeF(10)
+        p.setFont(f)
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(22, 62, WIDTH - 22, 62)
 
