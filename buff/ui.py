@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -16,8 +17,8 @@ import time
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QStackedWidget,
     QTabWidget,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -423,18 +425,56 @@ def feel(v: float) -> str:
     return f"finer ({v:.1f})" if v > 1 else f"quicker ({v:.1f})"
 
 
+def tip_text(text: str) -> str:
+    """Rich text, so a long explanation wraps instead of running across the screen."""
+    return "<p>" + text.replace("\n", "<br>") + "</p>"
+
+
+class ClickForTip(QObject):
+    """Clicking something with an explanation shows it straight away (for touch screens
+    and the Steam Deck, where there's no hovering)."""
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget) \
+                and obj.toolTip():
+            QToolTip.showText(QCursor.pos(), obj.toolTip(), obj)
+        return False
+
+
+CLICK_FOR_TIP = ClickForTip()
+HELP = "&nbsp;<span style='color:{c}'>(?)</span>"
+
+
 def explain(name: str, hint: str) -> QLabel:
-    """A setting's name in bold with a plain sentence under it."""
+    """A setting's name in bold with a (?): hovering or clicking shows what it does."""
     label = QLabel()
-    label.setWordWrap(True)
-    label.setFixedWidth(round(320 * T.scale))  # a fixed width lets the form size wrapped text right
     label.setProperty("hint", hint)
+    label.setToolTip(tip_text(hint))
+    label.installEventFilter(CLICK_FOR_TIP)
     set_explained(label, name)
     return label
 
 
 def set_explained(label: QLabel, name: str) -> None:
-    label.setText(f"<b>{name}</b><br><span style='color:{T.muted}'>{label.property('hint')}</span>")
+    label.setText(f"<b>{name}</b>" + HELP.format(c=T.accent))
+
+
+def fold_descriptions(root: QWidget, longer_than: int = 110) -> None:
+    """Shorten long explanations to their first sentence and a (?) that shows the rest.
+    Labels marked live (their text changes as things happen) are left alone."""
+    for label in root.findChildren(QLabel):
+        text = label.text()
+        if len(text) <= longer_than or "<" in text or label.property("live") \
+                or not label.wordWrap():
+            continue
+        m = re.match(r"(.+?[.:!?])\s", text)
+        if not m or len(m.group(1)) > longer_than + 40:
+            continue
+        label.setToolTip(tip_text(text))
+        label.setProperty("full_text", text)
+        label.setText(m.group(1).rstrip(":").rstrip() + ("…" if m.group(1).endswith(":") else "")
+                      + HELP.format(c=T.accent))
+        label.installEventFilter(CLICK_FOR_TIP)
 
 
 HINTS = {
@@ -1026,7 +1066,10 @@ class SettingsPage(QWidget):
             self.pages.addWidget(scroll)
         for k in range(self.pages.count()):
             page = self.pages.widget(k)
+            fold_descriptions(page)
             words = [sections[k][0]]
+            for w in page.findChildren(QWidget):
+                words.append(w.toolTip())
             for w in page.findChildren(QLabel):
                 words.append(w.text())
             for w in page.findChildren(QAbstractButton):
@@ -2491,6 +2534,8 @@ class MainWindow(QMainWindow):
         self.appearance = AppearancePage(self)
         tabs.addTab(self.appearance, "Appearance")
         self.advanced = AdvancedPage(self)
+        fold_descriptions(self.advanced.tools)
+        fold_descriptions(self.advanced.help)
         tabs.addTab(self.advanced.tools, "Tools")
         tabs.addTab(self.advanced.help, "Help and reports")
         self.update_label = QLabel()

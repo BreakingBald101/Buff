@@ -128,3 +128,20 @@ def test_search_finds_settings_pages():
     assert len(shown()) == page.nav.count()
     page.go("Lights")
     assert page.nav.currentItem().text().strip() == "Lights"
+
+
+def test_descriptions_become_pop_ups_and_stay_searchable():
+    label = ui.explain("Dead zone", "Ignores tiny movements near the middle.")
+    assert "(?)" in label.text() and "tiny movements" in label.toolTip()
+    w = ui.QWidget()
+    long = ui.QLabel("First sentence here. " + "More detail that would take up room. " * 5, w)
+    long.setWordWrap(True)
+    short = ui.QLabel("Short and kept.", w)
+    short.setWordWrap(True)
+    ui.fold_descriptions(w)
+    assert long.text().startswith("First sentence here.") and "(?)" in long.text()
+    assert "More detail" in long.toolTip()
+    assert short.text() == "Short and kept."
+    page = ui.SettingsPage()
+    page.find_setting("hum")  # only in the noise filter's pop-up
+    assert page.nav.currentItem().text().strip() == "Headset and mic"
