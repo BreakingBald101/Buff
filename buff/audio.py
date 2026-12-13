@@ -212,10 +212,11 @@ def _soft_input() -> str | None:
     return None
 
 
-def start_soft_sidetone(percent: int) -> bool:
-    """Play the mic in the headset at `percent` volume. Restarts it if it's running."""
+def start_soft_sidetone(percent: int, mic: str | None = None) -> bool:
+    """Play the mic (or `mic`, such as Buff's filtered one) in the headset at `percent`
+    volume. Restarts it if it's running."""
     stop_soft_sidetone()
-    mic, out = source(), sink()
+    mic, out = mic or source(), sink()
     if not (mic and out):
         return False
     if _run("pactl", "load-module", "module-loopback", f"source={mic}", f"sink={out}",
@@ -229,14 +230,14 @@ def start_soft_sidetone(percent: int) -> bool:
     return True
 
 
-def apply_sidetone(percent: int, via: str) -> None:
+def apply_sidetone(percent: int, via: str, mic: str | None = None) -> None:
     """The [audio] sidetone setting: -1 leaves everything alone; 0 switches both kinds
     off; above 0 switches on the chosen kind ("controller" or "buff") and the other off."""
     if percent < 0:
         return
     if percent > 0 and via == "buff":
         set_sidetone(0)
-        start_soft_sidetone(percent)
+        start_soft_sidetone(percent, mic)
     else:
         stop_soft_sidetone()
         set_sidetone(percent)

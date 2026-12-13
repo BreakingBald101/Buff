@@ -181,3 +181,19 @@ def test_menu_button_setting_round_trip(tmp_path):
     assert tuning.load(path).menu_button == "G1"
     path.write_text(path.read_text().replace('button = "G1"', 'button = "PROFILE"'))
     assert "quick_menu" in tuning.load(path).problems[0]
+
+
+def test_menu_voice_changer_and_restart(monkeypatch):
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    monkeypatch.setattr(quickmenu.micfilter, "voices_available", lambda: True)
+    restarted = []
+    monkeypatch.setattr(quickmenu.programs, "restart_detached", lambda: restarted.append(1))
+    m.row = m.ROWS.index("changer")
+    m.press("right")
+    assert cfg.voice == "deep" and m.value("changer") == "Deep" and m.dirty
+    m.row = m.ROWS.index("restart")
+    m.press("a")
+    assert not restarted and "again" in m.message
+    m.press("a")
+    assert restarted == [1]

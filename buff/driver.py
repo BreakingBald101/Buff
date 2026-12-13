@@ -599,10 +599,12 @@ class Session:
         the settings ask (remembering what was default, to put it back)."""
         cfg, first = self.cfg, getattr(self, "player_no", 1) == 1
         def run() -> None:
-            audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
             if first:
                 apply_eq(cfg)
                 apply_mic_filter(cfg)
+            # through Buff, hear the voice as others do (filtered, changed)
+            heard = micfilter.NODE if micfilter.running() else None
+            audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
             if cfg.switch_audio and first:
                 headset, mic = audio.sink(), audio.source()
                 out = eq.NODE if headset and eq.running() else headset
@@ -614,7 +616,7 @@ class Session:
                     audio.set_defaults(out, mic)
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 time.sleep(3)      # as it picks the headset up: set it again after
-                audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
+                audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
         audio.background(run)
 
     def restore_audio(self, wait: bool = False) -> None:
@@ -826,16 +828,19 @@ def apply_eq(cfg: tuning.Config) -> None:
 
 
 def apply_mic_filter(cfg: tuning.Config) -> None:
-    """Start or stop the mic's noise filter, moving what records the mic onto it (or back)."""
+    """Start or stop the mic's chain (noise filter, voice changer), moving what records the
+    mic onto it (or back)."""
     mic = audio.source()
-    if cfg.noise_filter and mic and micfilter.available():
-        if not (micfilter.running() and micfilter.current()):
-            micfilter.start(mic)
+    noise = cfg.noise_filter and micfilter.available()
+    voice = cfg.voice if micfilter.voices_available() else "off"
+    if (noise or voice != "off") and mic:
+        if not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch)):
+            micfilter.start(mic, noise, voice, cfg.voice_pitch)
             for _ in range(20):
                 if micfilter.NODE in (audio._run("pactl", "list", "sources", "short") or ""):
                     break
                 time.sleep(0.15)
-            log.info("mic noise filter on")
+            log.info("mic chain on: noise filter %s, voice %s", "on" if noise else "off", voice)
         audio.move_streams(mic, micfilter.NODE, "source")
         if audio.defaults()[1] == mic:
             audio.set_defaults(None, micfilter.NODE)
@@ -844,7 +849,7 @@ def apply_mic_filter(cfg: tuning.Config) -> None:
             audio.set_defaults(None, mic)
         audio.move_streams(micfilter.NODE, mic, "source")
         micfilter.stop()
-        log.info("mic noise filter off")
+        log.info("mic chain off")
 
 
 def main() -> int:

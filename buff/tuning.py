@@ -34,6 +34,7 @@ TARGET_NAMES = [
     ("audio:mic", "Mute mic (on/off)"), ("audio:up", "Headset volume up"),
     ("audio:down", "Headset volume down"),
 ]
+VOICES = ("off", "deep", "high", "chipmunk", "robot", "radio", "monster", "alien", "custom")
 KEY_PREFIX = "key:"  # e.g. "key:R", "key:LEFTSHIFT", "key:F5": a keyboard key
 
 
@@ -130,6 +131,8 @@ eq_bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # dB, -12 to 12: 31, 62, 125, 250, 50
 surround = false     # true = virtual 7.1 surround in the headphones
 night = false        # true = night mode: loud parts quieter, quiet parts louder (needs swh-plugins)
 noise_filter = false # true = clean background noise off the mic (needs noise-suppression-for-voice)
+voice = "off"        # voice changer: off, deep, high, chipmunk, robot, radio, monster, alien, custom
+voice_pitch = 1      # the "custom" voice's pitch: 0.5 (an octave down) to 2 (an octave up)
 volume = -1          # headset volume for these settings (a game's profile): -1 = leave it; 0-100
 mic_level = -1       # mic level for these settings: -1 = leave it; 0-300 (over 100 boosts)
 
@@ -283,6 +286,8 @@ class Config:
     surround: bool = False
     night: bool = False
     noise_filter: bool = False
+    voice: str = "off"
+    voice_pitch: float = 1.0
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -393,6 +398,12 @@ def load(path: Path = CONFIG_PATH) -> Config:
         v = raw.get("quick_menu", {}).get(key, True)
         setattr(c, key, v if isinstance(v, bool) else True)
     au = raw.get("audio", {})
+    v = au.get("voice", "off")
+    if v in VOICES:
+        c.voice = v
+    else:
+        c.problems.append(f"[audio] voice: {v!r} isn't one of {', '.join(VOICES)}")
+    c.voice_pitch = _num(au, "voice_pitch", 1.0, 0.5, 2.0, c.problems)
     c.volume = int(_num(au, "volume", -1, -1, 100, c.problems))
     c.mic_level = int(_num(au, "mic_level", -1, -1, 300, c.problems))
     sw = au.get("switch_to_headset", False)
@@ -650,6 +661,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
     for key in ("popups", "menu_light"):
         text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
+    text = _swap(text, "[audio]", "voice", f'"{c.voice}"')
+    text = _swap(text, "[audio]", "voice_pitch", f"{c.voice_pitch:g}")
     text = _swap(text, "[audio]", "volume", str(c.volume))
     text = _swap(text, "[audio]", "mic_level", str(c.mic_level))
     text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")

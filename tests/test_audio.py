@@ -39,7 +39,7 @@ def test_finds_only_buffs_own_loop():
 def test_sidetone_setting_picks_one_kind(monkeypatch):
     calls = []
     monkeypatch.setattr(audio, "set_sidetone", lambda p: calls.append(("controller", p)))
-    monkeypatch.setattr(audio, "start_soft_sidetone", lambda p: calls.append(("buff", p)))
+    monkeypatch.setattr(audio, "start_soft_sidetone", lambda p, mic=None: calls.append(("buff", p)))
     monkeypatch.setattr(audio, "stop_soft_sidetone", lambda: calls.append(("buff", 0)))
     audio.apply_sidetone(-1, "buff")
     assert calls == []
@@ -48,3 +48,17 @@ def test_sidetone_setting_picks_one_kind(monkeypatch):
     calls.clear()
     audio.apply_sidetone(40, "controller")
     assert calls == [("buff", 0), ("controller", 40)]
+
+
+def test_mic_chain_layouts():
+    from buff import micfilter
+    plain = micfilter.config("mic", noise=False, voice="off")
+    assert "label = copy" in plain  # nothing chosen: passes sound through
+    radio = micfilter.config("mic", noise=True, voice="radio")
+    if micfilter.available() and micfilter.voices_available():
+        assert 'output = "rnnoise:Output" input = "fx0:In"' in radio
+        assert 'outputs = [ "fx2:Output" ]' in radio
+    custom = micfilter.config("mic", noise=False, voice="custom", pitch=0.7)
+    if micfilter.voices_available():
+        assert '"Pitch co-efficient" = 0.7' in custom
+    assert micfilter.layout(True, "radio", 1.0) in radio.splitlines()

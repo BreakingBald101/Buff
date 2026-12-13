@@ -20,7 +20,7 @@ import socket
 import time
 from pathlib import Path
 
-from buff import audio, eq, presets, profiles, status, tuning
+from buff import audio, eq, micfilter, presets, profiles, programs, status, tuning
 
 SOCKET = status.RUNTIME / "buff-menu.sock"
 IDLE_CLOSE = 30.0  # seconds without a press before the menu closes by itself
@@ -68,9 +68,10 @@ def eq_name(cfg: tuning.Config) -> str:
 
 
 PAGES = {
-    "main": ("profile", "volume", "mic", "starter", "go:sound", "go:sticks", "go:buttons",
-             "go:more", "make_profile"),
-    "sound": ("back", "mic_level", "noise", "eq", "surround", "night", "voice"),
+    "main": ("profile", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
+             "go:buttons", "go:more", "make_profile", "restart"),
+    "sound": ("back", "mic_level", "noise", "changer", "pitch", "eq", "surround", "night",
+              "voice"),
     "sticks": ("back", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
                "trigger_preset", "t_start", "t_end", "hair"),
     "buttons": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
@@ -114,7 +115,8 @@ NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
          "t_start": "Triggers start at", "t_end": "Triggers full at", "hair": "Hair triggers",
          "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
-         "sniper": "Sniper speed", "light": "Light brightness"}
+         "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
+         "pitch": "Voice pitch (your own)", "restart": "Restart Buff"}
 STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
@@ -143,6 +145,8 @@ class Menu:
         self.picks: dict[str, int] = {}  # where each preset row is pointing
         self.dirty = False  # settings changed and not yet saved
         self.message = ""  # a word after A does something
+        self.confirm_restart = False
+        self.restarting = False
         self.reload()
 
     @property
@@ -242,6 +246,14 @@ class Menu:
             return f"A: make one for {name}"
         if row == "hair":
             return "On" if c.hair else "Off"
+        if row == "changer":
+            if not micfilter.voices_available():
+                return "needs a plugin (see the app)"
+            return micfilter.VOICES.get(c.voice, ("Off",))[0]
+        if row == "pitch":
+            return f"{c.voice_pitch:.2f}×" + ("" if c.voice == "custom" else "  (for Your own pitch)")
+        if row == "restart":
+            return "A twice: restart" if not self.confirm_restart else "A again to restart"
         if row == "volume":
             if s.get("volume") is None:
                 return "no headset"
@@ -284,6 +296,8 @@ class Menu:
         """up / down / left / right / a / b (closing from the first page is the driver's)."""
         self.message = ""
         row = self.ROWS[self.row]
+        if not (button == "a" and row == "restart"):
+            self.confirm_restart = False
         if button == "up":
             self.row = (self.row - 1) % len(self.ROWS)
         elif button == "down":
@@ -297,6 +311,16 @@ class Menu:
             self.use_preset(row)
         elif button == "a" and row == "make_profile":
             self.make_profile()
+        elif button == "a" and row == "restart":
+            if self.confirm_restart:
+                self.save_now()
+                self.restarting = True
+                self.message = "Restarting Buff…"
+                programs.restart_detached()
+            else:
+                self.confirm_restart = True
+                self.message = "Press A again to restart the driver, icon and this menu"
+            return
         elif button in ("left", "right", "a"):
             if row.startswith("go:") or row == "back":
                 if button == "right" and row != "back":
@@ -356,6 +380,22 @@ class Menu:
         if row == "hair":
             c.hair = not c.hair
             self.dirty = True
+            return
+        if row == "changer":
+            if not micfilter.voices_available():
+                return
+            order = list(micfilter.VOICES)
+            i = order.index(c.voice) if c.voice in order else 0
+            c.voice = order[(i + d) % len(order)]
+            self.dirty = True
+            return
+        if row == "pitch":
+            c.voice_pitch = _step(c.voice_pitch, 0.05 * d, 0.5, 2.0)
+            if c.voice != "custom" and micfilter.voices_available():
+                c.voice = "custom"
+            self.dirty = True
+            return
+        if row == "restart":
             return
         if row == "make_profile":
             return

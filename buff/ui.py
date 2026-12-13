@@ -1067,7 +1067,7 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
     "Shift and sniper": ("shift_button", "shift_buttons", "sniper_button", "sniper_speed",
                          "sniper_stick"),
     "Turbo and macros": ("turbo", "turbo_rate", "macros"),
-    "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "noise_filter", "volume",
+    "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "noise_filter", "voice", "voice_pitch", "volume",
                         "mic_level"),
     "Equalizer and effects": ("eq", "eq_bands", "surround", "night"),
     "Rumble": ("rumble", "min_ms", "rumble_heavy", "rumble_light", "keep_eco_off"),
@@ -1084,6 +1084,7 @@ FIELD_NAMES = {
     "buttons:extra": "extra buttons", "hold": "when held", "sidetone": "hear your own voice",
     "sidetone_via": "own voice through", "switch_audio": "use the headset while on",
     "volume": "kept volume", "mic_level": "kept mic level", "eq": "equalizer",
+    "voice": "voice changer", "voice_pitch": "voice pitch",
     "eq_bands": "equalizer sliders", "min_ms": "shortest rumble", "rumble_heavy": "heavy motor",
     "rumble_light": "light motor", "keep_eco_off": "eco mode", "kbm": "keyboard and mouse mode",
 }
@@ -1641,6 +1642,22 @@ class SettingsPage(QWidget):
             self.noise_filter.setEnabled(False)
             f.addRow(self.plugin_note("The noise filter needs a sound plugin that isn't "
                                       "installed.", self.noise_filter))
+        self.voice = QComboBox()
+        for key, (name, _fx) in micfilter.VOICES.items():
+            self.voice.addItem(name, key)
+        f.addRow(explain("Voice changer", "Changes how you sound to others: Discord, games and "
+                         "anything else using \"Buff clean mic\". Fun effects, not a different "
+                         "person. To hear it yourself, set Hear your own voice to through Buff. "
+                         "The quick menu can switch it mid-game."), self.voice)
+        self.voice_pitch = Slider(0.5, 2.0, lambda v: f"{v:.2f}×")
+        f.addRow(explain("Your own pitch", "For the \"Your own pitch\" voice: below 1 is "
+                         "deeper, above 1 is higher."), self.voice_pitch)
+        self.voice.currentIndexChanged.connect(
+            lambda _i: self.voice_pitch.setEnabled(self.voice.currentData() == "custom"))
+        if not micfilter.voices_available():
+            self.voice.setEnabled(False)
+            f.addRow(self.plugin_note("The voice changer needs a sound plugin that isn't "
+                                      "installed.", self.voice))
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
@@ -2094,6 +2111,9 @@ class SettingsPage(QWidget):
         self.surround.setChecked(c.surround)
         self.night.setChecked(c.night)
         self.noise_filter.setChecked(c.noise_filter)
+        self.voice.setCurrentIndex(max(0, self.voice.findData(c.voice)))
+        self.voice_pitch.set(c.voice_pitch)
+        self.voice_pitch.setEnabled(c.voice == "custom")
         for sl, g in zip(self.eq_sliders, c.eq_bands):
             sl.blockSignals(True)
             sl.setValue(round(g * 2))
@@ -2282,6 +2302,8 @@ class SettingsPage(QWidget):
                           surround=self.surround.isChecked(),
                           night=self.night.isChecked(),
                           noise_filter=self.noise_filter.isChecked(),
+                          voice=self.voice.currentData() or "off",
+                          voice_pitch=round(self.voice_pitch.value(), 2),
                           eq_bands=self.eq_gains(),
                           sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
                                     else max(1, round(self.sidetone_level.value() * 100))),

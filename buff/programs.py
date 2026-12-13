@@ -111,3 +111,14 @@ def only_one(name: str, folder: Path | None = None) -> bool:
         return True  # no runtime folder: don't stop Buff over it
     _HELD.append(f)
     return True
+
+
+def restart_detached() -> None:
+    """Restart everything from a separate process, for callers (the quick menu) that the
+    restart itself stops."""
+    env = os.environ.copy()
+    env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parent.parent))
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.4); "
+                      "from buff import programs; programs.restart_all()"],
+                     env=env, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
