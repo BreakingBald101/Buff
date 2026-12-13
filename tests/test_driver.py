@@ -920,3 +920,25 @@ def test_sound_follows_the_headset_jack():
     s2.restore_audio = lambda wait=False: calls.append("speakers")
     s2.watch_headset(out)          # connecting with nothing plugged in
     assert calls[-1] == "speakers" and s2.headset_plugged is False
+
+
+def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
+    from buff import audio, driver
+    s = _session_with(tuning.Config(switch_audio=True))
+    calls = []
+    monkeypatch.setattr(driver, "apply_eq", lambda cfg: None)
+    monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
+    monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)
+    monkeypatch.setattr(audio, "sink", lambda: audio.SINK_PREFIX + "x")
+    monkeypatch.setattr(audio, "source", lambda: None)
+    monkeypatch.setattr(audio, "defaults", lambda: ("speakers", "desk_mic"))
+    monkeypatch.setattr(audio, "remember", lambda d: None)
+    def switch(out, mic):
+        calls.append(out)
+        s.headset_plugged = False  # the first message arrives, saying nothing is plugged in
+    monkeypatch.setattr(audio, "set_defaults", switch)
+    s.restore_audio = lambda wait=False: calls.append("speakers")
+    s.cfg = tuning.Config(switch_audio=True, sidetone=-1)
+    s.apply_audio()
+    assert calls == [audio.SINK_PREFIX + "x", "speakers"]

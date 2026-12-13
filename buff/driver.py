@@ -773,6 +773,9 @@ class Session:
                         audio.remember(self.audio_before)
                         log.info("headset and mic are now the default sound devices")
                     audio.set_defaults(out, mic)
+                    if getattr(self, "headset_plugged", None) is False:
+                        # pulled out (or found out) while this was switching: undo it
+                        self.restore_audio()
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 time.sleep(3)      # as it picks the headset up: set it again after
                 audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
