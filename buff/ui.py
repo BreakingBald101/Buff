@@ -911,6 +911,11 @@ class AdvancedPage(QWidget):
         col.addWidget(check)
         about = QLabel(f"Buff {__version__}")
         about.setStyleSheet("color: #8b949e;")
+        main.sponsor_label = QLabel()
+        main.sponsor_label.setOpenExternalLinks(True)
+        main.sponsor_label.setWordWrap(True)
+        main.sponsor_label.setVisible(False)  # shown once the project has Sponsors set up
+        col.addWidget(main.sponsor_label)
         col.addWidget(about)
         col.addStretch(1)
 
@@ -1142,11 +1147,21 @@ class MainWindow(QMainWindow):
         timer.start(2000)
         self.show_driver()
         self.newer: list[str] = []
-        threading.Thread(target=lambda: self.newer.append(updates.latest() or ""),
-                         daemon=True).start()
+        self.sponsor: list[str] = []
+
+        def look() -> None:
+            self.newer.append(updates.latest() or "")
+            self.sponsor.append(updates.sponsor_page() or "")
+        threading.Thread(target=look, daemon=True).start()
         QTimer.singleShot(8000, self.show_update)
 
     def show_update(self) -> None:
+        page = self.sponsor[0] if self.sponsor else ""
+        if page:
+            self.sponsor_label.setText(
+                f"Buff is free and made in spare time. If it's useful to you, you can "
+                f"<a style='color:#4fc3f7' href='{page}'>support it on GitHub Sponsors</a>.")
+            self.sponsor_label.setVisible(True)
         tag = self.newer[0] if self.newer else ""
         if tag:
             self.update_label.setText(

@@ -72,6 +72,48 @@ def latest(fetch=None, now: float | None = None) -> str | None:
     return tag if tag and newer(tag) else None
 
 
+FUNDING = f"https://raw.githubusercontent.com/{REPO}/main/.github/FUNDING.yml"
+SPONSOR_CACHE = CACHE.with_name("sponsor.json")
+
+
+def sponsor_page(fetch=None, now: float | None = None) -> str | None:
+    """The GitHub Sponsors page, once the project has turned sponsorship on (by adding
+    .github/FUNDING.yml); None until then. Checked at most once a day, with the same off
+    switch as the version check."""
+    if not enabled():
+        return None
+    now = time.time() if now is None else now
+    try:
+        cached = json.loads(SPONSOR_CACHE.read_text())
+        if now - cached["checked"] < DAY:
+            return cached.get("page")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    page = None
+    try:
+        text = (fetch or _fetch_funding)()
+        for line in (text or "").splitlines():
+            key, _, value = line.partition(":")
+            name = value.split("#")[0].strip().strip("[]'\" ")
+            if key.strip() == "github" and name:
+                page = f"https://github.com/sponsors/{name.split(',')[0].strip()}"
+                break
+    except Exception:  # noqa: BLE001 - offline or not set up yet
+        page = None
+    try:
+        SPONSOR_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        SPONSOR_CACHE.write_text(json.dumps({"checked": now, "page": page}))
+    except OSError:
+        pass
+    return page
+
+
+def _fetch_funding() -> str | None:
+    req = urllib.request.Request(FUNDING, headers={"User-Agent": f"Buff/{__version__}"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.read(4096).decode(errors="replace")
+
+
 def _fetch() -> str | None:
     req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json",
                                                "User-Agent": f"Buff/{__version__}"})

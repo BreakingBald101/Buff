@@ -28,3 +28,15 @@ def test_checks_at_most_daily_and_can_be_off(tmp_path, monkeypatch):
         raise OSError("no network")
     monkeypatch.setattr(updates, "CACHE", tmp_path / "other.json")
     assert updates.latest(offline, now=5) is None  # quietly
+
+
+def test_sponsor_link_appears_only_once_set_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates, "SPONSOR_CACHE", tmp_path / "s.json")
+    monkeypatch.setattr(updates, "OFF", tmp_path / "off")
+
+    def missing():
+        raise OSError("404")
+    assert updates.sponsor_page(missing, now=1) is None
+    monkeypatch.setattr(updates, "SPONSOR_CACHE", tmp_path / "s2.json")
+    text = "# How to support Buff\ngithub: [BreakingBald101]  # GitHub Sponsors\n"
+    assert updates.sponsor_page(lambda: text, now=1) == "https://github.com/sponsors/BreakingBald101"
