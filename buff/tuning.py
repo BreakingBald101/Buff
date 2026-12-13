@@ -95,6 +95,9 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+MENU_POSITIONS = ("right", "left", "center")
+MENU_SIZES = {"small": 0.85, "normal": 1.0, "large": 1.25}
+MENU_PAGES = ("main", "sound", "sticks", "controller")
 MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
 
 DEFAULT_TEXT = """\
@@ -162,6 +165,16 @@ button = "none"
 history_button = "none"  # a button that shows the buttons you press over the game (for practising combos)
 popups = true        # show battery, profile and connection news over the game
 menu_light = true    # the controller's light turns amber while the quick menu is open
+position = "right"   # where the quick menu shows: "right", "left" or "center"
+size = "normal"      # "small", "normal" or "large"
+opacity = 0.94       # how solid its background is: 0.5 (see-through) to 1 (solid)
+accent = "#4c9aff"   # its highlight colour
+close_after = 30     # seconds without a press before it closes by itself (0 = never)
+hidden = []          # rows left out of the quick menu
+order_main = []      # the rows of each page in your order ([] = Buff's order)
+order_sound = []
+order_sticks = []
+order_controller = []
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -298,6 +311,13 @@ class Config:
     history_button: str = "none"
     popups: bool = True
     menu_light: bool = True
+    menu_position: str = "right"
+    menu_size: str = "normal"
+    menu_opacity: float = 0.94
+    menu_accent: str = "#4c9aff"
+    menu_close: int = 30
+    menu_hidden: list = field(default_factory=list)
+    menu_order: dict = field(default_factory=dict)
     volume: int = -1
     mic_level: int = -1
     switch_audio: bool = False
@@ -422,6 +442,19 @@ def load(path: Path = CONFIG_PATH) -> Config:
     for key in ("popups", "menu_light"):
         v = raw.get("quick_menu", {}).get(key, True)
         setattr(c, key, v if isinstance(v, bool) else True)
+    qm = raw.get("quick_menu", {})
+    if qm.get("position") in MENU_POSITIONS:
+        c.menu_position = qm["position"]
+    if qm.get("size") in MENU_SIZES:
+        c.menu_size = qm["size"]
+    c.menu_opacity = _num(qm, "opacity", 0.94, 0.5, 1.0, c.problems)
+    if isinstance(qm.get("accent"), str) and parse_colour(qm["accent"]) is not None:
+        c.menu_accent = qm["accent"].lower()
+    c.menu_close = int(_num(qm, "close_after", 30, 0, 600, c.problems))
+    names = lambda v: [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+    c.menu_hidden = names(qm.get("hidden"))
+    c.menu_order = {page: names(qm.get("order_" + page)) for page in MENU_PAGES
+                    if names(qm.get("order_" + page))}
     au = raw.get("audio", {})
     v = au.get("voice", "off")
     if v in VOICES:
@@ -727,6 +760,14 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[quick_menu]", "history_button", f'"{c.history_button}"')
     for key in ("popups", "menu_light"):
         text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
+    text = _swap(text, "[quick_menu]", "position", f'"{c.menu_position}"')
+    text = _swap(text, "[quick_menu]", "size", f'"{c.menu_size}"')
+    text = _swap(text, "[quick_menu]", "opacity", f"{c.menu_opacity:g}")
+    text = _swap(text, "[quick_menu]", "accent", f'"{c.menu_accent}"')
+    text = _swap(text, "[quick_menu]", "close_after", str(c.menu_close))
+    text = _swap(text, "[quick_menu]", "hidden", _list(c.menu_hidden))
+    for page in MENU_PAGES:
+        text = _swap(text, "[quick_menu]", "order_" + page, _list(c.menu_order.get(page, [])))
     text = _swap(text, "[audio]", "voice", f'"{c.voice}"')
     text = _swap(text, "[audio]", "voice_pitch", f"{c.voice_pitch:g}")
     text = _swap(text, "[audio]", "volume", str(c.volume))
@@ -763,6 +804,24 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     return path
 
 
+def _comment_at(line: str) -> int:
+    """Where a line's comment starts: the first # outside quotes; -1 if none."""
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#":
+            return i
+    return -1
+
+
+def _list(items: list) -> str:
+    return "[" + ", ".join(f'"{x}"' for x in items) + "]"
+
+
 def _swap(text: str, section: str, key: str, value: str) -> str:
     head, _, body = text.partition(section)
     lines = body.split("\n")
@@ -771,7 +830,8 @@ def _swap(text: str, section: str, key: str, value: str) -> str:
         if i and line.startswith("["):
             break
         if line.startswith(key + " ="):
-            comment = line[line.index("#"):] if "#" in line else ""
+            at = _comment_at(line)
+            comment = line[at:] if at >= 0 else ""
             new = f"{key} = {value}"
             lines[i] = f"{new:<20} {comment}".rstrip() if comment else new
             return head + section + "\n".join(lines)

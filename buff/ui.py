@@ -619,8 +619,8 @@ def quick_menu_box() -> QGroupBox:
     combo.currentIndexChanged.connect(picked)
     text = QLabel("Press this button in a game to open a menu over it. It has nearly "
                   "everything: settings in use, starter setups, volume and mic, sound, stick "
-                  "and trigger presets and sliders, what each extra button does, rumble, "
-                  "sniper speed and light, and making a profile for the game you're in. While "
+                  "and trigger presets and sliders with sniper speed, what each extra button "
+                  "does with rumble and light, and making a profile for the game you're in. While "
                   "it's open the game doesn't see the controller; the d-pad chooses and "
                   "changes, A opens or uses, B goes back and closes. The button does only this, "
                   "in every game. (G5 also switches the controller's eco mode.)")
@@ -672,8 +672,199 @@ def quick_menu_box() -> QGroupBox:
     switch("popups", "Show news over the game: low battery, settings switching, "
            "controller connected", "Short messages at the bottom of the screen, and a small "
            "battery mark in the corner at 15% or less until it's charging.")
+
+    def setting(attr: str, value) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        setattr(c, attr, value)
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+            note.setText("Saved. It shows next time you open the menu.")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+    look = tuning.load(tuning.CONFIG_PATH)
+
+    def choice(attr: str, label: str, hint: str, items: list[tuple[str, object]]) -> QComboBox:
+        combo = QComboBox()
+        for text, value in items:
+            combo.addItem(text, value)
+        at = combo.findData(getattr(look, attr))
+        if at < 0:
+            combo.addItem("Your own", getattr(look, attr))
+            at = combo.count() - 1
+        combo.setCurrentIndex(at)
+        combo.currentIndexChanged.connect(lambda _i: setting(attr, combo.currentData()))
+        f.addRow(explain(label, hint), combo)
+        return combo
+    choice("menu_position", "Where it shows", "Which side of the screen the menu sits on, "
+           "on the monitor with your game.",
+           [("Right", "right"), ("Left", "left"), ("Top middle", "center")])
+    choice("menu_size", "Size", "Bigger is easier to read from the couch.",
+           [("Small", "small"), ("Normal", "normal"), ("Large", "large")])
+    choice("menu_close", "Close by itself after", "How long the menu waits for a press "
+           "before closing, so it's never left over the game.",
+           [("15 seconds", 15), ("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120),
+            ("Never", 0)])
+
+    solid = QSlider(Qt.Orientation.Horizontal)
+    solid.setRange(50, 100)
+    solid.setValue(round(look.menu_opacity * 100))
+    solid.sliderReleased.connect(lambda: setting("menu_opacity", solid.value() / 100))
+    f.addRow(explain("Background", "Left: see the game through the menu. Right: solid."), solid)
+
+    accents = [("Blue", "#4c9aff"), ("Purple", "#a970ff"), ("Pink", "#ff5fa2"),
+               ("Red", "#ff5555"), ("Orange", "#ff9a3c"), ("Yellow", "#f5d442"),
+               ("Green", "#4cd97b"), ("Teal", "#36cfc9"), ("White", "#f0f2f5")]
+    accent = QComboBox()
+    for name, hexa in accents:
+        accent.addItem(colour_swatch(hexa), name, hexa)
+    accent.addItem("Pick a colour…", "pick")
+    at = accent.findData(look.menu_accent)
+    if at < 0:
+        accent.insertItem(0, colour_swatch(look.menu_accent), "Your own", look.menu_accent)
+        at = 0
+    accent.setCurrentIndex(at)
+
+    def accent_picked(_i: int) -> None:
+        value = accent.currentData()
+        if value == "pick":
+            c = QColorDialog.getColor(QColor(tuning.load(tuning.CONFIG_PATH).menu_accent),
+                                      box, "Quick menu colour")
+            if not c.isValid():
+                return
+            value = c.name()
+            accent.blockSignals(True)
+            accent.insertItem(0, colour_swatch(value), "Your own", value)
+            accent.setCurrentIndex(0)
+            accent.blockSignals(False)
+        setting("menu_accent", value)
+    accent.currentIndexChanged.connect(accent_picked)
+    f.addRow(explain("Highlight colour", "The colour of the chosen row, switches and bars, "
+                     "and of the pop-ups."), accent)
+
+    arrange = QPushButton("Arrange the menu…")
+    arrange.setToolTip("Put the rows of each page in your own order, and hide the ones you "
+                       "don't use.")
+    arrange.clicked.connect(lambda: MenuLayoutDialog(box).exec())
+    f.addRow(arrange)
     f.addRow(note)
     return box
+
+
+def colour_swatch(hexa: str) -> QIcon:
+    from PySide6.QtGui import QPixmap
+    pix = QPixmap(14, 14)
+    pix.fill(QColor(hexa))
+    return QIcon(pix)
+
+
+class MenuLayoutDialog(QDialog):
+    """Each quick menu page's rows: drag them (or use Up and Down) into order, and untick
+    the ones to hide."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from buff import quickmenu
+        self.qm = quickmenu
+        self.setWindowTitle("Arrange the quick menu")
+        self.resize(420, 520)
+        c = tuning.load(tuning.CONFIG_PATH)
+        self.order = {page: list(v) for page, v in c.menu_order.items()}
+        self.hidden = set(c.menu_hidden)
+        lay = QVBoxLayout(self)
+        self.page = QComboBox()
+        titles = {"main": "First page", "sound": "Sound",
+                  "sticks": "Sticks and triggers", "controller": "Buttons, rumble and light"}
+        for page in tuning.MENU_PAGES:
+            self.page.addItem(titles[page], page)
+        lay.addWidget(self.page)
+        hint = QLabel("Drag rows, or select one and use Up and Down. Untick a row to hide it.")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.list = QListWidget()
+        self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        up, down, reset = QPushButton("Up"), QPushButton("Down"), QPushButton("Buff's order")
+        up.clicked.connect(lambda: self.move(-1))
+        down.clicked.connect(lambda: self.move(1))
+        reset.clicked.connect(self.reset)
+        for b in (up, down, reset):
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.warn = QLabel()
+        lay.addWidget(self.warn)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+        self.shown_page = None
+        self.page.currentIndexChanged.connect(lambda _i: self.show_page())
+        self.show_page()
+
+    def take(self) -> None:
+        """Remember the page on show before leaving it."""
+        if self.shown_page is None:
+            return
+        rows = [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
+        self.order[self.shown_page] = rows
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            r = item.data(Qt.ItemDataRole.UserRole)
+            if item.checkState() == Qt.CheckState.Checked:
+                self.hidden.discard(r)
+            else:
+                self.hidden.add(r)
+
+    def show_page(self) -> None:
+        self.take()
+        page = self.page.currentData()
+        self.shown_page = page
+        self.list.clear()
+        everything = self.qm.page_rows(page, self.order, [])
+        for r in everything:
+            if r == "back":
+                continue
+            item = QListWidgetItem(self.qm.row_label(r))
+            item.setData(Qt.ItemDataRole.UserRole, r)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked if r in self.hidden
+                               else Qt.CheckState.Checked)
+            self.list.addItem(item)
+
+    def move(self, d: int) -> None:
+        i = self.list.currentRow()
+        j = i + d
+        if i < 0 or not 0 <= j < self.list.count():
+            return
+        item = self.list.takeItem(i)
+        self.list.insertItem(j, item)
+        self.list.setCurrentRow(j)
+
+    def reset(self) -> None:
+        page = self.page.currentData()
+        self.order.pop(page, None)
+        for r in self.qm.PAGES[page]:
+            self.hidden.discard(r)
+        self.shown_page = None
+        self.show_page()
+
+    def save(self) -> None:
+        self.take()
+        for page in tuning.MENU_PAGES:
+            if not [r for r in self.qm.PAGES[page] if r != "back" and r not in self.hidden]:
+                self.warn.setText("Each page needs at least one row showing.")
+                return
+        c = tuning.load(tuning.CONFIG_PATH)
+        c.menu_order = {page: rows for page, rows in self.order.items()
+                        if rows and rows != [r for r in self.qm.PAGES[page] if r != "back"]}
+        c.menu_hidden = sorted(self.hidden)
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+        except OSError as e:
+            self.warn.setText(f"Couldn't save it: {e}")
+            return
+        self.accept()
 
 
 def headset_volume_box() -> QGroupBox:

@@ -56,7 +56,7 @@ def test_menu_rows_change_settings(monkeypatch):
     assert cfg.surround and m.value("surround") == "On"
     m.press("b")  # back to the first page, on the section it came from
     assert m.page == "main" and m.ROWS[m.row] == "go:sound"
-    _open(m, "more")
+    _open(m, "controller")
     m.row = m.ROWS.index("rumble")
     m.press("left")
     assert cfg.rumble == 0.75
@@ -79,7 +79,7 @@ def test_menu_presets_apply_only_on_a(monkeypatch):
     m.press("right")
     assert round(cfg.r_curve, 2) == 1.7 and cfg.curve == 1.0
     m.press("b")
-    _open(m, "buttons")
+    _open(m, "controller")
     m.row = m.ROWS.index("btn:G2")
     m.press("right")
     assert cfg.buttons["G2"] == "A" and m.value("btn:G2") == "A"
@@ -109,7 +109,7 @@ def test_menu_saves_only_when_changed(monkeypatch):
     monkeypatch.setattr(quickmenu, "save_settings", lambda c, p: saved.append(p))
     m.save_now()
     assert saved == []
-    _open(m, "more")
+    _open(m, "controller")
     m.row = m.ROWS.index("light")
     m.press("left")
     m.save_now()
@@ -200,3 +200,31 @@ def test_menu_voice_changer_and_restart(monkeypatch):
     assert not restarted and "again" in m.message
     m.press("a")
     assert restarted == [1]
+
+
+def test_menu_layout_order_and_hidden_rows():
+    order = {"main": ["restart", "volume"], "sticks": ["sniper", "deadzone"]}
+    rows = quickmenu.page_rows("main", order, ["changer", "go:sound"])
+    assert rows.index("restart") < rows.index("volume")  # the user's order
+    assert "changer" not in rows and "go:sound" not in rows
+    assert set(rows) | {"changer", "go:sound"} == set(quickmenu.PAGES["main"])  # nothing lost
+    sticks = quickmenu.page_rows("sticks", order, [])
+    assert sticks[0] == "back" and sticks.index("sniper") < sticks.index("deadzone")
+    assert quickmenu.page_rows("sound", {}, list(quickmenu.PAGES["sound"])) \
+        == quickmenu.PAGES["sound"]  # all hidden: shown as usual, not empty
+    assert quickmenu.page_rows("main", {"main": ["nonsense"]}, []) == quickmenu.PAGES["main"]
+
+
+def test_menu_layout_saved(tmp_path):
+    path = tmp_path / "c.toml"
+    c = tuning.Config(menu_position="left", menu_size="large", menu_opacity=0.7,
+                      menu_accent="#ff8800", menu_close=0, menu_hidden=["restart"],
+                      menu_order={"main": ["volume", "profile"]})
+    tuning.save(c, path)
+    back = tuning.load(path)
+    assert (back.menu_position, back.menu_size, back.menu_opacity, back.menu_accent,
+            back.menu_close) == ("left", "large", 0.7, "#ff8800", 0)
+    assert back.menu_hidden == ["restart"] and back.menu_order == {"main": ["volume", "profile"]}
+    tuning.save(back, path)  # a colour value isn't mistaken for a comment
+    assert tuning.load(path).menu_accent == "#ff8800"
+    assert path.read_text().count('accent = "#ff8800"') == 1

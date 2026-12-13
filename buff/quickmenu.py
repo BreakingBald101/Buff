@@ -69,17 +69,17 @@ def eq_name(cfg: tuning.Config) -> str:
 
 PAGES = {
     "main": ("profile", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
-             "go:buttons", "go:more", "make_profile", "restart"),
+             "go:controller", "make_profile", "restart"),
     "sound": ("back", "mic_level", "noise", "changer", "pitch", "eq", "surround", "night",
               "voice"),
     "sticks": ("back", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
-               "trigger_preset", "t_start", "t_end", "hair"),
-    "buttons": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
-                                            if b != "PROFILE")),
-    "more": ("back", "rumble_preset", "rumble", "heavy", "light_motor", "sniper", "light"),
+               "sniper", "trigger_preset", "t_start", "t_end", "hair"),
+    "controller": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
+                                               if b != "PROFILE"),
+                   "rumble_preset", "rumble", "heavy", "light_motor", "light"),
 }
 PAGE_TITLES = {"main": "", "sound": "Sound", "sticks": "Sticks and triggers",
-               "buttons": "Buttons", "more": "Rumble, sniper and light"}
+               "controller": "Buttons, rumble and light"}
 BUTTON_NAMES = {"PADDLE_L1": "Paddle P1", "PADDLE_L2": "Paddle P2", "PADDLE_R1": "Paddle P3",
                 "PADDLE_R2": "Paddle P4", "SAX_L": "Side button S1", "SAX_R": "Side button S2"}
 # Choices that take effect on A, not while scrolling through them
@@ -105,7 +105,7 @@ SLIDERS = {
 }
 NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
          "starter": "Starter setup", "go:sound": "Sound", "go:sticks": "Sticks and triggers",
-         "go:buttons": "Buttons", "go:more": "Rumble, sniper and light",
+         "go:controller": "Buttons, rumble and light",
          "make_profile": "Profile for this game", "back": "Back",
          "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
          "surround": "Virtual surround", "night": "Night mode", "voice": "Hear your own voice",
@@ -132,6 +132,30 @@ def target_name(target: str) -> str:
     return target
 
 
+def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
+    """A page's rows in the user's order, without the hidden ones. Rows Buff adds later
+    go in their usual place; Back stays first; a page never ends up empty."""
+    default = PAGES[page]
+    saved = [r for r in order.get(page, []) if r in default and r != "back"]
+    rows = list(saved)
+    for i, r in enumerate(default):  # new or unsaved rows: after the row before them
+        if r in rows or r == "back":
+            continue
+        before = [d for d in default[:i] if d in rows]
+        rows.insert(rows.index(before[-1]) + 1 if before else 0, r)
+    shown = [r for r in rows if r not in hidden]
+    if not shown:
+        shown = [r for r in default if r != "back"]
+    return (("back",) if "back" in default else ()) + tuple(shown)
+
+
+def row_label(row: str) -> str:
+    """A row's name for the app's layout editor."""
+    if row.startswith("btn:"):
+        return BUTTON_NAMES.get(row[4:], row[4:])
+    return NAMES.get(row, row)
+
+
 class Menu:
     """The pages of the quick menu and what left, right, A and B do on each. Kept free of
     Qt so it can be tested; the overlay draws it."""
@@ -143,6 +167,7 @@ class Menu:
         self.note: dict = {}
         self.path = tuning.CONFIG_PATH
         self.cfg = tuning.Config()
+        self.look = tuning.Config()
         self.sound: dict = {}
         self.picks: dict[str, int] = {}  # where each preset row is pointing
         self.dirty = False  # settings changed and not yet saved
@@ -153,12 +178,15 @@ class Menu:
 
     @property
     def ROWS(self) -> tuple[str, ...]:
-        return PAGES[self.page]
+        return self.rows(self.page)
+
+    def rows(self, page: str) -> tuple[str, ...]:
+        return page_rows(page, self.look.menu_order, self.look.menu_hidden)
 
     def go(self, page: str) -> None:
         came_from = self.page
         self.page, self.message = page, ""
-        rows = PAGES[page]
+        rows = self.rows(page)
         self.row = rows.index("go:" + came_from) if page == "main" and "go:" + came_from in rows \
             else (1 if page != "main" else 0)
         try:
@@ -170,6 +198,7 @@ class Menu:
         self.note = status.read()
         self.path = config_path(self.note)
         self.cfg = tuning.load(self.path)
+        self.look = tuning.load(tuning.CONFIG_PATH)  # the menu's own layout: all games
         self.read_sound()
         self.go("main")
 

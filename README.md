@@ -68,9 +68,10 @@ the **rumble motors work** in games.
 - **Button history** over the game (for practising combos), **the light as a signal** (mic muted, push to talk, recording)
 - **Quick menu** (Tools → Quick menu): pick a button, such as G1, and pressing it in a game
   opens a menu over the game without minimizing it: the settings in use, volume, mic,
-  starter setups, and sections for sound, sticks and triggers (presets and sliders),
-  what each extra button does, and rumble, sniper speed and light. It can also make a
-  profile for the game you're in. The d-pad moves, A opens or uses, B goes back and
+  starter setups, and sections for sound, sticks and triggers (presets, sliders and
+  sniper speed), and buttons, rumble and light. It can also make a profile for the game
+  you're in. Arrange its rows in your own order, hide the ones you don't use, and choose
+  where it sits, its size, highlight colour, how see-through it is and when it closes. The d-pad moves, A opens or uses, B goes back and
   closes; the game doesn't see the controller meanwhile, and the controller's light
   turns amber. On KDE, Sway and Hyprland it's a true overlay (layer shell) on the
   monitor you're playing on.

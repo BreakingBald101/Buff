@@ -618,7 +618,8 @@ class Session:
                 return True
             quickmenu.send({"menu": "nav", "button": name})
         self.nav_down = held
-        if now - self.menu_last > quickmenu.IDLE_CLOSE:
+        close_after = _global("close_after")
+        if close_after and now - self.menu_last > close_after:
             self.menu_close()
         return True
 
@@ -858,7 +859,8 @@ class Session:
 
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
 
-_MENU = {"checked": 0.0, "stamp": None, "button": "none", "popups": True, "light": True}
+_MENU = {"checked": 0.0, "stamp": None, "button": "none", "popups": True, "light": True,
+         "history": "none", "close_after": quickmenu.IDLE_CLOSE}
 
 
 def _global(key: str):
@@ -872,7 +874,7 @@ def _global(key: str):
             _MENU["stamp"] = stamp
             c = tuning.load(tuning.CONFIG_PATH)
             _MENU.update(button=c.menu_button, popups=c.popups, light=c.menu_light,
-                         history=c.history_button)
+                         history=c.history_button, close_after=c.menu_close)
     return _MENU[key]
 
 

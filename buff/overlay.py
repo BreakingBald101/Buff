@@ -104,6 +104,19 @@ def _floating(w: QWidget) -> None:
     w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
+MENU_ANCHORS = {"right": (ANCHOR_TOP | ANCHOR_RIGHT, (0, 80, 40, 0)),
+                "left": (ANCHOR_TOP | ANCHOR_LEFT, (40, 80, 0, 0)),
+                "center": (ANCHOR_TOP, (0, 80, 0, 0))}
+
+
+def set_accent(colour: str) -> None:
+    """The highlight colour for the menu and pop-ups."""
+    global ACCENT
+    c = QColor(colour)
+    if c.isValid():
+        ACCENT = c
+
+
 def _place(w: QWidget, where: str) -> None:
     if w.property("layer_shell"):
         return  # the compositor places it by its anchors
@@ -113,6 +126,10 @@ def _place(w: QWidget, where: str) -> None:
     g = screen.availableGeometry()
     if where == "right":
         w.move(g.right() - w.width() - 40, g.top() + 80)
+    elif where == "left":
+        w.move(g.left() + 40, g.top() + 80)
+    elif where == "center":
+        w.move(g.center().x() - w.width() // 2, g.top() + 80)
     elif where == "top_left":
         w.move(g.left() + 24, g.top() + 24)
     else:  # bottom middle
@@ -132,16 +149,24 @@ class Panel(QWidget):
         self.ticker = QTimer(self)  # keeps the battery, time and volume fresh
         self.ticker.timeout.connect(self.refresh)
         self.layered = False
+        self.scale = 1.0
+        self.visible_rows = 99  # how many rows fit on the screen
+        self.first = 0  # the first row shown, when a page is longer than that
 
     def open(self) -> None:
         if self.menu is None:
             self.menu = quickmenu.Menu()
         else:
             self.menu.reload()
+        look = self.menu.look
+        set_accent(look.menu_accent)
+        self.scale = quickmenu.tuning.MENU_SIZES.get(look.menu_size, 1.0)
+        self.first = 0
         self.fit()
-        if not self.layered:
-            self.layered = make_layer(self, ANCHOR_TOP | ANCHOR_RIGHT, (0, 80, 40, 0))
-        _place(self, "right")
+        anchors, margins = MENU_ANCHORS.get(look.menu_position, MENU_ANCHORS["right"])
+        # (each time, while it's hidden: the position may have changed)
+        self.layered = make_layer(self, anchors, margins)
+        _place(self, look.menu_position)
         self.show()
         self.raise_()
         self.ticker.start(3000)
@@ -150,7 +175,24 @@ class Panel(QWidget):
     def fit(self) -> None:
         """As tall as the page's rows."""
         if self.menu:
-            self.setFixedSize(WIDTH, 72 + ROW * len(self.menu.ROWS) + 70)
+            screen = QApplication.primaryScreen()
+            room = (screen.availableGeometry().height() if screen else 1080) / self.scale - 180
+            self.visible_rows = max(4, int((room - 142) // ROW))
+            h = 72 + ROW * min(len(self.menu.ROWS), self.visible_rows) + 70
+            self.setFixedSize(round(WIDTH * self.scale), round(h * self.scale))
+            self.follow()
+
+    def follow(self) -> None:
+        """Scroll a long page so the chosen row is on show."""
+        m = self.menu
+        if not m:
+            return
+        n = len(m.ROWS)
+        if m.row < self.first:
+            self.first = m.row
+        elif m.row >= self.first + self.visible_rows:
+            self.first = m.row - self.visible_rows + 1
+        self.first = max(0, min(self.first, n - self.visible_rows))
 
     def close_menu(self) -> None:
         self.save()
@@ -165,7 +207,9 @@ class Panel(QWidget):
         page = self.menu.page
         self.menu.press(button)
         if self.menu.page != page:
+            self.first = 0
             self.fit()
+        self.follow()
         if self.menu.dirty:
             self.saver.start()
         self.update()
@@ -187,10 +231,13 @@ class Panel(QWidget):
         m = self.menu
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        card = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0, QColor(30, 33, 42, 240))
-        grad.setColorAt(1, QColor(16, 18, 24, 240))
+        p.scale(self.scale, self.scale)
+        H = self.height() / self.scale  # the height at the normal size
+        card = QRectF(0, 0, WIDTH, H).adjusted(1, 1, -1, -1)
+        grad = QLinearGradient(0, 0, 0, H)
+        alpha = round(255 * m.look.menu_opacity)
+        grad.setColorAt(0, QColor(30, 33, 42, alpha))
+        grad.setColorAt(1, QColor(16, 18, 24, alpha))
         p.setBrush(grad)
         p.setPen(QPen(QColor(255, 255, 255, 28), 1))
         p.drawRoundedRect(card, 18, 18)
@@ -226,7 +273,9 @@ class Panel(QWidget):
         f.setPointSizeF(10.5)
         p.setFont(f)
         y = 72
-        for i, row in enumerate(m.ROWS):
+        rows = list(enumerate(m.ROWS))[self.first:self.first + self.visible_rows]
+        more_above, more_below = self.first > 0, self.first + self.visible_rows < len(m.ROWS)
+        for i, row in rows:
             name, value, selected = m.name(row), m.value(row), i == m.row
             r = QRectF(12, y, WIDTH - 24, ROW - 4)
             if selected:
@@ -277,24 +326,30 @@ class Panel(QWidget):
                 p.drawText(vr, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, fit(shown))
             y += ROW
 
+        if more_above or more_below:
+            p.setPen(DIM)
+            p.drawText(QRectF(WIDTH - 60, 62, 40, 12), Qt.AlignmentFlag.AlignCenter,
+                       "▲" if more_above else "")
+            p.drawText(QRectF(WIDTH - 60, y - 2, 40, 12), Qt.AlignmentFlag.AlignCenter,
+                       "▼" if more_below else "")
         # footer: a word after an action, then the buttons
         f.setPointSizeF(9)
         p.setFont(f)
-        y = self.height() - 58
+        y = H - 58
         if m.message:
             p.setPen(ACCENT)
             p.drawText(QRectF(22, y, WIDTH - 44, 22), Qt.AlignmentFlag.AlignVCenter, m.message)
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
-        p.drawLine(22, self.height() - 34, WIDTH - 22, self.height() - 34)
+        p.drawLine(22, H - 34, WIDTH - 22, H - 34)
         hints = [("✥", "move"), ("Ⓐ", "open · use"), ("Ⓑ", "back" if m.page != "main" else "close")]
         x = 22.0
         fm = QFontMetrics(f)
         for glyph, word in hints:
             p.setPen(FG)
-            p.drawText(QRectF(x, self.height() - 30, 30, 24), Qt.AlignmentFlag.AlignVCenter, glyph)
+            p.drawText(QRectF(x, H - 30, 30, 24), Qt.AlignmentFlag.AlignVCenter, glyph)
             x += fm.horizontalAdvance(glyph) + 6
             p.setPen(DIM)
-            p.drawText(QRectF(x, self.height() - 30, 160, 24), Qt.AlignmentFlag.AlignVCenter, word)
+            p.drawText(QRectF(x, H - 30, 160, 24), Qt.AlignmentFlag.AlignVCenter, word)
             x += fm.horizontalAdvance(word) + 22
         p.end()
 
@@ -512,6 +567,7 @@ class Overlay:
     """The socket the driver talks to, and the kinds of window."""
 
     def __init__(self) -> None:
+        set_accent(quickmenu.tuning.load(quickmenu.tuning.CONFIG_PATH).menu_accent)
         self.panel = Panel()
         self.popup = Popup()
         self.badge = Badge()
