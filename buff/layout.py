@@ -32,6 +32,8 @@ class Layout:
     hat: tuple[int, int] | None = (GD, hiddesc.HAT)
     hat_buttons: dict[int, str] = field(default_factory=dict)  # d-pad given as buttons
     extras: dict[int, str] = field(default_factory=dict)  # bit of the vendor field -> name
+    # bit of the vendor field that's set while nothing is plugged into the headset jack
+    headset_out_bit: int | None = None
 
 
 ENVISION_PRO_V2 = Layout(
@@ -43,6 +45,7 @@ ENVISION_PRO_V2 = Layout(
              16: "G5", 17: "PROFILE", 18: "B18", 19: "B19"},
     extras={0: "PADDLE_L1", 1: "PADDLE_L2", 2: "PADDLE_R1", 3: "PADDLE_R2",
             4: "SAX_L", 5: "SAX_R"},
+    headset_out_bit=12,  # found by plugging a headset in and out during a recording
 )
 
 # Linux's names for described controls (what the layout check records) -> the usages.
@@ -138,6 +141,21 @@ class Decoder:
         vendor = next((f for f in report.fields if f.page == VENDOR_PAGE), None)
         self.extras = ([(vendor.offset + bit, name) for bit, name in layout.extras.items()
                         if bit < vendor.size] if vendor else [])
+        hb = layout.headset_out_bit
+        self.headset_bit = vendor.offset + hb if vendor and hb is not None and hb < vendor.size else None
+
+    def headset_in(self, data: bytes) -> bool | None:
+        """Whether a headset is plugged into the controller; None if this controller
+        doesn't say, or this isn't its gamepad message."""
+        if self.headset_bit is None:
+            return None
+        if self.report_id:
+            if not data or data[0] != self.report_id or len(data) < self.length:
+                return None
+            body = int.from_bytes(data[1:], "little")
+        else:
+            body = int.from_bytes(data, "little")
+        return not body >> self.headset_bit & 1
 
     def parse(self, data: bytes) -> State | None:
         if self.report_id:

@@ -399,6 +399,7 @@ class Session:
         st = self.decoder.parse(data)
         if st is None:
             return
+        self.watch_headset(data)
         if self.soft:  # software mode: the extra buttons come on the command channel
             st.pressed |= getattr(self, "soft_pressed", set())
         if CAPTURE.active:
@@ -762,7 +763,7 @@ class Session:
             # through Buff, hear the voice as others do (filtered, changed)
             heard = micfilter.NODE if micfilter.running() else None
             audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
-            if cfg.switch_audio and first:
+            if cfg.switch_audio and first and getattr(self, "headset_plugged", None) is not False:
                 headset, mic = audio.sink(), audio.source()
                 out = eq.NODE if headset and eq.running() else headset
                 mic = micfilter.NODE if mic and micfilter.running() else mic
@@ -775,6 +776,25 @@ class Session:
                 time.sleep(3)      # as it picks the headset up: set it again after
                 audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
         audio.background(run)
+
+    def watch_headset(self, data: bytes) -> None:
+        """The controller says when a headset goes into its jack or comes out. With
+        "use the headset" on, the computer's sound follows: back to the speakers when
+        it's pulled out, to the headset again when it's plugged back in."""
+        now_in = getattr(self.decoder, "headset_in", lambda d: None)(data)
+        before = getattr(self, "headset_plugged", None)
+        if now_in is None or now_in == before:
+            return
+        self.headset_plugged = now_in
+        if before is None and now_in:
+            return  # as expected on connecting: apply_audio has it in hand
+        log.info("headset plugged in" if now_in else "headset unplugged")
+        if not self.cfg.switch_audio or getattr(self, "player_no", 1) != 1:
+            return
+        if now_in:
+            self.apply_audio()
+        else:
+            self.restore_audio()
 
     def restore_audio(self, wait: bool = False) -> None:
         """Put the previous default sound devices back, unless someone changed them."""

@@ -898,3 +898,25 @@ def test_a_pick_made_in_a_game_ends_when_it_closes(tmp_path, monkeypatch):
     status.choose(status.DEFAULT)  # picked on the desktop: stays
     driver.chosen_path("379720")
     assert status.choice() == status.DEFAULT and status.choice_game() is None
+
+
+def test_sound_follows_the_headset_jack():
+    s = _session_with(tuning.Config(switch_audio=True))
+    calls = []
+    s.apply_audio = lambda: calls.append("headset")
+    s.restore_audio = lambda wait=False: calls.append("speakers")
+    plugged = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
+    out = plugged[:15] + bytes([0x80])
+    s.watch_headset(plugged)       # connecting with it in: nothing extra to do
+    s.watch_headset(plugged)
+    s.watch_headset(out)           # pulled out: back to the speakers
+    s.watch_headset(out)
+    s.watch_headset(plugged)       # back in: the headset again
+    assert calls == ["speakers", "headset"]
+    s.cfg = tuning.Config(switch_audio=False)
+    s.watch_headset(out)
+    assert calls == ["speakers", "headset"]  # the setting is off: leave sound alone
+    s2 = _session_with(tuning.Config(switch_audio=True))
+    s2.restore_audio = lambda wait=False: calls.append("speakers")
+    s2.watch_headset(out)          # connecting with nothing plugged in
+    assert calls[-1] == "speakers" and s2.headset_plugged is False

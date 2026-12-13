@@ -95,3 +95,13 @@ def test_changed_firmware_is_left_alone():
         assert "RY" in str(e)
     else:
         raise AssertionError("should refuse")
+
+
+def test_headset_jack_bit():
+    dec = v2()
+    plugged = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
+    out = plugged[:15] + bytes([0x80])
+    assert dec.headset_in(plugged) is True
+    assert dec.headset_in(out) is False
+    assert dec.parse(out).pressed == set()  # not a button
+    assert dec.headset_in(bytes([5]) + bytes(15)) is None
