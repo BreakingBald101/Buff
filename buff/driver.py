@@ -551,7 +551,11 @@ class Session:
         b = menu_button()
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
-        if down and not getattr(self, "menu_btn_down", False):
+        if down and not getattr(self, "menu_btn_down", False) \
+                and now - getattr(self, "menu_toggled", -9.0) >= TOGGLE_GAP:
+            # (switching the light to software mode makes the controller send the same press
+            # again a moment later, on its command channel: that one is ignored)
+            self.menu_toggled = now
             log.info("quick menu button %s pressed: menu %s", b,
                      "open, closing it" if getattr(self, "menu_open", False) else "closed, opening it")
             if getattr(self, "menu_open", False):
@@ -565,8 +569,11 @@ class Session:
         b = _global("history")
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
+        now = time.monotonic()
         if down and not getattr(self, "history_btn_down", False) \
-                and getattr(self, "player_no", 1) == 1:
+                and getattr(self, "player_no", 1) == 1 \
+                and now - getattr(self, "history_toggled", -9.0) >= TOGGLE_GAP:
+            self.history_toggled = now
             self.history_on = not getattr(self, "history_on", False)
             self.history_prev = frozenset()
             if not quickmenu.send({"history": "on" if self.history_on else "off"}):
@@ -902,6 +909,9 @@ def _global(key: str):
                          history=c.history_button, close_after=c.menu_close,
                          history_rstick=c.history_right_stick)
     return _MENU[key]
+
+
+TOGGLE_GAP = 0.35  # s: a second press of an overlay's button sooner than this is the same one
 
 
 def menu_button() -> str:

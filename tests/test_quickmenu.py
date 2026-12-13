@@ -158,9 +158,12 @@ def test_menu_closes_by_itself_and_with_its_button(monkeypatch):
     s, sent, shown, press = _menu_session(monkeypatch)
     press({"G1"}, 0.0)
     press(set(), 0.1)
-    press({"G1"}, 0.2)
-    assert sent[-1] == {"menu": "close"}
+    press({"G1"}, 0.2)  # too soon: the same press seen again (software mode sends it twice)
+    assert sent[-1] == {"menu": "open"}
     press(set(), 0.3)
+    press({"G1"}, 0.5)
+    assert sent[-1] == {"menu": "close"}
+    press(set(), 0.6)
     press({"G1"}, 1.0)
     press(set(), 1.1)
     s.render(1.0 + quickmenu.IDLE_CLOSE + 1)
@@ -271,6 +274,8 @@ def test_history_button_shows_and_hides_it(monkeypatch):
     monkeypatch.setattr(driver, "_global", lambda key: "G5" if key == "history" else False)
     monkeypatch.setattr(driver.quickmenu, "send", lambda m: sent.append(m) or True)
     s = _session_with(tuning.Config())
+    clock = iter([0.0, 0.1, 0.5, 0.6])
+    monkeypatch.setattr(driver.time, "monotonic", lambda: next(clock))
     for buttons in ({"G5"}, set(), {"G5"}, set()):
         st = report.State(pressed=set(buttons))
         s.take_history_button(st)
@@ -303,7 +308,10 @@ def test_software_mode_extra_buttons_come_from_the_command_channel(monkeypatch):
         mask = sum(1 << bit for bit, n in control.SOFT_KEYS.items() if n in names)
         return bytes([control.EVENT, 0x09, control.KEYS]) + mask.to_bytes(4, "little")
     assert control.soft_keys(control.key_mask(key_msg("G1", "PADDLE_R2"))) == {"G1", "PADDLE_R2"}
+    clock = {"t": 0.0}
+    monkeypatch.setattr(driver.time, "monotonic", lambda: clock["t"])
     for msg in (key_msg("G1"), key_msg(), key_msg("G1"), key_msg()):
+        clock["t"] += 0.3
         queue.append(msg)
         s.read_keys()
     assert sent == [{"menu": "open"}, {"menu": "close"}]
