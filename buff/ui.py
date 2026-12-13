@@ -1903,6 +1903,8 @@ class SettingsPage(QWidget):
         for value, label in (("controller", "The controller's own lighting"),
                              ("colour", "One colour"),
                              ("player", "Player number (blue, red, green, yellow)"),
+                             ("rumble", "Pulse with the game's rumble"),
+                             ("battery", "Battery level (green, yellow, red)"),
                              ("off", "Off")):
             self.light_mode.addItem(label, value)
         self.light_mode.currentIndexChanged.connect(lambda _i: self.show_light())
@@ -1931,8 +1933,9 @@ class SettingsPage(QWidget):
 
     def show_light(self) -> None:
         own = self.light_mode.currentData() == "controller"
-        self.colour_button.setEnabled(self.light_mode.currentData() == "colour")
-        self.light_bright.setEnabled(self.light_mode.currentData() in ("colour", "player"))
+        self.colour_button.setEnabled(self.light_mode.currentData() in ("colour", "rumble"))
+        self.light_bright.setEnabled(self.light_mode.currentData() in ("colour", "player", "rumble",
+                                                                        "battery"))
         self.colour_button.setText(self.light_colour.upper())
         self.colour_button.setStyleSheet(
             "" if own else f"background: {self.light_colour}; color: #111; font-weight: bold;")

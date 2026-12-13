@@ -121,7 +121,7 @@ light = 1.0          # 0-2: the small, fast motor on top of strength (buzzes, en
 
 [lights]
 # The light along the G-key strip.
-mode = "controller"  # "controller" (its own lighting), "colour", or "off"
+mode = "controller"  # "controller" (its own lighting), "colour", "player", "rumble" (pulses with the game's rumble), "battery" (green to red), or "off"
 colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
@@ -578,7 +578,7 @@ def sticks(lx: int, ly: int, rx: int, ry: int, pressed: set[str],
     return lx, ly, rx, ry
 
 
-LIGHT_MODES = ("controller", "colour", "player", "off")
+LIGHT_MODES = ("controller", "colour", "player", "rumble", "battery", "off")
 PLAYER_COLOURS = ((79, 195, 247), (235, 87, 87), (111, 207, 116), (242, 201, 76))  # 1-4
 
 
@@ -612,9 +612,25 @@ def keyboard_use(c: Config) -> list[str]:
 DIM = 0.15  # how bright a dimmed light is, as a share of its set brightness
 
 
-def light_rgb(c: Config, player: int = 1, dim: bool = False) -> tuple[int, int, int] | None:
+def light_rgb(c: Config, player: int = 1, dim: bool = False,
+              react: float = 0.0, battery: int | None = None) -> tuple[int, int, int] | None:
     """The colour to show, or None to leave the controller's own lighting alone. dim: the
-    battery-saving glow (idle or low battery)."""
+    battery-saving glow (idle or low battery). react: how hard the game is rumbling (0-1),
+    for the "rumble" mode: a low glow of the colour that flares up, towards white, with it."""
+    if c.light_mode == "battery":
+        level = 50 if battery is None else max(0, min(100, battery))
+        if level >= 50:  # green to yellow
+            r, g, b = round(255 * (100 - level) / 50), 220, 40
+        else:  # yellow to red
+            r, g, b = 255, round(220 * max(0, level - 10) / 40), 40
+        k = c.light_brightness * (DIM if dim else 1.0)
+        return round(r * k), round(g * k), round(b * k)
+    if c.light_mode == "rumble":
+        r, g, b = parse_colour(c.light_colour) or (79, 195, 247)
+        react = max(0.0, min(1.0, react))
+        k = c.light_brightness * (0.15 + 0.85 * react) * (DIM if dim and react == 0 else 1.0)
+        white = max(0.0, react - 0.6) / 0.4 * 0.6  # the hardest hits go towards white
+        return tuple(round((x + (255 - x) * white) * k) for x in (r, g, b))
     if c.light_mode == "controller":
         return None
     if c.light_mode == "off":

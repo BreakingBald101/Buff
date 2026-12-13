@@ -267,6 +267,8 @@ class Session:
             return False
         changed = (level, charge) != (self.battery, self.charge)
         self.battery, self.charge = level, charge
+        if changed and self.cfg.light_mode == "battery":
+            self.apply_lights()
         if getattr(self, "player_no", 1) == 1:  # one controller's drain is learned
             if not hasattr(self, "drain"):
                 self.drain = battery.Drain()
@@ -318,7 +320,9 @@ class Session:
     def apply_lights(self) -> None:
         """Show the settings' light colour (software mode), or give the controller its own
         lighting back (hardware mode). Never raises."""
-        want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no, self.dimmed)
+        want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no, self.dimmed,
+                                                           getattr(self, "react", 0.0),
+                                                           getattr(self, "battery", None))
         if getattr(self, "menu_open", False) and _global("light"):
             want = MENU_LIGHT  # inputs are going to the menu, not the game
         if not self.commands:
@@ -731,12 +735,28 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't flash the light: %s", e)
 
+    def react_light(self, level: tuple[int, int], now: float) -> None:
+        """The "rumble" light: flares with the motors and fades after, at most 25 times a
+        second, and only when the change is big enough to see."""
+        hit = max(level[0], level[1] * 0.7) / 255
+        react = max(hit, getattr(self, "react", 0.0) * 0.82)  # a quick fade, not a cut
+        if react < 0.02:
+            react = 0.0
+        if now - getattr(self, "react_at", 0.0) < 0.04:
+            return
+        before = getattr(self, "react", 0.0)
+        if abs(react - before) >= 0.04 or (react == 0 and before):
+            self.react, self.react_at = react, now
+            self.apply_lights()
+
     def rumble(self, level: tuple[int, int]) -> None:
         now = time.monotonic()
         if now < getattr(self, "finding_until", 0.0):  # pulses, to be heard under a cushion
             level = (255, 255) if int(now / 0.25) % 2 == 0 else (0, 0)
         elif now < self.buzz_until:  # a short buzz confirms a shortcut
             level = (max(level[0], 150), max(level[1], 150))
+        if self.cfg.light_mode == "rumble":
+            self.react_light(level, now)
         if self.motors:
             try:
                 self.motors.set(*level)

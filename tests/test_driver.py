@@ -815,3 +815,12 @@ def test_player_view_records_into_the_first_empty_macro(monkeypatch, tmp_path):
         s.record_step(report.State(pressed=set(held)), t)
     s.record_toggle(2.0)
     assert saved["2"] == "A 100, wait 200, B 60"
+
+
+def test_reactive_and_battery_lights():
+    c = tuning.Config(light_mode="rumble", light_colour="#ff0000", light_brightness=1.0)
+    calm, hit = tuning.light_rgb(c, react=0.0), tuning.light_rgb(c, react=1.0)
+    assert calm[0] < 60 and hit[0] == 255 and hit[1] > 0  # a glow, then a flare towards white
+    b = tuning.Config(light_mode="battery", light_brightness=1.0)
+    full, half, low = (tuning.light_rgb(b, battery=v) for v in (100, 50, 8))
+    assert full[1] > full[0] and half[0] == 255 and half[1] == 220 and low == (255, 0, 40)
