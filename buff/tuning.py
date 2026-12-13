@@ -113,6 +113,8 @@ dim_low_battery = true  # dim the light when the battery is low (20% or less, no
 switch_to_headset = false  # true = headset and mic become the computer's default while the controller is on
 sidetone = -1        # hear your own voice: -1 = leave it as it is; 0 = off; 1-100 = on, this loud
 sidetone_via = "controller"  # "controller" (its own, no delay) or "buff" (louder, for quiet mics)
+eq = false           # true = the headset's sound goes through Buff's equalizer
+eq_bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # dB, -12 to 12: 31, 62, 125, 250, 500 Hz, 1, 2, 4, 8, 16 kHz
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -247,6 +249,8 @@ class Config:
     switch_audio: bool = False
     sidetone: int = -1
     sidetone_via: str = "controller"
+    eq: bool = False
+    eq_bands: list = field(default_factory=lambda: [0.0] * 10)
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -352,6 +356,14 @@ def load(path: Path = CONFIG_PATH) -> Config:
     sw = au.get("switch_to_headset", False)
     c.switch_audio = sw if isinstance(sw, bool) else False
     c.sidetone = int(_num(au, "sidetone", -1, -1, 100, c.problems))
+    on = au.get("eq", False)
+    c.eq = on if isinstance(on, bool) else False
+    bands = au.get("eq_bands", [0] * 10)
+    if isinstance(bands, list) and len(bands) == 10 and all(
+            isinstance(b, (int, float)) and not isinstance(b, bool) and -12 <= b <= 12 for b in bands):
+        c.eq_bands = [float(b) for b in bands]
+    else:
+        c.problems.append("[audio] eq_bands: needs 10 numbers from -12 to 12")
     via = au.get("sidetone_via", "controller")
     if via in ("controller", "buff"):
         c.sidetone_via = via
@@ -593,6 +605,9 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")
     text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
     text = _swap(text, "[audio]", "sidetone_via", f'"{c.sidetone_via}"')
+    text = _swap(text, "[audio]", "eq", "true" if c.eq else "false")
+    text = _swap(text, "[audio]", "eq_bands",
+                 "[" + ", ".join(f"{b:g}" for b in c.eq_bands) + "]")
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
         text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')

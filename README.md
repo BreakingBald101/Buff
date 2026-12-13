@@ -65,6 +65,10 @@ the **rumble motors work** in games.
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); use the headset and its mic as the computer's default while the
   controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
+- **Headset equalizer** (Settings → Equalizer): 10 bands from 31 Hz to 16 kHz, with presets
+  (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost). It uses
+  PipeWire's own filter-chain, so there's nothing extra to install; sliders change the sound
+  live, and boosts are balanced so they don't distort.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
   light strip can show the player number. A cable plugged in while the controller's

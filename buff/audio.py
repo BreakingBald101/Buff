@@ -154,11 +154,35 @@ def set_sidetone(percent: int) -> bool:
     return done
 
 
+def move_streams(from_sink: str | None, to_sink: str | None) -> int:
+    """Move what's playing on one sound device to another (not Buff's own streams).
+    Returns how many moved."""
+    if not (from_sink and to_sink):
+        return 0
+    import json
+    try:
+        sinks = json.loads(_run("pactl", "-f", "json", "list", "sinks", "short") or "[]")
+        inputs = json.loads(_run("pactl", "-f", "json", "list", "sink-inputs") or "[]")
+    except ValueError:
+        return 0
+    index = next((s["index"] for s in sinks if s.get("name") == from_sink), None)
+    moved = 0
+    for i in inputs:
+        props = i.get("properties") or {}
+        if i.get("sink") != index or props.get("media.name") in OWN_STREAMS \
+                or str(props.get("node.name", "")).startswith("buff_"):
+            continue
+        if _run("pactl", "move-sink-input", str(i["index"]), to_sink) is not None:
+            moved += 1
+    return moved
+
+
 # ---- sidetone through Buff ----------------------------------------------------------
 # For mics too quiet for the controller's own sidetone: PipeWire loops the mic (after
 # any boost) back into the headset. Clearer, at the cost of about 30 ms of delay.
 
 SOFT = "buff-sidetone"
+OWN_STREAMS = {SOFT, "Buff headset EQ"}  # never moved between devices
 
 
 def soft_sidetone_ids(text: str | None = None) -> list[str]:

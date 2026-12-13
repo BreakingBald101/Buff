@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import audio, control, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, control, eq, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -523,18 +523,22 @@ class Session:
         cfg, first = self.cfg, getattr(self, "player_no", 1) == 1
         def run() -> None:
             audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
-            if cfg.switch_audio and first and not getattr(self, "audio_before", None):
-                out, mic = audio.sink(), audio.source()
+            if first:
+                apply_eq(cfg)
+            if cfg.switch_audio and first:
+                headset, mic = audio.sink(), audio.source()
+                out = eq.NODE if cfg.eq and headset and eq.running() else headset
                 if out or mic:
-                    self.audio_before = audio.defaults()
+                    if not getattr(self, "audio_before", None):
+                        self.audio_before = audio.defaults()
+                        log.info("headset and mic are now the default sound devices")
                     audio.set_defaults(out, mic)
-                    log.info("headset and mic are now the default sound devices")
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 time.sleep(3)      # as it picks the headset up: set it again after
                 audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
         audio.background(run)
 
-    def restore_audio(self) -> None:
+    def restore_audio(self, wait: bool = False) -> None:
         """Put the previous default sound devices back, unless someone changed them."""
         before = getattr(self, "audio_before", None)
         if not before:
@@ -542,10 +546,11 @@ class Session:
         self.audio_before = None
         def run() -> None:
             now_out, now_mic = audio.defaults()
-            audio.set_defaults(before[0] if now_out and now_out.startswith(audio.SINK_PREFIX) else None,
+            ours = now_out and (now_out.startswith(audio.SINK_PREFIX) or now_out == eq.NODE)
+            audio.set_defaults(before[0] if ours else None,
                                before[1] if now_mic and now_mic.startswith(audio.SOURCE_PREFIX) else None)
             log.info("default sound devices put back")
-        audio.background(run)
+        run() if wait else audio.background(run)
 
     def say(self, message: str) -> None:
         log.info(message)
@@ -578,9 +583,13 @@ class Session:
                 self.motors = None
 
     def close(self) -> None:
-        self.restore_audio()
         if getattr(self, "player_no", 1) == 1:
+            self.restore_audio(wait=True)
             audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
+            if eq.running():
+                eq.stop()
+        else:
+            self.restore_audio()
         self.pad.neutral()
         if self.desktop:
             self.desktop.mouse.release()
@@ -605,6 +614,31 @@ class Session:
             os.close(self.fd)
         except OSError:
             pass
+
+
+def apply_eq(cfg: tuning.Config) -> None:
+    """Start, update or stop the headset equalizer to match the settings, moving what's
+    playing on the headset through it (or back)."""
+    headset = audio.sink()
+    if cfg.eq and headset:
+        if eq.running() and eq.node_id() is not None:
+            eq.set_live(cfg.eq_bands)
+        else:
+            eq.start(cfg.eq_bands, headset)
+            for _ in range(20):
+                if eq.node_id() is not None:
+                    break
+                time.sleep(0.15)
+            log.info("headset equalizer on")
+        audio.move_streams(headset, eq.NODE)
+        if audio.defaults()[0] == headset:
+            audio.set_defaults(eq.NODE, None)
+    elif eq.running():
+        if audio.defaults()[0] == eq.NODE:
+            audio.set_defaults(headset, None)
+        audio.move_streams(eq.NODE, headset)
+        eq.stop()
+        log.info("headset equalizer off")
 
 
 def main() -> int:

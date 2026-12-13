@@ -924,6 +924,7 @@ class SettingsPage(QWidget):
             ("Lights", [self.lights_box()]),
             ("Sleep", [self.sleep_box()]),
             ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
+            ("Equalizer", [self.eq_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ("Keyboard and mouse games", [self.kbm_box()]),
             ("Desktop mode", [self.desktop_box()]),
@@ -1140,6 +1141,76 @@ class SettingsPage(QWidget):
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
+
+    def eq_box(self) -> QGroupBox:
+        from buff import eq
+        box = QGroupBox("Headset equalizer")
+        col = QVBoxLayout(box)
+        self.eq_on = QCheckBox("Use the equalizer for the headset")
+        col.addWidget(self.eq_on)
+        intro = theme.muted(QLabel(
+            "Shapes the sound in the headphones plugged into the controller: drag a band up "
+            "to make it louder, down to make it quieter. Low notes are on the left, high on "
+            "the right. While it's on, sliders change the sound straight away; press Save to "
+            "keep them. Switching it on or off takes effect when you press Save."))
+        intro.setWordWrap(True)
+        col.addWidget(intro)
+        presets = QGridLayout()
+        presets.addWidget(QLabel("Presets:"), 0, 0)
+        for k, name in enumerate(eq.PRESETS):
+            b = QPushButton(name)
+            b.clicked.connect(lambda _c=False, n=name: self.eq_preset(n))
+            presets.addWidget(b, k // 4, 1 + k % 4)
+        presets.setColumnStretch(5, 1)
+        col.addLayout(presets)
+        grid = QGridLayout()
+        self.eq_sliders: list[QSlider] = []
+        self.eq_values: list[QLabel] = []
+        for i, label in enumerate(eq.LABELS):
+            v = QLabel("0 dB")
+            v.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            sl = QSlider(Qt.Orientation.Vertical)
+            sl.setRange(-24, 24)  # half-dB steps
+            sl.setMinimumHeight(160)
+            sl.setToolTip(f"{label}Hz")
+            sl.valueChanged.connect(lambda val, lab=v: lab.setText(f"{val / 2:+g} dB" if val else "0 dB"))
+            sl.valueChanged.connect(lambda _v: self.eq_timer.start())
+            name = QLabel(label)
+            name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            grid.addWidget(v, 0, i)
+            grid.addWidget(sl, 1, i, Qt.AlignmentFlag.AlignHCenter)
+            grid.addWidget(name, 2, i)
+            self.eq_sliders.append(sl)
+            self.eq_values.append(v)
+        for i in range(len(eq.LABELS)):
+            grid.setColumnMinimumWidth(i, 44)
+        row = QHBoxLayout()
+        row.addLayout(grid)
+        row.addStretch(1)
+        col.addLayout(row)
+        hint = theme.muted(QLabel("Hz: 31 is deep rumble, 125-250 is bass, 1k-4k is "
+                                  "voices and footsteps, 8k-16k is sparkle and hiss."))
+        hint.setWordWrap(True)
+        col.addWidget(hint)
+        self.eq_timer = QTimer(self)
+        self.eq_timer.setSingleShot(True)
+        self.eq_timer.setInterval(80)
+        self.eq_timer.timeout.connect(self.eq_live)
+        return box
+
+    def eq_gains(self) -> list[float]:
+        return [sl.value() / 2 for sl in self.eq_sliders]
+
+    def eq_preset(self, name: str) -> None:
+        from buff import eq
+        for sl, g in zip(self.eq_sliders, eq.PRESETS[name]):
+            sl.setValue(round(g * 2))
+
+    def eq_live(self) -> None:
+        """Let the running equalizer follow the sliders before they're saved."""
+        from buff import audio, eq
+        gains = self.eq_gains()
+        audio.background(lambda: eq.running() and eq.set_live(gains))
 
     def sleep_box(self) -> QGroupBox:
         box = QGroupBox("Sleep: when the controller switches itself off")
@@ -1420,6 +1491,12 @@ class SettingsPage(QWidget):
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
         self.switch_audio.setChecked(c.switch_audio)
+        self.eq_on.setChecked(c.eq)
+        for sl, g in zip(self.eq_sliders, c.eq_bands):
+            sl.blockSignals(True)
+            sl.setValue(round(g * 2))
+            sl.blockSignals(False)
+            self.eq_values[self.eq_sliders.index(sl)].setText(f"{g:+g} dB" if g else "0 dB")
         self.sidetone.setCurrentIndex(0 if c.sidetone < 0 else 1 if c.sidetone == 0
                                       else 3 if c.sidetone_via == "buff" else 2)
         self.sidetone_level.set(c.sidetone / 100 if c.sidetone > 0 else 0.3)
@@ -1594,6 +1671,8 @@ class SettingsPage(QWidget):
                           dim_low_battery=self.dim_low.isChecked(),
                           sleep=self.sleep.currentData(),
                           switch_audio=self.switch_audio.isChecked(),
+                          eq=self.eq_on.isChecked(),
+                          eq_bands=self.eq_gains(),
                           sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
                                     else max(1, round(self.sidetone_level.value() * 100))),
                           sidetone_via="buff" if self.sidetone.currentData() == 2 else "controller",
