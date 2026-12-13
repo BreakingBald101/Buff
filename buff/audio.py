@@ -76,6 +76,8 @@ def remember(defaults_now: tuple[str | None, str | None]) -> None:
     """Note whichever of the current defaults aren't the controller's, to put back later."""
     out, mic = defaults_now
     keep = {k: v for k, v in (("sink", out), ("source", mic)) if v and not is_ours(v)}
+    if "sink" in keep and muted("sink", keep["sink"]):
+        del keep["sink"]  # muted speakers aren't what anyone listens to
     if not keep:
         return
     try:
@@ -148,10 +150,11 @@ def to_restore(before: tuple[str | None, str | None]) -> tuple[str | None, str |
             continue
         present = _names(kind)
         old = saved.get(key)
-        if old and old in present:
+        if old and old in present and not (kind == "sinks" and muted("sink", old)):
             picked.append(old)
             continue
-        history = [n for n in _chosen_before(key) if not is_ours(n) and n in present]
+        history = [n for n in _chosen_before(key) if not is_ours(n) and n in present
+                   and not (kind == "sinks" and muted("sink", n))]  # muted speakers: silence
         picked.append(history[0] if history else _best(kind))
     return picked[0], picked[1]
 

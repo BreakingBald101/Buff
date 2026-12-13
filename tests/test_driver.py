@@ -905,8 +905,8 @@ def test_sound_follows_the_headset_jack():
     calls = []
     s.apply_audio = lambda: calls.append("headset")
     s.restore_audio = lambda wait=False: calls.append("speakers")
-    plugged = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
-    out = plugged[:15] + bytes([0x80])
+    out = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
+    plugged = out[:15] + bytes([0x80])
     s.watch_headset(plugged)       # connecting with it in: nothing extra to do
     s.watch_headset(plugged)
     s.watch_headset(out)           # pulled out: back to the speakers
