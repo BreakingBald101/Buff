@@ -83,6 +83,26 @@ def plugin(name: str) -> str | None:
     return None
 
 
+PACKAGES = {  # the plugins' packages, for the app's Install button
+    "fedora": ["dnf", "install", "-y", "ladspa-swh-plugins", "ladspa-noise-suppression-for-voice"],
+    "arch": ["pacman", "-S", "--needed", "--noconfirm", "swh-plugins", "noise-suppression-for-voice"],
+}
+
+
+def system() -> str:
+    try:
+        text = Path("/etc/os-release").read_text().lower()
+    except OSError:
+        return ""
+    return next((k for k in ("fedora", "arch", "debian") if k in text), "")
+
+
+def install_command() -> list[str] | None:
+    """What the app runs (through pkexec, which asks for the password) to install the
+    plugins, or None where it doesn't know the packages."""
+    return PACKAGES.get(system())
+
+
 def install_hint() -> str:
     try:
         text = Path("/etc/os-release").read_text().lower()

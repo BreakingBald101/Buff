@@ -112,3 +112,19 @@ def test_audio_settings_on_the_page():
     page.show_config(ui.tuning.Config(sidetone=55, sidetone_via="buff"))
     c = page.gather()
     assert (c.sidetone, c.sidetone_via, page.sidetone.currentIndex()) == (55, "buff", 3)
+
+
+def test_search_finds_settings_pages():
+    page = ui.SettingsPage()
+    def shown():
+        return [page.nav.item(r).text().strip() for r in range(page.nav.count())
+                if not page.nav.item(r).isHidden()]
+    page.find_setting("dead zone")
+    assert shown() == ["BUTTONS AND STICKS", "Sticks and triggers"]
+    assert page.nav.currentItem().text().strip() == "Sticks and triggers"
+    page.find_setting("noise")
+    assert "Headset and mic" in shown() and "Rumble" not in shown()
+    page.find_setting("")
+    assert len(shown()) == page.nav.count()
+    page.go("Lights")
+    assert page.nav.currentItem().text().strip() == "Lights"

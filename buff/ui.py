@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import subprocess
 import threading
 import time
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSocketNotifier, Qt, QTimer
+from PySide6.QtCore import QProcess, QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QCheckBox,
     QColorDialog,
@@ -966,26 +968,51 @@ class SettingsPage(QWidget):
         timer.timeout.connect(self.show_playing)
         timer.start(3000)
 
-        sections = [
-            ("Sticks and triggers", [sticks, trig]),
-            ("Extra buttons", [buttons, self.toggle_box()]),
-            ("Main buttons", [main_box]),
-            ("Shift and sniper", [shift_box, sniper_box]),
-            ("Rumble", [rum]),
-            ("Lights", [self.lights_box()]),
-            ("Sleep", [self.sleep_box()]),
-            ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
-            ("Headset sound", [self.eq_box(), self.effects_box()]),
-            ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
-            ("Keyboard and mouse games", [self.kbm_box()]),
-            ("Desktop mode", [self.desktop_box()]),
+        groups = [
+            ("Buttons and sticks", [
+                ("Sticks and triggers", [sticks, trig]),
+                ("Main buttons", [main_box]),
+                ("Extra buttons", [buttons, self.toggle_box()]),
+                ("Shift and sniper", [shift_box, sniper_box]),
+                ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
+            ]),
+            ("Sound", [
+                ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
+                ("Equalizer and effects", [self.eq_box(), self.effects_box()]),
+            ]),
+            ("Controller", [
+                ("Rumble", [rum]),
+                ("Lights", [self.lights_box()]),
+                ("Sleep", [self.sleep_box()]),
+            ]),
+            ("Other ways to play", [
+                ("Keyboard and mouse games", [self.kbm_box()]),
+                ("Desktop mode", [self.desktop_box()]),
+            ]),
         ]
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
-        self.nav.setFixedWidth(round(190 * T.scale))
+        self.nav.setFixedWidth(round(200 * T.scale))
         self.pages = QStackedWidget()
+        self.nav_page: dict[int, int] = {}  # sidebar row -> page (headings have none)
+        self.nav_group: dict[int, int] = {}  # sidebar row -> its heading's row
+        self.page_words: list[str] = []
+        sections = []
+        for heading, items in groups:
+            head = QListWidgetItem(heading.upper())
+            head.setFlags(Qt.ItemFlag.NoItemFlags)
+            f = head.font()
+            f.setBold(True)
+            f.setPointSizeF(f.pointSizeF() * 0.85)
+            head.setFont(f)
+            self.nav.addItem(head)
+            head_row = self.nav.count() - 1
+            for title, boxes in items:
+                self.nav.addItem("   " + title)
+                self.nav_page[self.nav.count() - 1] = len(sections)
+                self.nav_group[self.nav.count() - 1] = head_row
+                sections.append((title, boxes))
         for title, boxes in sections:
-            self.nav.addItem(title)
             inner = QWidget()
             lay = QVBoxLayout(inner)
             lay.setContentsMargins(4, 0, 8, 0)
@@ -997,10 +1024,32 @@ class SettingsPage(QWidget):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             self.pages.addWidget(scroll)
-        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.nav.setCurrentRow(0)
+        for k in range(self.pages.count()):
+            page = self.pages.widget(k)
+            words = [sections[k][0]]
+            for w in page.findChildren(QLabel):
+                words.append(w.text())
+            for w in page.findChildren(QAbstractButton):
+                words.append(w.text())
+            for w in page.findChildren(QGroupBox):
+                words.append(w.title())
+            for w in page.findChildren(QComboBox):
+                words += [w.itemText(i) for i in range(w.count())]
+            self.page_words.append(" ".join(words).lower())
+        self.nav.currentRowChanged.connect(
+            lambda row: row in self.nav_page and self.pages.setCurrentIndex(self.nav_page[row]))
+        self.nav.setCurrentRow(1)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search: mic, rumble, dead zone…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(round(200 * T.scale))
+        self.search.textChanged.connect(self.find_setting)
+        self.search.returnPressed.connect(lambda: self.find_setting(self.search.text()))
+        side = QVBoxLayout()
+        side.addWidget(self.search)
+        side.addWidget(self.nav, 1)
         body = QHBoxLayout()
-        body.addWidget(self.nav)
+        body.addLayout(side)
         body.addWidget(self.pages, 1)
 
         col = QVBoxLayout(self)
@@ -1189,20 +1238,76 @@ class SettingsPage(QWidget):
         self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
                                       "and switch back when it turns off")
         f.addRow(self.switch_audio)
-        from buff import eq, micfilter
+        from buff import micfilter
         self.noise_filter = QCheckBox("Clean up background noise on the mic")
         f.addRow(explain("Noise filter", "Takes fans, keyboards and hum off your voice before "
                                          "anyone hears it. Programs then use \"Buff clean "
                                          "mic\"."), self.noise_filter)
         if not micfilter.available():
             self.noise_filter.setEnabled(False)
-            need = QLabel(f"It needs the noise-suppression-for-voice plugin:  {eq.install_hint()}")
-            need.setWordWrap(True)
-            need.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            f.addRow(need)
+            f.addRow(self.plugin_note("The noise filter needs a sound plugin that isn't "
+                                      "installed.", self.noise_filter))
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
+
+    def plugin_note(self, text: str, enable: QWidget) -> QWidget:
+        """Says a plugin is missing, with a button that installs it (asking for the
+        password) and then switches `enable` on."""
+        from buff import eq
+        box = QWidget()
+        row = QVBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        note = QLabel(f"{text} Install it with:  {eq.install_hint()}")
+        note.setWordWrap(True)
+        note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(note)
+        command = eq.install_command()
+        if command and shutil.which("pkexec"):
+            button = QPushButton("Install it (asks for your password)")
+            row.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+
+            def install() -> None:
+                button.setEnabled(False)
+                note.setText("Installing… a password window should appear.")
+                proc = QProcess(box)
+
+                def done(code: int, _status) -> None:
+                    if code == 0:
+                        note.setText("Installed. You can switch it on now.")
+                        button.hide()
+                        for w in self.plugin_switches:
+                            w.setEnabled(True)
+                    else:
+                        note.setText(f"It didn't install (code {code}). You can run:  "
+                                     f"{eq.install_hint()}")
+                        button.setEnabled(True)
+                proc.finished.connect(done)
+                proc.start("pkexec", command)
+            button.clicked.connect(install)
+        self.plugin_switches = getattr(self, "plugin_switches", []) + [enable]
+        return box
+
+    def find_setting(self, text: str) -> None:
+        """Show only the pages that mention every word typed, and open the first."""
+        words = text.lower().split()
+        shown = set()
+        for row, page in self.nav_page.items():
+            hit = all(w in self.page_words[page] for w in words)
+            self.nav.item(row).setHidden(not hit)
+            if hit:
+                shown.add(row)
+        for row in range(self.nav.count()):
+            if row not in self.nav_page:  # a heading: shown while any of its pages is
+                self.nav.item(row).setHidden(not any(self.nav_group[r] == row for r in shown))
+        if shown and self.nav.currentRow() not in shown:
+            self.nav.setCurrentRow(min(shown))
+
+    def go(self, title: str) -> None:
+        """Open a settings page by its name."""
+        for row in self.nav_page:
+            if self.nav.item(row).text().strip() == title:
+                self.nav.setCurrentRow(row)
 
     def eq_box(self) -> QGroupBox:
         from buff import eq
@@ -1284,10 +1389,8 @@ class SettingsPage(QWidget):
         col.addWidget(b)
         if eq.plugin(eq.COMPRESSOR) is None:
             self.night.setEnabled(False)
-            need = QLabel(f"Night mode needs the swh plugins. Install them with:  {eq.install_hint()}")
-            need.setWordWrap(True)
-            need.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            col.addWidget(need)
+            col.addWidget(self.plugin_note("Night mode needs a sound plugin that isn't "
+                                           "installed.", self.night))
         credit = theme.muted(QLabel("Surround uses head measurements from the SADIE II "
                                     "database, University of York (Apache 2.0)."))
         credit.setWordWrap(True)
