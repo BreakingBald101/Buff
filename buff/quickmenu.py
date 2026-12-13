@@ -113,7 +113,7 @@ def eq_name(cfg: tuning.Config) -> str:
 
 
 PAGES = {
-    "main": ("profile", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
+    "main": ("profile", "desktop", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
              "go:controller", "make_profile", "restart"),
     "sound": ("back", "mic_level", "noise", "changer", "pitch", "eq", "surround", "night",
               "voice"),
@@ -161,7 +161,7 @@ NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
          "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
-         "pitch": "Own pitch", "restart": "Restart Buff"}
+         "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode"}
 STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
@@ -268,6 +268,15 @@ class Menu:
         bits.append(time.strftime("%H:%M"))
         return " · ".join(bits)
 
+    def switch_desktop(self) -> None:
+        if not self.note.get("connected"):
+            return
+        status.ask_desktop()
+        on = not self.note.get("desktop")
+        self.note["desktop"] = on  # the driver's note catches up within a second
+        self.message = ("Desktop mode on: left stick moves the mouse, A clicks"
+                        if on else "Desktop mode off: games get the controller again")
+
     def show_choice(self, pick: str) -> None:
         """Load the settings a profile choice means (the driver follows within a second)."""
         names = profiles.profiles()
@@ -336,6 +345,10 @@ class Menu:
             return f"{c.voice_pitch:.2f}×"
         if row == "restart":
             return "A twice: restart" if not self.confirm_restart else "A again to restart"
+        if row == "desktop":
+            if not self.note.get("connected"):
+                return "no controller"
+            return "On" if self.note.get("desktop") else "Off"
         if row == "volume":
             if s.get("volume") is None:
                 return "no headset"
@@ -380,7 +393,7 @@ class Menu:
             return "back", None
         if row in PRESETS or row in ("make_profile", "restart"):
             return "action", None
-        if row in ("surround", "night", "noise", "hair"):
+        if row in ("surround", "night", "noise", "hair", "desktop"):
             v = self.value(row)
             return ("toggle", 1.0 if v == "On" else 0.0) if v in ("On", "Off") else ("value", None)
         if row == "mic":
@@ -423,6 +436,8 @@ class Menu:
             self.use_preset(row)
         elif button == "a" and row == "make_profile":
             self.make_profile()
+        elif button in ("a", "left", "right") and row == "desktop":
+            self.switch_desktop()
         elif button == "a" and row == "restart":
             if self.confirm_restart:
                 self.save_now()

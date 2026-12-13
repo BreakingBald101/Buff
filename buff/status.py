@@ -21,6 +21,15 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/buff-{os.getuid()}")
 STATUS_PATH = RUNTIME / "buff-status.json"
 CHOICE_PATH = RUNTIME / "buff-choice"
 FIND_PATH = RUNTIME / "buff-find"  # the app asks the driver to buzz and flash the controllers
+DESKTOP_ASK_PATH = RUNTIME / "buff-desktop-ask"  # the menu, app or tray asks to switch desktop mode
+
+
+def ask_desktop() -> None:
+    """Ask the driver to switch desktop mode on or off for player 1."""
+    try:
+        DESKTOP_ASK_PATH.touch()
+    except OSError:
+        pass
 
 AUTO = "auto"  # no choice: follow the running game
 DEFAULT = "default"  # the all-games settings, even while a profiled game runs

@@ -2509,10 +2509,30 @@ class SettingsPage(QWidget):
             "while it's on.")
         note.setWordWrap(True)
         f.addRow(note)
+        self.desktop_switch = QPushButton("Turn desktop mode on")
+        self.desktop_switch.setToolTip(tip_text(
+            "Also in the Quick Menu Overlay and the tray icon's menu."))
+        self.desktop_switch.clicked.connect(self.switch_desktop)
+        f.addRow(self.desktop_switch)
+        timer = QTimer(box)
+        timer.timeout.connect(self.show_desktop)
+        timer.start(1000)
+        self.show_desktop()
         self.mouse_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
         f.addRow(explain("Pointer speed", "How fast the left stick moves the mouse pointer."),
                  self.mouse_speed)
         return box
+
+    def show_desktop(self) -> None:
+        note = status.read()
+        self.desktop_switch.setEnabled(bool(note.get("connected")))
+        self.desktop_switch.setText("Turn desktop mode off" if note.get("desktop")
+                                    else "Turn desktop mode on" if note.get("connected")
+                                    else "Desktop mode (switch the controller on first)")
+
+    def switch_desktop(self) -> None:
+        status.ask_desktop()
+        QTimer.singleShot(800, self.show_desktop)
 
     # ---- lights ---------------------------------------------------------------------
     def lights_box(self) -> QGroupBox:

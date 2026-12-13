@@ -330,3 +330,18 @@ def test_own_jobs_done_by_buff_in_software_mode(monkeypatch):
             s.own_jobs(report.State(pressed=set(pressed)))
     # hardware mode: the controller does them itself; G3 has a job in Buff; Player+G2 is Buff's
     assert done == ["audio:down", "audio:mute"]
+
+
+def test_desktop_row_asks_the_driver(tmp_path, monkeypatch):
+    from buff import quickmenu, status
+    asked = []
+    monkeypatch.setattr(status, "ask_desktop", lambda: asked.append(True))
+    m = quickmenu.Menu(page_file=tmp_path / "page")
+    m.note = {"connected": True, "desktop": False}
+    m.row = m.ROWS.index("desktop")
+    assert m.value("desktop") == "Off"
+    m.press("a")
+    assert asked and m.value("desktop") == "On" and "mouse" in m.message
+    m.note = {"connected": False}
+    m.press("a")
+    assert len(asked) == 1 and m.value("desktop") == "no controller"

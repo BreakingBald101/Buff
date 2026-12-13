@@ -98,6 +98,11 @@ class Tray:
                 pick.addSeparator()
 
         m.addAction("Open Buff", self.open_app)
+        if running and note.get("connected"):
+            d = m.addAction("Desktop mode (the controller works the mouse)")
+            d.setCheckable(True)
+            d.setChecked(bool(note.get("desktop")))
+            d.triggered.connect(status.ask_desktop)
         m.addSeparator()
         if running:
             m.addAction("Stop the driver (games see the controller as Linux does)",

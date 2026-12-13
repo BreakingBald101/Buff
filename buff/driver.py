@@ -585,15 +585,19 @@ class Session:
             self.say("All games (default)" if pick == status.DEFAULT
                      else profiles.profiles().get(pick, pick))
         elif g == "G4":
-            if self.desktop:
-                self.desktop.mouse.release()
-                self.desktop = None
-                self.say("Desktop mode off: the controller is a game pad again")
-            elif self.mouse:
-                self.desktop = extras.Desktop(self.mouse)
-                self.say("Desktop mode on: left stick moves the mouse (Player + G4 to stop)")
-            set_desktop(self.player_no, self.desktop is not None)
+            self.toggle_desktop()
         self.wake = True
+
+    def toggle_desktop(self) -> None:
+        """Desktop mode on or off: the sticks and buttons drive the mouse and keyboard."""
+        if self.desktop:
+            self.desktop.mouse.release()
+            self.desktop = None
+            self.say("Desktop mode off: the controller is a game pad again")
+        elif self.mouse:
+            self.desktop = extras.Desktop(self.mouse)
+            self.say("Desktop mode on: left stick moves the mouse (Player + G4 to stop)")
+        set_desktop(self.player_no, self.desktop is not None)
 
     # ---- the quick menu ------------------------------------------------------------------
     NAV = {"DUP": "up", "DDOWN": "down", "DLEFT": "left", "DRIGHT": "right", "A": "a", "B": "b"}
@@ -1457,6 +1461,10 @@ def main() -> int:
                 for se in sessions():
                     se.find(now)
                 log.info("finding the controller: buzzing and flashing")
+            if now >= next_find and status.DESKTOP_ASK_PATH.exists():  # menu, app or tray
+                status.DESKTOP_ASK_PATH.unlink(missing_ok=True)
+                if sessions():
+                    min(sessions(), key=lambda se: getattr(se, "player_no", 1)).toggle_desktop()
             if now >= next_find:
                 next_find = now + 0.5
             for se in sessions():
