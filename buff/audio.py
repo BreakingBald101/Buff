@@ -145,7 +145,7 @@ def to_restore(before: tuple[str | None, str | None]) -> tuple[str | None, str |
         saved = {}
     picked = []
     for value, key, kind in ((before[0], "sink", "sinks"), (before[1], "source", "sources")):
-        if value and not is_ours(value):
+        if value and not is_ours(value) and not (kind == "sinks" and muted("sink", value)):
             picked.append(value)
             continue
         present = _names(kind)
