@@ -1,5 +1,6 @@
 import json
 import socket
+from pathlib import Path
 
 from buff import driver, quickmenu, report, tuning
 
@@ -15,18 +16,28 @@ def test_send_reaches_a_listener_and_says_when_none(tmp_path):
         assert json.loads(s.recv(100)) == {"menu": "open"}
 
 
-def _menu(monkeypatch, cfg):
+def _menu(monkeypatch, cfg, tmp_path=None):
+    import tempfile
     monkeypatch.setattr(quickmenu.status, "read", lambda: {"profile": None})
     monkeypatch.setattr(quickmenu.tuning, "load", lambda path: cfg)
     monkeypatch.setattr(quickmenu.audio, "sink", lambda: None)
     monkeypatch.setattr(quickmenu.audio, "source", lambda: None)
-    return quickmenu.Menu()
+    page = Path(tempfile.mkdtemp()) / "page"
+    return quickmenu.Menu(page_file=page)
+
+
+def _open(m, page):
+    m.row = m.ROWS.index("go:" + page)
+    m.press("a")
+    assert m.page == page
 
 
 def test_menu_rows_change_settings(monkeypatch):
     cfg = tuning.Config()
     m = _menu(monkeypatch, cfg)
-    assert m.value("volume") == "no headset" and m.value("eq") == "Off"
+    assert m.value("volume") == "no headset"
+    _open(m, "sound")
+    assert m.page_file.read_text() == "sound"
     m.row = m.ROWS.index("eq")
     m.press("right")
     assert cfg.eq and m.value("eq") == "Flat" and m.dirty
@@ -34,20 +45,59 @@ def test_menu_rows_change_settings(monkeypatch):
     assert m.value("eq") == "Bass boost"
     m.press("left"), m.press("left")
     assert not cfg.eq
-    m.row = m.ROWS.index("rumble")
-    m.press("left")
-    assert cfg.rumble == 0.75
     m.row = m.ROWS.index("voice")
     m.press("right")
     assert cfg.sidetone == 10 and m.value("voice") == "10%"
-    m.press("up"), m.press("up"), m.press("up")
-    assert m.ROWS[m.row] == "eq"
     m.row = m.ROWS.index("surround")
     m.press("a")
     assert cfg.surround and m.value("surround") == "On"
+    m.press("b")  # back to the first page, on the section it came from
+    assert m.page == "main" and m.ROWS[m.row] == "go:sound"
+    _open(m, "more")
+    m.row = m.ROWS.index("rumble")
+    m.press("left")
+    assert cfg.rumble == 0.75
     for _ in range(len(m.ROWS)):
         m.press("down")
-    assert m.ROWS[m.row] == "surround"  # wraps round
+    assert m.ROWS[m.row] == "rumble"  # wraps round
+
+
+def test_menu_presets_apply_only_on_a(monkeypatch):
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    _open(m, "sticks")
+    m.row = m.ROWS.index("aim_preset")
+    m.press("right")
+    assert m.value("aim_preset").startswith("Precise") and cfg.right_same  # not yet
+    m.press("a")
+    assert not cfg.right_same and cfg.r_curve == 1.6 and m.dirty
+    m.row = m.ROWS.index("curve")  # separate sticks now: the aiming one changes
+    assert m.name("curve") == "Aim: aim feel"
+    m.press("right")
+    assert round(cfg.r_curve, 2) == 1.7 and cfg.curve == 1.0
+    m.press("b")
+    _open(m, "buttons")
+    m.row = m.ROWS.index("btn:G2")
+    m.press("right")
+    assert cfg.buttons["G2"] == "A" and m.value("btn:G2") == "A"
+
+
+def test_menu_makes_a_profile_for_the_running_game(monkeypatch, tmp_path):
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    made = {}
+    monkeypatch.setattr(quickmenu.profiles, "profiles", lambda: dict(made))
+    monkeypatch.setattr(quickmenu.profiles, "steam_games", lambda: {"1091500": "Cyberpunk 2077"})
+    monkeypatch.setattr(quickmenu.profiles, "save",
+                        lambda c, appid, name: made.__setitem__(appid, name))
+    monkeypatch.setattr(quickmenu.profiles, "active", lambda appid: tuning.CONFIG_PATH)
+    monkeypatch.setattr(quickmenu.status, "choose", lambda pick: None)
+    assert m.value("make_profile") == "start a game first"
+    m.note["game"] = "1091500"
+    assert m.value("make_profile") == "A: make one for Cyberpunk 2077"
+    m.row = m.ROWS.index("make_profile")
+    m.press("a")
+    assert made == {"1091500": "Cyberpunk 2077"} and "Cyberpunk" in m.message
 
 
 def test_menu_saves_only_when_changed(monkeypatch):
@@ -56,6 +106,7 @@ def test_menu_saves_only_when_changed(monkeypatch):
     monkeypatch.setattr(quickmenu, "save_settings", lambda c, p: saved.append(p))
     m.save_now()
     assert saved == []
+    _open(m, "more")
     m.row = m.ROWS.index("light")
     m.press("left")
     m.save_now()
@@ -66,6 +117,7 @@ def test_menu_saves_only_when_changed(monkeypatch):
 def _menu_session(monkeypatch, button="G1"):
     sent = []
     monkeypatch.setattr(driver, "menu_button", lambda: button)
+    monkeypatch.setattr(driver, "menu_page", lambda: "main")
     monkeypatch.setattr(driver.quickmenu, "send", lambda m: sent.append(m) or True)
     s = _session_with(tuning.Config(buttons={"G1": "A"}))
     shown = []

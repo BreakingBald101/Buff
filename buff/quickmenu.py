@@ -20,7 +20,7 @@ import socket
 import time
 from pathlib import Path
 
-from buff import audio, eq, profiles, status, tuning
+from buff import audio, eq, presets, profiles, status, tuning
 
 SOCKET = status.RUNTIME / "buff-menu.sock"
 IDLE_CLOSE = 30.0  # seconds without a press before the menu closes by itself
@@ -67,31 +67,105 @@ def eq_name(cfg: tuning.Config) -> str:
     return "Your own"
 
 
+PAGES = {
+    "main": ("profile", "volume", "mic", "starter", "go:sound", "go:sticks", "go:buttons",
+             "go:more", "make_profile"),
+    "sound": ("back", "mic_level", "noise", "eq", "surround", "night", "voice"),
+    "sticks": ("back", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
+               "trigger_preset", "t_start", "t_end", "hair"),
+    "buttons": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
+                                            if b != "PROFILE")),
+    "more": ("back", "rumble_preset", "rumble", "heavy", "light_motor", "sniper", "light"),
+}
+PAGE_TITLES = {"main": "", "sound": "Sound", "sticks": "Sticks and triggers",
+               "buttons": "Buttons", "more": "Rumble, sniper and light"}
+BUTTON_NAMES = {"PADDLE_L1": "Paddle P1", "PADDLE_L2": "Paddle P2", "PADDLE_R1": "Paddle P3",
+                "PADDLE_R2": "Paddle P4", "SAX_L": "Side button S1", "SAX_R": "Side button S2"}
+# Choices that take effect on A, not while scrolling through them
+PRESETS = {
+    "starter": [(k, v["title"]) for k, v in presets.STARTERS.items()],
+    "aim_preset": [("default", "Default"), ("precise", "Precise aiming"),
+                   ("fast", "Fast turning"), ("competitive", "Competitive"),
+                   ("worn", "Worn stick")],
+    "trigger_preset": [("normal", "Normal"), ("short", "Short pull"), ("hair", "Hair trigger")],
+    "paddle_preset": [("face", "Face buttons"), ("sticks", "Stick clicks"),
+                      ("clear", "Clear paddles")],
+    "rumble_preset": [("subtle", "Subtle"), ("normal", "Normal"), ("strong", "Strong")],
+}
+# Sliders: (setting, step, lowest, highest, shown as percent)
+SLIDERS = {
+    "deadzone": ("deadzone", 0.01, 0.0, 0.5, True), "outer": ("outer", 0.02, 0.5, 1.0, True),
+    "curve": ("curve", 0.1, 0.4, 3.0, False), "x_speed": ("x_speed", 0.05, 0.25, 2.0, True),
+    "y_speed": ("y_speed", 0.05, 0.25, 2.0, True), "anti": ("anti", 0.01, 0.0, 0.5, True),
+    "t_start": ("t_start", 0.01, 0.0, 0.5, True), "t_end": ("t_end", 0.02, 0.5, 1.0, True),
+    "rumble": ("rumble", 0.25, 0.0, 5.0, True), "heavy": ("rumble_heavy", 0.1, 0.0, 2.0, True),
+    "light_motor": ("rumble_light", 0.1, 0.0, 2.0, True),
+    "sniper": ("sniper_speed", 0.05, 0.1, 0.9, True), "light": ("light_brightness", 0.1, 0.0, 1.0, True),
+}
+NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
+         "starter": "Starter setup", "go:sound": "Sound", "go:sticks": "Sticks and triggers",
+         "go:buttons": "Buttons", "go:more": "Rumble, sniper and light",
+         "make_profile": "Profile for this game", "back": "Back",
+         "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
+         "surround": "Virtual surround", "night": "Night mode", "voice": "Hear your own voice",
+         "aim_preset": "Aim preset", "deadzone": "Dead zone", "outer": "Full push at",
+         "curve": "Aim feel", "x_speed": "Left/right speed", "y_speed": "Up/down speed",
+         "anti": "Skip the game's dead zone", "trigger_preset": "Trigger preset",
+         "t_start": "Triggers start at", "t_end": "Triggers full at", "hair": "Hair triggers",
+         "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
+         "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
+         "sniper": "Sniper speed", "light": "Light brightness"}
+STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
+PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
+
+
+def target_name(target: str) -> str:
+    names = dict(tuning.TARGET_NAMES)
+    if target in names:
+        return names[target]
+    if target.startswith(tuning.KEY_PREFIX):
+        return "Key " + target[len(tuning.KEY_PREFIX):].title()
+    return target
+
+
 class Menu:
-    """The rows of the quick menu and what left, right and A do to each. Kept free of
-    Qt so it can be tested; the tray draws it."""
+    """The pages of the quick menu and what left, right, A and B do on each. Kept free of
+    Qt so it can be tested; the overlay draws it."""
 
-    ROWS = ("profile", "volume", "mic", "mic_level", "noise", "eq", "surround", "night", "voice",
-            "rumble", "sniper", "light")
-    NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
-             "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
-             "surround": "Virtual surround", "night": "Night mode", "voice": "Hear your own voice",
-             "rumble": "Rumble", "sniper": "Sniper speed", "light": "Light brightness"}
-
-    def __init__(self) -> None:
+    def __init__(self, page_file: Path = PAGE_FILE) -> None:
+        self.page = "main"
         self.row = 0
+        self.page_file = page_file
         self.note: dict = {}
         self.path = tuning.CONFIG_PATH
         self.cfg = tuning.Config()
         self.sound: dict = {}
+        self.picks: dict[str, int] = {}  # where each preset row is pointing
         self.dirty = False  # settings changed and not yet saved
+        self.message = ""  # a word after A does something
         self.reload()
+
+    @property
+    def ROWS(self) -> tuple[str, ...]:
+        return PAGES[self.page]
+
+    def go(self, page: str) -> None:
+        came_from = self.page
+        self.page, self.message = page, ""
+        rows = PAGES[page]
+        self.row = rows.index("go:" + came_from) if page == "main" and "go:" + came_from in rows \
+            else (1 if page != "main" else 0)
+        try:
+            self.page_file.write_text(page)
+        except OSError:
+            pass
 
     def reload(self) -> None:
         self.note = status.read()
         self.path = config_path(self.note)
         self.cfg = tuning.load(self.path)
         self.read_sound()
+        self.go("main")
 
     def read_sound(self) -> None:
         out, mic = audio.sink(), audio.source()
@@ -102,6 +176,8 @@ class Menu:
 
     # -- showing
     def header(self) -> str:
+        if self.page != "main":
+            return "Buff · " + PAGE_TITLES[self.page]
         bits = ["Buff"]
         c = (self.note.get("controllers") or [{}])[0]
         if c.get("battery") is not None:
@@ -124,10 +200,48 @@ class Menu:
         self.cfg = tuning.load(self.path)
         self.note["profile_name"] = label
 
+    def game(self) -> tuple[str | None, str]:
+        appid = self.note.get("game")
+        if not appid:
+            return None, ""
+        name = profiles.profiles().get(appid) or profiles.steam_games().get(appid) \
+            or profiles.running_programs().get(appid) or f"game {appid}"
+        return appid, name
+
     def value(self, row: str) -> str:
         s, c = self.sound, self.cfg
         if row == "profile":
             return self.note.get("profile_name") or "All games (default)"
+        if row.startswith("go:") or row == "back":
+            return "›" if row != "back" else ""
+        if row in PRESETS:
+            options = PRESETS[row]
+            label = options[self.picks.get(row, 0) % len(options)][1]
+            return label + "  (A to use)"
+        if row in SLIDERS:
+            key, _step_, _lo, _hi, pct = SLIDERS[row]
+            v = getattr(c, self.field(row))
+            if row == "rumble" and v == 0:
+                return "Off"
+            if row == "anti" and v == 0:
+                return "off"
+            if row == "curve":
+                return "normal" if abs(v - 1) < 0.05 else (f"finer ({v:g})" if v > 1 else f"quicker ({v:g})")
+            return _pct(v) if pct else f"{v:g}"
+        if row.startswith("btn:"):
+            b = row[4:]
+            if b == c.menu_button or b == tuning.load(tuning.CONFIG_PATH).menu_button:
+                return "opens this menu"
+            return target_name(c.buttons.get(b, "none"))
+        if row == "make_profile":
+            appid, name = self.game()
+            if not appid:
+                return "start a game first"
+            if appid in profiles.profiles():
+                return f"{name} has one"
+            return f"A: make one for {name}"
+        if row == "hair":
+            return "On" if c.hair else "Off"
         if row == "volume":
             if s.get("volume") is None:
                 return "no headset"
@@ -147,29 +261,104 @@ class Menu:
             if c.sidetone < 0:
                 return "As it is"
             return "Off" if c.sidetone == 0 else f"{c.sidetone}%"
-        if row == "rumble":
-            return "Off" if c.rumble == 0 else _pct(c.rumble)
-        if row == "sniper":
-            return _pct(c.sniper_speed)
-        if row == "light":
-            return _pct(c.light_brightness)
         return ""
 
+    def field(self, row: str) -> str:
+        """The setting a slider row changes: with separate sticks, the aiming (right) one."""
+        key = SLIDERS[row][0]
+        return "r_" + key if row in STICK_ROWS and not self.cfg.right_same else key
+
+    def name(self, row: str) -> str:
+        if row in STICK_ROWS and not self.cfg.right_same:
+            return "Aim: " + NAMES[row].lower()
+        if row.startswith("btn:"):
+            b = row[4:]
+            return BUTTON_NAMES.get(b, b)
+        return NAMES[row]
+
     def lines(self) -> list[tuple[str, str, bool]]:
-        return [(self.NAMES[r], self.value(r), i == self.row) for i, r in enumerate(self.ROWS)]
+        return [(self.name(r), self.value(r), i == self.row) for i, r in enumerate(self.ROWS)]
 
     # -- pressing
     def press(self, button: str) -> None:
-        """up / down / left / right / a (b and closing are the driver's)."""
+        """up / down / left / right / a / b (closing from the first page is the driver's)."""
+        self.message = ""
+        row = self.ROWS[self.row]
         if button == "up":
             self.row = (self.row - 1) % len(self.ROWS)
         elif button == "down":
             self.row = (self.row + 1) % len(self.ROWS)
+        elif button == "b":
+            if self.page != "main":
+                self.go("main")
+        elif button == "a" and (row.startswith("go:") or row == "back"):
+            self.go("main" if row == "back" else row[3:])
+        elif button == "a" and row in PRESETS:
+            self.use_preset(row)
+        elif button == "a" and row == "make_profile":
+            self.make_profile()
         elif button in ("left", "right", "a"):
-            self.change(self.ROWS[self.row], -1 if button == "left" else 1)
+            if row.startswith("go:") or row == "back":
+                if button == "right" and row != "back":
+                    self.go(row[3:])
+                elif button == "left" and row == "back":
+                    self.go("main")
+                return
+            self.change(row, -1 if button == "left" else 1)
+
+    def use_preset(self, row: str) -> None:
+        key, label = PRESETS[row][self.picks.get(row, 0) % len(PRESETS[row])]
+        c = self.cfg
+        if row == "starter":
+            self.cfg = presets.starter(c, key)
+        elif row == "aim_preset":
+            presets.sticks(c, key)
+        elif row == "trigger_preset":
+            presets.set_values(c, presets.TRIGGERS[key])
+        elif row == "paddle_preset":
+            presets.paddles(c, key)
+        elif row == "rumble_preset":
+            presets.set_values(c, presets.RUMBLE[key])
+        self.dirty = True
+        self.message = f"{label}: done"
+
+    def make_profile(self) -> None:
+        appid, name = self.game()
+        if not appid or appid in profiles.profiles():
+            return
+        self.save_now()
+        profiles.save(self.cfg, appid, name)
+        status.choose(status.AUTO)
+        self.show_choice(status.AUTO)
+        self.message = f"Made a profile for {name}"
 
     def change(self, row: str, d: int) -> None:
         c, s = self.cfg, self.sound
+        if row in PRESETS:
+            self.picks[row] = (self.picks.get(row, 0) + d) % len(PRESETS[row])
+            return
+        if row in SLIDERS:
+            _key, step, lo, hi, _pct_ = SLIDERS[row]
+            key = self.field(row)
+            setattr(c, key, _step(getattr(c, key), step * d, lo, hi))
+            self.dirty = True
+            return
+        if row.startswith("btn:"):
+            b = row[4:]
+            if self.value(row) == "opens this menu":
+                return
+            choices = [t for t, _ in tuning.TARGET_NAMES]
+            now = c.buttons.get(b, "none")
+            i = choices.index(now) if now in choices else 0
+            c.buttons[b] = choices[(i + d) % len(choices)]
+            self.dirty = True
+            return
+        if row == "hair":
+            c.hair = not c.hair
+            self.dirty = True
+            return
+        if row == "make_profile":
+            return
         if row == "profile":
             self.save_now()
             order = [status.AUTO, status.DEFAULT] + list(profiles.profiles())
@@ -202,16 +391,16 @@ class Menu:
         elif row == "voice":
             c.sidetone = int(_step(max(0, c.sidetone), 10 * d, 0, 100))
             self.dirty = True
-        elif row == "rumble":
-            c.rumble = _step(c.rumble, 0.25 * d, 0.0, 5.0)
-            self.dirty = True
-        elif row == "sniper":
-            c.sniper_speed = _step(c.sniper_speed, 0.05 * d, 0.1, 0.9)
-            self.dirty = True
-        elif row == "light":
-            c.light_brightness = _step(c.light_brightness, 0.1 * d, 0.0, 1.0)
-            self.dirty = True
         self.read_sound()
+        self.keep_levels()
+
+    def keep_levels(self) -> None:
+        """If these settings keep their own volume and mic level, keep the new ones."""
+        s, c = self.sound, self.cfg
+        if c.volume >= 0 and s.get("volume") is not None and s["volume"] != c.volume:
+            c.volume, self.dirty = s["volume"], True
+        if c.mic_level >= 0 and s.get("mic_level") is not None and s["mic_level"] != c.mic_level:
+            c.mic_level, self.dirty = s["mic_level"], True
 
     def save_now(self) -> None:
         if self.dirty:

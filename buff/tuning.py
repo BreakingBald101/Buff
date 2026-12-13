@@ -23,6 +23,17 @@ TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
            "DUP", "DDOWN", "DLEFT", "DRIGHT", "LT", "RT", "none"}
 AUDIO_TARGETS = {"audio:mic": "Mute or unmute the headset mic",
                  "audio:up": "Headset volume up", "audio:down": "Headset volume down"}
+TARGET_NAMES = [
+    ("none", "Nothing"), ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
+    ("LB", "Left bumper"), ("RB", "Right bumper"), ("LT", "Left trigger (full pull)"),
+    ("RT", "Right trigger (full pull)"), ("LS", "Left stick click"),
+    ("RS", "Right stick click"), ("DUP", "D-pad up"), ("DDOWN", "D-pad down"),
+    ("DLEFT", "D-pad left"), ("DRIGHT", "D-pad right"), ("VIEW", "View"),
+    ("MENU", "Menu"), ("HOME", "Guide / home"),
+    ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
+    ("audio:mic", "Mute mic (on/off)"), ("audio:up", "Headset volume up"),
+    ("audio:down", "Headset volume down"),
+]
 KEY_PREFIX = "key:"  # e.g. "key:R", "key:LEFTSHIFT", "key:F5": a keyboard key
 
 
@@ -119,11 +130,15 @@ eq_bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # dB, -12 to 12: 31, 62, 125, 250, 50
 surround = false     # true = virtual 7.1 surround in the headphones
 night = false        # true = night mode: loud parts quieter, quiet parts louder (needs swh-plugins)
 noise_filter = false # true = clean background noise off the mic (needs noise-suppression-for-voice)
+volume = -1          # headset volume for these settings (a game's profile): -1 = leave it; 0-100
+mic_level = -1       # mic level for these settings: -1 = leave it; 0-300 (over 100 boosts)
 
 [quick_menu]
 # A button that opens Buff's quick menu over the game, in every game. Only the
 # all-games settings file's choice counts. "none", "G1"-"G5" or a paddle or side button.
 button = "none"
+popups = true        # show battery, profile and connection news over the game
+menu_light = true    # the controller's light turns amber while the quick menu is open
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -256,6 +271,10 @@ class Config:
     dim_low_battery: bool = True
     sleep: int = -1
     menu_button: str = "none"
+    popups: bool = True
+    menu_light: bool = True
+    volume: int = -1
+    mic_level: int = -1
     switch_audio: bool = False
     sidetone: int = -1
     sidetone_via: str = "controller"
@@ -370,7 +389,12 @@ def load(path: Path = CONFIG_PATH) -> Config:
         c.menu_button = mb
     else:
         c.problems.append(f"[quick_menu] button: {mb!r} isn't one of the extra buttons")
+    for key in ("popups", "menu_light"):
+        v = raw.get("quick_menu", {}).get(key, True)
+        setattr(c, key, v if isinstance(v, bool) else True)
     au = raw.get("audio", {})
+    c.volume = int(_num(au, "volume", -1, -1, 100, c.problems))
+    c.mic_level = int(_num(au, "mic_level", -1, -1, 300, c.problems))
     sw = au.get("switch_to_headset", False)
     c.switch_audio = sw if isinstance(sw, bool) else False
     c.sidetone = int(_num(au, "sidetone", -1, -1, 100, c.problems))
@@ -624,6 +648,10 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
     text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
+    for key in ("popups", "menu_light"):
+        text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
+    text = _swap(text, "[audio]", "volume", str(c.volume))
+    text = _swap(text, "[audio]", "mic_level", str(c.mic_level))
     text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")
     text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
     text = _swap(text, "[audio]", "sidetone_via", f'"{c.sidetone_via}"')

@@ -76,17 +76,7 @@ MAIN_NAMES = {
 }
 ALL_NAMES = {**MAIN_NAMES, **EXTRA_NAMES}
 SAME = "__same__"
-TARGET_NAMES = [
-    ("none", "Nothing"), ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
-    ("LB", "Left bumper"), ("RB", "Right bumper"), ("LT", "Left trigger (full pull)"),
-    ("RT", "Right trigger (full pull)"), ("LS", "Left stick click"),
-    ("RS", "Right stick click"), ("DUP", "D-pad up"), ("DDOWN", "D-pad down"),
-    ("DLEFT", "D-pad left"), ("DRIGHT", "D-pad right"), ("VIEW", "View"),
-    ("MENU", "Menu"), ("HOME", "Guide / home"),
-    ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
-    ("audio:mic", "Mute mic (on/off)"), ("audio:up", "Headset volume up"),
-    ("audio:down", "Headset volume down"),
-]
+TARGET_NAMES = tuning.TARGET_NAMES
 
 
 ICON = os.path.join(os.path.dirname(__file__), "icon.svg")

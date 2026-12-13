@@ -273,6 +273,10 @@ class Session:
             who = f"player {self.player_no}'s controller" if self.many else "controller"
             log.info("%s: %s", who, message)
             status.notify(f"Buff: {who} battery low", message, urgent=level <= 5)
+            popup(("Player %d: " % self.player_no if self.many else "") + message)
+        if changed and getattr(self, "player_no", 1) == 1:
+            charging = charge in (status.CHARGING, status.FULL) or self.kind == "wired"
+            battery_badge(level if level is not None and level <= 15 and not charging else None)
         return changed
 
     def check_eco(self) -> None:
@@ -311,6 +315,8 @@ class Session:
         """Show the settings' light colour (software mode), or give the controller its own
         lighting back (hardware mode). Never raises."""
         want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no, self.dimmed)
+        if getattr(self, "menu_open", False) and _global("light"):
+            want = MENU_LIGHT  # inputs are going to the menu, not the game
         if not self.commands:
             return
         try:
@@ -518,6 +524,7 @@ class Session:
             return
         self.menu_open = True
         self.menu_last = now
+        self.apply_lights()
         self.nav_down = {self.NAV[b] for b in self.NAV if b in st.pressed}  # not pressed anew
         self.nav_next: dict[str, float] = {}
 
@@ -525,6 +532,7 @@ class Session:
         if getattr(self, "menu_open", False):
             self.menu_open = False
             quickmenu.send({"menu": "close"})
+            self.apply_lights()
 
     def menu_step(self, st: report.State, now: float) -> bool:
         """While the menu is open: pass the d-pad (or left stick), A and B to it, with held
@@ -543,7 +551,7 @@ class Session:
             else:
                 continue
             self.menu_last = now
-            if name == "b":
+            if name == "b" and menu_page() == "main":
                 self.nav_down = held
                 self.menu_close()
                 return True
@@ -722,11 +730,13 @@ class Session:
             pass
 
 
-_MENU = {"checked": 0.0, "stamp": None, "button": "none"}
+MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
+
+_MENU = {"checked": 0.0, "stamp": None, "button": "none", "popups": True, "light": True}
 
 
-def menu_button() -> str:
-    """The quick menu's button: the all-games settings' choice, whatever profile is in use
+def _global(key: str):
+    """A setting that only the all-games settings decide, whatever profile is in use
     (looked at again at most once a second)."""
     now = time.monotonic()
     if now - _MENU["checked"] >= 1.0:
@@ -734,8 +744,55 @@ def menu_button() -> str:
         stamp = config_stamp(tuning.CONFIG_PATH)
         if stamp != _MENU["stamp"]:
             _MENU["stamp"] = stamp
-            _MENU["button"] = tuning.load(tuning.CONFIG_PATH).menu_button
-    return _MENU["button"]
+            c = tuning.load(tuning.CONFIG_PATH)
+            _MENU.update(button=c.menu_button, popups=c.popups, light=c.menu_light)
+    return _MENU[key]
+
+
+def menu_button() -> str:
+    return _global("button")
+
+
+def menu_page() -> str:
+    """Which page of the quick menu is showing: B goes back from the others."""
+    try:
+        return quickmenu.PAGE_FILE.read_text().strip() or "main"
+    except OSError:
+        return "main"
+
+
+def popup(text: str) -> bool:
+    """Show a line over the game (if pop-ups are on and the overlay is running)."""
+    return bool(_global("popups")) and quickmenu.send({"osd": "text", "text": text})
+
+
+def battery_badge(level: int | None) -> None:
+    """The small low-battery mark in the corner; None takes it away."""
+    if _global("popups") or level is None:
+        quickmenu.send({"osd": "battery", "level": level})
+
+
+_LEVELS: dict = {"key": None}
+
+
+def apply_levels(cfg: tuning.Config, path: Path, force: bool = False) -> None:
+    """Set the headset volume and mic level these settings keep (a game's own), when they
+    come into use or change; not on every reload, so the volume buttons still work."""
+    key = (str(path), cfg.volume, cfg.mic_level)
+    if key == _LEVELS["key"] and not force:
+        return
+    _LEVELS["key"] = key
+    if cfg.volume < 0 and cfg.mic_level < 0:
+        return
+    def run() -> None:
+        if cfg.volume >= 0 and audio.sink():
+            audio.set_volume("sink", audio.sink(), cfg.volume)
+        if cfg.mic_level >= 0 and audio.source():
+            audio.set_volume("source", audio.source(), cfg.mic_level)
+        log.info("headset volume %s, mic level %s for these settings",
+                 cfg.volume if cfg.volume >= 0 else "unchanged",
+                 cfg.mic_level if cfg.mic_level >= 0 else "unchanged")
+    audio.background(run)
 
 
 def apply_eq(cfg: tuning.Config) -> None:
@@ -841,6 +898,8 @@ def main() -> int:
         sl.mixer.stop_all()
         if sl.player > 1:
             sl.gone_at = now
+        else:
+            battery_badge(None)
 
     sdnotify.notify("READY=1")
     try:
@@ -854,9 +913,11 @@ def main() -> int:
                     stamp = None
                     if path == tuning.CONFIG_PATH:
                         log.info("back to the normal settings")
+                        popup("Using the all-games settings")
                     else:
-                        log.info("%s started: using its profile",
-                                 profiles.profiles().get(appid, f"game {appid}"))
+                        name = profiles.profiles().get(path.stem, f"game {appid}")
+                        log.info("%s started: using its profile", name)
+                        popup(f"Using your {name} settings")
             if now >= next_check:  # settings changed?
                 next_check = now + 1
                 was = CAPTURE.active
@@ -877,6 +938,7 @@ def main() -> int:
                         se.apply_audio()
                         if not cfg.switch_audio:
                             se.restore_audio()
+                    apply_levels(cfg, path)
                     log.info("settings reloaded")
             if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
@@ -947,6 +1009,10 @@ def main() -> int:
                     se.apply_sleep()
                     se.apply_lights()
                     se.apply_audio()
+                    if n == 1:
+                        apply_levels(cfg, path, force=True)
+                    popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
+                           else "Controller") + f" connected ({se.kind})")
                     if n in desktop_players() and se.mouse:  # kept across a driver restart
                         se.desktop = extras.Desktop(se.mouse)
                         log.info("player %d: desktop mode still on", n)
