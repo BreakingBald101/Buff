@@ -1179,8 +1179,26 @@ class AdvancedPage(QWidget):
         main.sponsor_label.setOpenExternalLinks(True)
         main.sponsor_label.setWordWrap(True)
         main.sponsor_label.setVisible(False)  # shown once the project has Sponsors set up
+        from buff import autoupdate
+        auto = QCheckBox("Update Buff automatically (only while you're not playing; you get a "
+                         "notification when it's done)")
+        possible, why = autoupdate.can_update()
+        auto.setChecked(possible and autoupdate.enabled())
+        auto.setEnabled(possible)
+        if not possible:
+            auto.setToolTip(why)
+
+        def auto_changed(on: bool) -> None:
+            autoupdate.set_enabled(on)
+            if on and not check.isChecked():
+                check.setChecked(True)  # it needs the version check
+        auto.toggled.connect(auto_changed)
+        check.toggled.connect(lambda on: None if on else auto.setChecked(False))
         a.addWidget(about)
         a.addWidget(check)
+        a.addWidget(auto)
+        if not possible:
+            a.addWidget(theme.muted(QLabel(why)))
         a.addWidget(main.sponsor_label)
         self.help = scrolling(self.record_box(), self.report_box(), about_box)
 

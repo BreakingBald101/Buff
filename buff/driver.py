@@ -18,6 +18,7 @@ import signal
 import sys
 import time
 
+from buff import __version__
 from buff import control, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
@@ -674,6 +675,8 @@ def main() -> int:
                                      profiles.profiles().get(path.stem, path.stem)),
                     "choice": status.choice(),
                     "game": appid,
+                    "version": __version__,
+                    "playing": any(now - se.last_input < 120 for se in sessions()),
                     "desktop": any(se.desktop for se in sessions()),
                     "light": ("#%02x%02x%02x" % lead.shown_light
                               if lead and lead.soft and lead.shown_light else None),

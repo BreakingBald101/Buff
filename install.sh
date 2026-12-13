@@ -4,7 +4,11 @@
 #
 #   ./install.sh          copy Buff into ~/.local/share/buff and set it up
 #   ./install.sh --dev    run Buff straight from this folder (for working on it)
+#   ./install.sh --update used by Buff's automatic updates: no password, no questions
 set -euo pipefail
+MODE="${1:-}"
+UPDATE=false
+[[ "$MODE" == "--update" ]] && UPDATE=true
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -59,7 +63,8 @@ elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
         hint
     fi
     echo
-    read -r -p "Or download PySide6 into Buff's own folder now (about 250 MB)? [y/N] " yn
+    yn=n
+    $UPDATE || read -r -p "Or download PySide6 into Buff's own folder now (about 250 MB)? [y/N] " yn
     if [[ "$yn" =~ ^[Yy] ]]; then
         if ! "$PY" -m venv --system-site-packages "$APP_ENV"; then
             echo "Couldn't make the folder. On Debian/Ubuntu first run:  sudo apt install python3-venv"
@@ -73,27 +78,43 @@ elif ! "$PY" -c 'import PySide6' 2>/dev/null; then
 fi
 
 echo "1/4  Permission rule (needs your password)"
-if $STEAMOS && ! sudo -n true 2>/dev/null; then
-    echo "(Steam Deck: if you've never set a password, press Ctrl+C, run  passwd  to set"
-    echo " one, then run this installer again.)"
+if [[ -f "$RULE" && "$(cat "$HERE/udev/70-buff.rules")" == "$(cat "$RULE")" ]]; then
+    echo "     already in place"
+elif $UPDATE; then
+    echo "NEEDS-RULE: the permission rule changed; it needs the installer run by hand"
+else
+    if $STEAMOS && ! sudo -n true 2>/dev/null; then
+        echo "(Steam Deck: if you've never set a password, press Ctrl+C, run  passwd  to set"
+        echo " one, then run this installer again.)"
+    fi
+    sudo install -m 644 "$HERE/udev/70-buff.rules" "$RULE"
+    # An earlier hand-made rule from Buff's first tests, if present.
+    if [[ -f /etc/udev/rules.d/70-scuf-envision.rules ]] && grep -q 1b1c /etc/udev/rules.d/70-scuf-envision.rules; then
+        sudo rm -f /etc/udev/rules.d/70-scuf-envision.rules
+    fi
+    sudo udevadm control --reload
+    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
 fi
-sudo install -m 644 "$HERE/udev/70-buff.rules" "$RULE"
-# An earlier hand-made rule from Buff's first tests, if present.
-if [[ -f /etc/udev/rules.d/70-scuf-envision.rules ]] && grep -q 1b1c /etc/udev/rules.d/70-scuf-envision.rules; then
-    sudo rm -f /etc/udev/rules.d/70-scuf-envision.rules
-fi
-sudo udevadm control --reload
-sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc
 
 echo "2/4  Program files"
-if [[ "${1:-}" == "--dev" ]]; then
+if [[ "$MODE" == "--dev" ]]; then
     PYPATH="$HERE"
 else
-    rm -rf "$DEST"
-    mkdir -p "$DEST"
-    cp -r "$HERE/buff" "$DEST/"
-    find "$DEST" -name __pycache__ -prune -exec rm -rf {} +
-    PYPATH="$DEST"
+    # Each version gets its own folder, so a running driver keeps the files it started
+    # with until it restarts; "current" points at the newest.
+    VERSION=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import buff; print(buff.__version__)' "$HERE")
+    VERSIONS="$DEST/versions"
+    rm -rf "$DEST/buff"  # the layout before versions
+    rm -rf "${VERSIONS:?}/$VERSION"
+    mkdir -p "$VERSIONS/$VERSION"
+    cp -r "$HERE/buff" "$VERSIONS/$VERSION/"
+    find "$VERSIONS/$VERSION" -name __pycache__ -prune -exec rm -rf {} +
+    ln -sfn "$VERSION" "$VERSIONS/current"
+    # keep this version and the one before it
+    for old in $(ls -1 "$VERSIONS" | grep -v '^current$' | sort -V | head -n -2); do
+        rm -rf "${VERSIONS:?}/$old"
+    done
+    PYPATH="$VERSIONS/$VERSION"
 fi
 
 echo "3/4  App launcher"
@@ -142,8 +163,10 @@ Icon=buff
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 DESKTOP
-    pkill -f "python.* -m buff.tray" 2>/dev/null || true
-    (setsid "$BIN/buff-tray" >/dev/null 2>&1 &)
+    if ! $UPDATE; then  # an update restarts it when it switches the driver over
+        pkill -f "python.* -m buff.tray" 2>/dev/null || true
+        (setsid "$BIN/buff-tray" >/dev/null 2>&1 &)
+    fi
 fi
 
 echo "4/4  Driver service (starts now and at every login)"
@@ -165,8 +188,36 @@ RestartSec=3
 [Install]
 WantedBy=default.target
 UNIT
+# Automatic updates: the timer runs often but does nothing unless the person turned them
+# on in the app (Help and reports), and asks GitHub at most once a day.
+cat > "$UNITS/buff-update.service" <<UNIT
+[Unit]
+Description=Buff: automatic update (only if switched on in the app)
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=$PYPATH
+ExecStart=$PY -m buff.autoupdate
+UNIT
+cat > "$UNITS/buff-update.timer" <<UNIT
+[Unit]
+Description=Buff: look for an update now and then (only if switched on in the app)
+
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl --user daemon-reload
 systemctl --user enable buff.service >/dev/null 2>&1
+systemctl --user enable --now buff-update.timer >/dev/null 2>&1 || true
+if $UPDATE; then
+    echo "Installed Buff ${VERSION:-} beside the running one."
+    exit 0
+fi
 # Stop then start (not restart): a restart deliberately keeps the old virtual pad, and
 # after an update the pad should be made fresh. Games running now lose it for a moment.
 systemctl --user stop buff.service 2>/dev/null || true

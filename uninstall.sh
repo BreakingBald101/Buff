@@ -4,8 +4,9 @@ set -euo pipefail
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
 
-systemctl --user disable --now buff.service 2>/dev/null || true
-rm -f "$CONF/systemd/user/buff.service"
+systemctl --user disable --now buff.service buff-update.timer 2>/dev/null || true
+rm -f "$CONF/systemd/user/buff.service" "$CONF/systemd/user/buff-update.service" \
+      "$CONF/systemd/user/buff-update.timer"
 systemctl --user daemon-reload
 rm -rf "$DATA/buff" "$DATA/buff-app-env"
 pkill -f "python.* -m buff.tray" 2>/dev/null || true

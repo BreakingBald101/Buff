@@ -491,6 +491,7 @@ def test_players_come_and_go(monkeypatch):
             self.node, self.pad, self.kind, self.hidden = node, pad, "wireless", True
             self.fd, self.w = pipe_fd()
             self.battery, self.charge, self.desktop, self.soft = 80, 2, None, False
+            self.last_input = 0.0
             self.shown_light, self.wake, self.many, self.player_no = None, False, False, 1
             self.closed = False
             self.match = types.SimpleNamespace(name="SCUF Envision Pro V2", how="known",

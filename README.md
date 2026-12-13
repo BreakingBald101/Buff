@@ -145,7 +145,9 @@ Game") isn't in those files, but while it's running it's offered at the top of t
 
 To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
 
-To update: get the new version (`git pull`) and run `./install.sh` again. Your settings
+To update: run the one-line installer again, or `git pull` and `./install.sh`. Or tick
+**Update Buff automatically** under Help and reports: it installs new releases by itself,
+only while you aren't playing, and tells you when it has. Your settings
 and profiles are kept.
 
 ## Other models and firmware
