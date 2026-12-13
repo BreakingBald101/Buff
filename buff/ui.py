@@ -2874,7 +2874,31 @@ def main() -> int:
     theme.start(application)
     application.setWindowIcon(QIcon(ICON))
 
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    name = f"buff-app-{os.getuid()}"
+    other = QLocalSocket()
+    other.connectToServer(name)
+    if other.waitForConnected(500):  # already open: bring that window forward instead
+        other.write(b"show")
+        other.waitForBytesWritten(500)
+        other.disconnectFromServer()
+        return 0
+    server = QLocalServer()
+    QLocalServer.removeServer(name)  # one left by a crash
+    server.listen(name)
+
     w = MainWindow()
+
+    def show_again() -> None:
+        conn = server.nextPendingConnection()
+        if conn:
+            conn.deleteLater()
+        if w.isMinimized():
+            w.showNormal()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+    server.newConnection.connect(show_again)
     w.show()
     return application.exec()
 

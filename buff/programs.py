@@ -8,6 +8,7 @@ Buff runs as three pieces:
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -90,3 +91,23 @@ def restart_all() -> None:
 def quit_all() -> None:
     stop_driver()
     stop_tray()
+
+
+_HELD: list = []  # locks kept open for the life of the program
+
+
+def only_one(name: str, folder: Path | None = None) -> bool:
+    """Take this program's lock; False if another copy is already running. The lock goes
+    when the process ends, however it ends, so a crash can't leave it stuck."""
+    from buff import status
+    folder = folder or status.RUNTIME
+    try:
+        f = open(folder / f"buff-{name}.lock", "w")
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return False
+    except OSError:
+        return True  # no runtime folder: don't stop Buff over it
+    _HELD.append(f)
+    return True

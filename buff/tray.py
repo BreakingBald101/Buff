@@ -159,6 +159,10 @@ class Tray:
 def main() -> int:
     from buff import diagnose
     diagnose.install_crash_log()
+    from buff import programs
+    if not programs.only_one("tray"):
+        print("Buff's tray icon is already running.", file=sys.stderr)
+        return 0
     app = QApplication(sys.argv)
     app.setApplicationName("Buff")
     app.setQuitOnLastWindowClosed(False)

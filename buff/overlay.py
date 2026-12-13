@@ -379,6 +379,10 @@ def main() -> int:
         os.environ["QT_WAYLAND_SHELL_INTEGRATION"] = "layer-shell"
     elif os.environ.get("DISPLAY"):
         os.environ["QT_QPA_PLATFORM"] = "xcb"  # override-redirect windows never take focus
+    from buff import programs
+    if not programs.only_one("overlay"):
+        print("Buff's quick menu is already running.", file=sys.stderr)
+        return 0
     app = QApplication(sys.argv)
     app.setApplicationName("Buff overlay")
     app.setQuitOnLastWindowClosed(False)

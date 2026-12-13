@@ -763,3 +763,10 @@ def test_programs_patterns_match_only_buff():
     assert re.search(programs.OVERLAY, "/usr/bin/python3.14 -m buff.overlay")
     assert not re.search(programs.TRAY, "/usr/bin/python3 -m buff.ui")
     assert not re.search(programs.OVERLAY, "/usr/bin/python3 -m buff.tray")
+
+
+def test_only_one_copy_of_each_program(tmp_path):
+    from buff import programs
+    assert programs.only_one("thing", tmp_path)
+    assert not programs.only_one("thing", tmp_path)  # a second copy is turned away
+    assert programs.only_one("other", tmp_path)
