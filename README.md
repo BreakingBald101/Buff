@@ -53,7 +53,9 @@ the **rumble motors work** in games.
 - Copes with the controller sleeping and waking, and keeps the same virtual pad when
   the driver restarts, so games and Steam never lose the controller.
 
-Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton.
+Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton, with one
+controller. Buff is new: if something doesn't work for you, please
+[report it](#reporting-a-problem).
 
 ### No rumble? Eco mode
 
@@ -99,7 +101,9 @@ sudo pacman -S pyside6
 # Steam Deck (SteamOS), Bazzite and other read-only systems: nothing to install first
 ```
 
-Tested on Fedora 43, Nobara, Debian 13, Ubuntu 22.04 and 24.04, and Arch.
+Used daily on Nobara. The installer, tests and app have also been checked on clean
+Fedora 43, Debian 13, Ubuntu 22.04 and 24.04, and Arch systems (without a controller
+attached), so reports from real machines on those are welcome.
 
 **Steam Deck:** switch to Desktop Mode, open Konsole, and run the installer from there
 (get Buff with `git clone` or the green Code → Download ZIP button on GitHub). The
