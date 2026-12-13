@@ -3585,7 +3585,9 @@ class MainWindow(QMainWindow):
         # The battery at a glance: level, charging, full, draining, or a charging problem.
         self.power_icon = QLabel()
         self.power_text = QLabel()
-        for w in (self.power_icon, self.power_text):
+        self.signal_icon = QLabel()  # wireless only: how good the connection is
+        self.signal_text = QLabel()
+        for w in (self.power_icon, self.power_text, self.signal_icon, self.signal_text):
             top.addWidget(w)
             w.setVisible(False)
         top.addSpacing(8)
@@ -3777,6 +3779,7 @@ class MainWindow(QMainWindow):
         from buff import battery, batteryicon
         players = [c for c in note.get("controllers") or [] if c.get("battery") is not None
                    or batteryicon.state_of(c)[0] == battery.PROBLEM]
+        self.show_signal(note)
         if not note.get("connected") or not players:
             self.power_icon.setVisible(False)
             self.power_text.setVisible(False)
@@ -3803,6 +3806,31 @@ class MainWindow(QMainWindow):
             self.power_text.setStyleSheet(f"color: {batteryicon.RED}; font-weight: bold;")
         else:
             self.power_text.setStyleSheet("")
+
+    def show_signal(self, note: dict) -> None:
+        from buff import batteryicon
+        wireless = [c for c in note.get("controllers") or [] if c.get("connection") == "wireless"]
+        if not note.get("connected") or not wireless:
+            self.signal_icon.setVisible(False)
+            self.signal_text.setVisible(False)
+            return
+        # with several, the weakest connection
+        pick = min(wireless, key=lambda c: (c.get("signal") or {}).get("bars", 4))
+        sig = pick.get("signal")
+        self.signal_icon.setPixmap(batteryicon.signal_pixmap(sig["bars"] if sig else None, 24))
+        self.signal_text.setText(sig["words"] if sig else "checking…")
+        if sig:
+            tip = (f"Wireless signal: {sig['words']}. The controller answered in about {sig['ms']} ms"
+                   if sig.get("ms") is not None else f"Wireless signal: {sig['words']}")
+            tip += (f", and missed {sig['missed']} of the last {sig['of']} checks." if sig["missed"]
+                    else " every time lately.")
+            if sig["bars"] < 3:
+                tip += " Moving closer to the receiver, or giving it a clear line of sight (a USB extension cable helps), makes it stronger."
+        else:
+            tip = "Wireless signal: Buff times the controller's answers for about 10 seconds first."
+        for w in (self.signal_icon, self.signal_text):
+            w.setToolTip(tip)
+            w.setVisible(True)
 
     def toggle_driver(self) -> None:
         from buff import programs

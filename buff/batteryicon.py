@@ -73,3 +73,22 @@ def state_of(entry: dict) -> tuple[str, str]:
     if code == 3:
         return battery.FULL, "Fully charged."
     return (battery.DRAINING, "On battery.") if entry.get("battery") is not None else (battery.UNKNOWN, "")
+
+
+def signal_pixmap(bars: int | None, size: int = 64) -> QPixmap:
+    """Three rising bars, lit to the connection's quality: green, yellow or red."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 64, size / 64)
+    lit = QColor({3: GREEN, 2: YELLOW, 1: RED}.get(bars or 0, GREY))
+    dim = QColor(GREY)
+    dim.setAlpha(90)
+    p.setPen(Qt.PenStyle.NoPen)
+    for i in range(3):
+        h = 16 + i * 14
+        p.setBrush(lit if bars and i < bars else dim)
+        p.drawRoundedRect(QRectF(8 + i * 18, 56 - h, 12, h), 3, 3)
+    p.end()
+    return pm

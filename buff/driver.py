@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import audio, battery, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, battery, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -219,6 +219,10 @@ class Session:
                 self.commands = control.Commands(cmd_node, control.LINK[self.kind])
             except OSError as e:
                 log.warning("command channel unavailable: %s", e)
+        self.link_watch = None  # wireless signal, judged by how fast the controller answers
+        if cmd_node and self.kind == "wireless":
+            self.link_watch = linkwatch.LinkWatch(cmd_node)
+            self.link_watch.start()
         self.hidden = device.find_gamepad(hidraw) or (None if others else device.find_gamepad())
         self.private = self.hidden is None and device.private_gamepad()
         if self.hidden:
@@ -921,6 +925,8 @@ class Session:
                 self.motors = None
 
     def close(self) -> None:
+        if getattr(self, "link_watch", None):
+            self.link_watch.stop()
         self.menu_close()
         if getattr(self, "player_no", 1) == 1:
             self.restore_audio(wait=True)
@@ -1412,6 +1418,8 @@ def main() -> int:
                                    if hasattr(sl.session, "drain") else None),
                     "power": (sl.session.charge_watch.state()
                               if hasattr(sl.session, "charge_watch") else None),
+                    "signal": (sl.session.link_watch.summary()
+                               if getattr(sl.session, "link_watch", None) else None),
                     "sleep": getattr(sl.session, "sleep_now", "unknown"),
                 } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                 first = players[0] if players else {}
