@@ -2526,6 +2526,19 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         top.addWidget(self.driver_label, 1)
         top.addWidget(self.driver_button)
+        self.restart_button = QPushButton("Restart Buff")
+        self.restart_button.setToolTip(tip_text(
+            "Restarts the driver, the tray icon and the quick menu, for when something is "
+            "stuck. Input pauses for a second, so not mid-fight."))
+        self.restart_button.clicked.connect(self.restart_buff)
+        top.addWidget(self.restart_button)
+        self.quit_button = QPushButton("Quit Buff")
+        self.quit_button.setToolTip(tip_text(
+            "Stops the driver, the tray icon and the quick menu until you start them again "
+            "(Start driver, the Buff app, or your next login). Games then see the controller "
+            "as Linux does."))
+        self.quit_button.clicked.connect(self.quit_buff)
+        top.addWidget(self.quit_button)
         tabs = QTabWidget()
         self.test = TestPage()
         tabs.addTab(self.test, "Test")
@@ -2595,10 +2608,38 @@ class MainWindow(QMainWindow):
         self.driver_button.setVisible(True)
 
     def toggle_driver(self) -> None:
-        r = systemctl("stop" if driver_active() else "start", SERVICE)
+        from buff import programs
+        if driver_active():
+            r = systemctl("stop", SERVICE)
+        else:
+            r = systemctl("start", SERVICE)
+            if not programs.tray_running():
+                programs.start_tray()
         if r.returncode:
             QMessageBox.warning(self, "Buff", r.stderr or "systemctl failed")
         self.show_driver()
+
+    def restart_buff(self) -> None:
+        from buff import programs
+        self.restart_button.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            programs.restart_all()
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.restart_button.setEnabled(True)
+        self.show_driver()
+
+    def quit_buff(self) -> None:
+        from buff import programs
+        if QMessageBox.question(
+                self, "Quit Buff",
+                "Stop the driver, the tray icon and the quick menu? Games will see the "
+                "controller as Linux does until you start Buff again.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        programs.quit_all()
+        self.window().close()
 
     def open_tool(self, which: str) -> None:
         if self.tool is not None:

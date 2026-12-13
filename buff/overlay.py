@@ -320,9 +320,14 @@ def main() -> int:
         return 0
     app.aboutToQuit.connect(overlay.close)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
-    tick = QTimer()  # lets Python see the signal while Qt waits
+    parent = os.getppid()
+
+    def check_parent() -> None:  # lets Python see signals while Qt waits, too
+        if parent != 1 and os.getppid() != parent:  # the tray is gone: so is the menu
+            app.quit()
+    tick = QTimer()
     tick.start(500)
-    tick.timeout.connect(lambda: None)
+    tick.timeout.connect(check_parent)
     return app.exec()
 
 

@@ -121,13 +121,31 @@ class Tray:
                 pick.addSeparator()
 
         m.addAction("Open Buff", self.open_app)
+        m.addSeparator()
         if running:
-            m.addAction("Pause the driver (games see the controller as Linux does)",
+            m.addAction("Stop the driver (games see the controller as Linux does)",
                         lambda: systemctl("stop", SERVICE))
         else:
-            m.addAction("Resume the driver", lambda: systemctl("start", SERVICE))
+            m.addAction("Start the driver", lambda: systemctl("start", SERVICE))
+        m.addAction("Restart Buff (driver, icon and quick menu)", self.restart_all)
+        m.addAction("Close the quick menu if it's stuck", self.close_menu)
         m.addSeparator()
-        m.addAction("Hide this icon (until next login; the quick menu stops too)", self.app.quit)
+        m.addAction("Hide this icon (the quick menu stops too)", self.app.quit)
+        m.addAction("Quit Buff (driver, icon and quick menu)", self.quit_all)
+
+    def restart_all(self) -> None:
+        from buff import programs
+        systemctl("restart", SERVICE)
+        programs.start_tray(delay=1.5)  # a fresh icon and quick menu, after this one quits
+        self.app.quit()
+
+    def quit_all(self) -> None:
+        systemctl("stop", SERVICE)
+        self.app.quit()
+
+    def close_menu(self) -> None:
+        from buff import quickmenu
+        quickmenu.send({"menu": "close"})
 
     def clicked(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

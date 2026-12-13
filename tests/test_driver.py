@@ -754,3 +754,12 @@ def test_finding_pulses_the_motors_and_flashes_then_stops():
         assert sent == [(0, 0)]
     finally:
         d.time.monotonic = real
+
+
+def test_programs_patterns_match_only_buff():
+    import re
+    from buff import programs
+    assert re.search(programs.TRAY, "/usr/bin/python3 -m buff.tray")
+    assert re.search(programs.OVERLAY, "/usr/bin/python3.14 -m buff.overlay")
+    assert not re.search(programs.TRAY, "/usr/bin/python3 -m buff.ui")
+    assert not re.search(programs.OVERLAY, "/usr/bin/python3 -m buff.tray")
