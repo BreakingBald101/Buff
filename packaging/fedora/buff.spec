@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.3
+Version:        0.13.4
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -48,6 +48,13 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.4-1
+- Sound switches back to your speakers when the headset is unplugged from the
+  controller, and to the headset when it's plugged in; battery icon (charging, full,
+  draining, problems) and wireless signal bars in the app, tray and Quick Menu
+  Overlay, with charge reminders and weak-signal and dropout warnings; desktop mode
+  from the Quick Menu Overlay, tray and app; overlays open on the game's monitor.
+
 * Sun Dec 13 2026 Buff contributors - 0.13.3-1
 - The paddles, side buttons and G-keys keep working while Buff sets the light (G1
   closes the quick menu, G5 works with it open); G2-G4 given another job no longer

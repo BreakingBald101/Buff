@@ -49,7 +49,11 @@ the **rumble motors work** in games.
   one click sets the buttons to common game keys.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
   To save battery they can dim when idle and when the battery is low.
-- **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
+- **Battery** in the app's top bar, the tray and the Quick Menu Overlay: charging, full, draining
+  (with time left) and charging problems, with a warning at 15% and 5%, a reminder to charge
+  when a game closes on a low battery, and a note when it's fully charged.
+- **Wireless signal bars** (from how quickly the controller answers, since it doesn't report
+  its signal), a pop-up if it turns weak mid-game, and a tip if the connection keeps dropping.
 - **Sleep timer**: choose when the controller switches itself off (1 minute to 1 hour, or
   never), instead of its fixed 10 minutes.
 - **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
@@ -58,14 +62,15 @@ the **rumble motors work** in games.
   extra button.
 - **Shortcuts:** hold the Player button and press G1 to follow the running game's
   profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
-  stick moves the mouse, A clicks, the d-pad is the arrow keys). Desktop mode stays on
+  stick moves the mouse, A clicks, the d-pad is the arrow keys; also in the Quick Menu
+  Overlay, the tray menu and the app). Desktop mode stays on
   through a driver restart. Settings picked by hand during a game go back to following
   the game when it closes.
 - **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
   test; mute the mic from any button (a short buzz and a notification say which), or hold
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer and a soundboard; push to talk; use the headset and its mic as the computer's default while the
-  controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
+  controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
 - **Button History Overlay** (for practising combos: choose how many rows, how long they stay, where it sits or drag it, size, see-through, timing and the right stick, with a live preview), **the light as a signal** (mic muted, push to talk, recording)
 - **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): pick a button, such as G1, and pressing it in a game
   opens a menu over the game without minimizing it: the settings in use, volume, mic,
