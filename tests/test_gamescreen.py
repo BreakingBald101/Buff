@@ -1,4 +1,7 @@
-from buff import gamescreen
+import pytest
+
+pytest.importorskip("PySide6")
+from buff import gamescreen  # noqa: E402
 
 
 def test_only_monitors_qt_knows():
