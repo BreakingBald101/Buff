@@ -1838,9 +1838,9 @@ class SettingsPage(QWidget):
             grid.addWidget(combo, row, base + 1)
             grid.addWidget(hold, row, base + 2)
         own = theme.muted(QLabel(
-            "G2, G3 and G4 also keep the controller's own jobs (headset volume down, up and "
-            "mute) when you give them another one: the controller does those by itself. "
-            "Left on their own job, they work even while Buff sets the light."))
+            "Giving G2, G3 or G4 another job stops their own one (headset volume and mute). "
+            "To do that Buff has to run the controller's light, so its own lighting is "
+            "copied: a fading rainbow, unless you pick another on the Lights page."))
         own.setWordWrap(True)
         col.addWidget(own)
         main_box = self.main_buttons_box()
@@ -2518,6 +2518,7 @@ class SettingsPage(QWidget):
         f = QFormLayout(box)
         self.light_mode = QComboBox()
         for value, label in (("controller", "The controller's own lighting"),
+                             ("rainbow", "Fading rainbow (like the controller's own)"),
                              ("colour", "One colour"),
                              ("player", "Player number (blue, red, green, yellow)"),
                              ("rumble", "Pulse with the game's rumble"),

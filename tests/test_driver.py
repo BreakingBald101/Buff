@@ -865,3 +865,19 @@ def test_history_button_saved(tmp_path):
 def test_light_hex_takes_the_whole_frame():
     assert driver.light_hex(((255, 0, 16),) * 9) == "#ff0010"
     assert driver.light_hex(None) is None and driver.light_hex(()) is None
+
+
+def test_rainbow_and_staying_in_software_mode():
+    c = tuning.Config()
+    assert tuning.light_rgb(c) is None  # the controller's own lighting
+    assert not tuning.stops_own_jobs(c)
+    c.buttons["G3"] = "A"  # G3 has another job: keep software mode, copy the rainbow
+    assert tuning.stops_own_jobs(c)
+    a, b = tuning.light_rgb(c, now=0.0), tuning.light_rgb(c, now=4.0)
+    assert a == (255, 0, 0) and a != b and max(b) == 255
+    assert tuning.light_rgb(c, now=tuning.RAINBOW_PERIOD) == a  # goes round
+    c.buttons["G3"], c.hold["G2"] = "none", "B"
+    assert tuning.stops_own_jobs(c)
+    c.hold["G2"] = "none"
+    c.light_mode = "rainbow"
+    assert tuning.light_rgb(c, now=0.0) == (round(255 * c.light_brightness), 0, 0)

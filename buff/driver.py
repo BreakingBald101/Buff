@@ -322,7 +322,8 @@ class Session:
         lighting back (hardware mode). Never raises."""
         want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no, self.dimmed,
                                                            getattr(self, "react", 0.0),
-                                                           getattr(self, "battery", None))
+                                                           getattr(self, "battery", None),
+                                                           time.monotonic())
         if getattr(self, "menu_open", False) and _global("light"):
             want = MENU_LIGHT  # inputs are going to the menu, not the game
         flags = self.indicator_flags() if self.cfg.indicators and not self.resting else set()
@@ -362,6 +363,16 @@ class Session:
         charge, battery = getattr(self, "charge", 0), getattr(self, "battery", None)
         on_power = charge in (status.CHARGING, status.FULL) or getattr(self, "kind", "") == "wired"
         return tuning.dim_light(self.cfg, time.monotonic() - self.last_input, battery, on_power)
+
+    def rainbow_tick(self, now: float) -> None:
+        """Keep the fading rainbow moving (about 8 updates a second)."""
+        if not self.soft or self.resting or now - getattr(self, "rainbow_at", 0.0) < 0.125:
+            return
+        c = self.cfg
+        if c.light_mode == "rainbow" or (c.light_mode == "controller"
+                                         and tuning.stops_own_jobs(c)):
+            self.rainbow_at = now
+            self.apply_lights()
 
     def idle_check(self, now: float) -> None:
         """After a quiet spell, hand the controller back so it can go to sleep as usual;
@@ -1420,6 +1431,8 @@ def main() -> int:
                         sl.quiet_until = now + 10  # at most one line per 10 s
                     sl.rumbling = any(level)
                     se.find_tick(now)
+                    if hasattr(se, "rainbow_tick"):
+                        se.rainbow_tick(now)
                     if CAPTURE.active:
                         CAPTURE.changed("rumble", sl.player, level=list(level))
                     se.rumble(level)

@@ -160,7 +160,7 @@ light = 1.0          # 0-2: the small, fast motor on top of strength (buzzes, en
 
 [lights]
 # The light along the G-key strip.
-mode = "controller"  # "controller" (its own lighting), "colour", "player", "rumble" (pulses with the game's rumble), "battery" (green to red), or "off"
+mode = "controller"  # "controller" (its own lighting; a copy of its rainbow while G2-G4 have other jobs), "rainbow", "colour", "player", "rumble" (pulses with the game's rumble), "battery" (green to red), or "off"
 colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
@@ -693,7 +693,23 @@ def sticks(lx: int, ly: int, rx: int, ry: int, pressed: set[str],
     return lx, ly, rx, ry
 
 
-LIGHT_MODES = ("controller", "colour", "player", "rumble", "battery", "off")
+LIGHT_MODES = ("controller", "rainbow", "colour", "player", "rumble", "battery", "off")
+RAINBOW_PERIOD = 12.0  # s for the fading rainbow to go round once
+OWN_JOB_KEYS = ("G2", "G3", "G4")  # their own jobs stop only in software mode
+
+
+def stops_own_jobs(c: "Config") -> bool:
+    """Whether G2-G4 have other jobs, so the controller must be kept in software mode, where
+    it doesn't also change the headset volume for them."""
+    return any(c.buttons.get(g, "none") != "none" or c.hold.get(g, "none") != "none"
+               for g in OWN_JOB_KEYS)
+
+
+def rainbow(now: float, k: float = 1.0) -> tuple[int, int, int]:
+    """A slowly fading rainbow, like the controller's own lighting."""
+    import colorsys
+    h = round((now % RAINBOW_PERIOD) / RAINBOW_PERIOD * 144) / 144  # ~12 steps a second
+    return tuple(round(v * 255 * k) for v in colorsys.hsv_to_rgb(h, 1.0, 1.0))
 PLAYER_COLOURS = ((79, 195, 247), (235, 87, 87), (111, 207, 116), (242, 201, 76))  # 1-4
 
 
@@ -749,7 +765,8 @@ def light_frame(base: tuple[int, int, int] | None, flags: set[str], now: float,
 
 
 def light_rgb(c: Config, player: int = 1, dim: bool = False,
-              react: float = 0.0, battery: int | None = None) -> tuple[int, int, int] | None:
+              react: float = 0.0, battery: int | None = None,
+              now: float = 0.0) -> tuple[int, int, int] | None:
     """The colour to show, or None to leave the controller's own lighting alone. dim: the
     battery-saving glow (idle or low battery). react: how hard the game is rumbling (0-1),
     for the "rumble" mode: a low glow of the colour that flares up, towards white, with it."""
@@ -767,6 +784,9 @@ def light_rgb(c: Config, player: int = 1, dim: bool = False,
         k = c.light_brightness * (0.15 + 0.85 * react) * (DIM if dim and react == 0 else 1.0)
         white = max(0.0, react - 0.6) / 0.4 * 0.6  # the hardest hits go towards white
         return tuple(round((x + (255 - x) * white) * k) for x in (r, g, b))
+    if c.light_mode == "rainbow" or (c.light_mode == "controller" and stops_own_jobs(c)):
+        # (the controller's own lighting, copied, when it must stay in software mode)
+        return rainbow(now, c.light_brightness * (DIM if dim else 1.0))
     if c.light_mode == "controller":
         return None
     if c.light_mode == "off":
