@@ -1,0 +1,44 @@
+name: Something isn't working
+description: A button, rumble, a game, the app or the installer misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The quickest way to a fix: open **Buff → Advanced → Record the
+        problem**, make the problem happen within 30 seconds, and drag the file it saves
+        (`buff-problem-….zip`, in your home folder) into the box at the bottom. It holds
+        what the controller sent, what Buff did, your Buff settings and logs: nothing else.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+      placeholder: e.g. In Far Cry 4 the right trigger doesn't shoot; it should.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be made to happen?
+      placeholder: |
+        1. Controller on, wireless
+        2. Start the game, load a save
+        3. Pull the right trigger
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is the controller connected?
+      options: [Wireless (receiver), Cable (wired mode), Both / not sure]
+  - type: input
+    id: game
+    attributes:
+      label: Game or app involved (if any)
+  - type: textarea
+    id: report
+    attributes:
+      label: Buff's report or recording
+      description: >-
+        Drag the buff-problem-….zip here, or paste Advanced → Copy a report.
+        If the app won't open, run `python3 -m buff.diagnose` in Buff's folder and paste that.
+    validations:
+      required: true

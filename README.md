@@ -144,6 +144,21 @@ sample messages, nothing personal. With that, the model can be built in.
 Back paddles and other buttons a controller doesn't declare to Linux (like the V2's
 paddles and side buttons) can't be taught this way yet; a report lets them be added.
 
+## Reporting a problem
+
+Buff never sends anything about you on its own. When something goes wrong, it can
+gather what's needed for a fix, for you to attach:
+
+- **Advanced → Record the problem:** press it, make the problem happen within 30
+  seconds, and Buff saves one file (`~/buff-problem-….zip`) with what the controller
+  sent, what Buff passed to games and what it decided, plus the report below, your Buff
+  settings and recent logs. Your home folder and user name are taken out.
+- **Advanced → Copy a report:** a shorter text version to paste.
+
+Then [open an issue](../../issues/new/choose) and drag the file in. The only thing Buff
+fetches from the internet is a once-a-day look at whether a newer version is out; turn
+that off under Advanced.
+
 ## Troubleshooting
 
 - **The app says the controller is off, but it's on.** Check the cable or receiver is

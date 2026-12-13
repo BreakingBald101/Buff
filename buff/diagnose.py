@@ -12,9 +12,44 @@ import os
 import platform
 import select
 import subprocess
+import sys
 import time
+import traceback
+import zipfile
+from pathlib import Path
 
-from buff import device, hiddesc, status
+from buff import __version__, capture, device, hiddesc, status
+
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "buff"
+CRASH_LOG = STATE / "app-crash.log"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "buff"
+
+
+def scrub(text: str) -> str:
+    """Take the home folder and user name out of text that goes into a report."""
+    home = str(Path.home())
+    user = os.environ.get("USER") or os.path.basename(home)
+    text = text.replace(home, "~")
+    if len(user) >= 3:
+        text = text.replace(user, "<user>")
+    return text
+
+
+def install_crash_log() -> None:
+    """Keep a note of the app's or tray's crashes, for problem reports."""
+    previous = sys.excepthook
+
+    def hook(kind, value, tb):
+        try:
+            STATE.mkdir(parents=True, exist_ok=True)
+            with open(CRASH_LOG, "a") as f:
+                f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} Buff {__version__}\n")
+                f.write("".join(traceback.format_exception(kind, value, tb)))
+        except OSError:
+            pass
+        previous(kind, value, tb)
+    sys.excepthook = hook
+
 
 SAMPLE_SECONDS = 0.6
 
@@ -38,7 +73,8 @@ def _distro() -> str:
 
 def _version() -> str:
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return _run("git", "-C", here, "describe", "--always", "--dirty") or "installed copy"
+    commit = _run("git", "-C", here, "describe", "--always", "--dirty")
+    return f"{__version__}" + (f" ({commit})" if commit else "")
 
 
 def _samples(node: str) -> list[str]:
@@ -97,9 +133,43 @@ def report() -> str:
             lines.append("- Sample messages: " + " ".join(f"`{s}`" for s in _samples(node)))
     if not seen_any:
         lines += ["", "No SCUF or Corsair devices found."]
-    log = _run("journalctl", "--user", "-u", "buff", "-n", "25", "--no-pager", "-o", "cat")
-    lines += ["", "### Driver log (last 25 lines)", "```", log or "(none)", "```"]
-    return "\n".join(lines)
+    log = _run("journalctl", "--user", "-u", "buff", "-n", "60", "--no-pager", "-o", "cat")
+    lines += ["", "### Driver log (last 60 lines)", "```", log or "(none)", "```"]
+    if CRASH_LOG.exists():
+        tail = CRASH_LOG.read_text(errors="replace").splitlines()[-40:]
+        lines += ["", "### App crashes (latest)", "```", *tail, "```"]
+    return scrub("\n".join(lines))
+
+
+def bundle(folder: Path | None = None) -> Path:
+    """One zip with everything a fix might need: the report, the last recording, Buff's
+    settings, learned layouts, crash notes and a longer driver log."""
+    folder = folder or Path.home()
+    path = folder / f"buff-problem-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    def add(name: str, text: str) -> None:
+        z.writestr(name, scrub(text))
+
+    def read(f) -> str:
+        try:
+            return Path(f).read_text(errors="replace")
+        except OSError:
+            return ""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        add("report.md", report())
+        if os.path.exists(capture.RECORD_PATH):
+            add("recording.jsonl", read(capture.RECORD_PATH))
+        add("driver-log.txt", _run("journalctl", "--user", "-u", "buff", "-n", "400",
+                                   "--no-pager", "-o", "cat") or "(none)")
+        for f in sorted(CONFIG.glob("*.toml")) + sorted(CONFIG.glob("profiles/*.toml")) \
+                + sorted(CONFIG.glob("layouts/*.json")):
+            add("settings/" + str(f.relative_to(CONFIG)), read(f))
+        if CRASH_LOG.exists():
+            add("app-crash.log", read(CRASH_LOG))
+        note = status.read()
+        if note:
+            import json
+            add("status.json", json.dumps(note, indent=1))
+    return path
 
 
 if __name__ == "__main__":

@@ -139,6 +139,8 @@ class Tray:
 
 
 def main() -> int:
+    from buff import diagnose
+    diagnose.install_crash_log()
     app = QApplication(sys.argv)
     app.setApplicationName("Buff")
     app.setQuitOnLastWindowClosed(False)

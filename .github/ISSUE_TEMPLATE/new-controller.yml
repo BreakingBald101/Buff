@@ -1,0 +1,30 @@
+name: A controller Buff doesn't know yet
+description: Another SCUF model, or Buff says your firmware describes itself differently.
+labels: [new controller]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Buff leaves controllers it doesn't know as Linux sees them. To add yours:
+        1. Switch it on and open **Buff → Advanced → Copy a report**, and paste it below.
+        2. If you can, also run **Check the button layout** and say whether everything worked
+           afterwards. That alone may be enough to use it today.
+  - type: input
+    id: model
+    attributes:
+      label: Which controller is it?
+      placeholder: e.g. SCUF Envision Pro (first model), bought 2024
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Buff's report
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: extras
+    attributes:
+      label: Extra buttons
+      description: Paddles, side buttons, G-keys... which ones does it have, and do any work?

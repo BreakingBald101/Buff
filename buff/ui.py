@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 import subprocess
+import threading
 import time
 import sys
 from pathlib import Path
@@ -43,7 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import device, profiles, status, tuning
+from buff import __version__, device, profiles, status, tuning, updates
 from buff import control, rumble
 from buff.view import ControllerView
 
@@ -861,6 +862,15 @@ class AdvancedPage(QWidget):
         col.addWidget(self.rumble_box())
         col.addWidget(DriftCheck(main))
         col.addWidget(self.report_box())
+        col.addWidget(self.record_box())
+        check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
+                          "about you is sent)")
+        check.setChecked(updates.enabled())
+        check.toggled.connect(updates.set_enabled)
+        col.addWidget(check)
+        about = QLabel(f"Buff {__version__}")
+        about.setStyleSheet("color: #8b949e;")
+        col.addWidget(about)
         col.addStretch(1)
 
     def report_box(self) -> QGroupBox:
@@ -881,6 +891,65 @@ class AdvancedPage(QWidget):
         col.addWidget(text)
         col.addLayout(row)
         return box
+
+    def record_box(self) -> QGroupBox:
+        box = QGroupBox("Record the problem")
+        col = QVBoxLayout(box)
+        text = QLabel(
+            "For a problem that's hard to describe: press Record, then make the problem "
+            "happen (in a game or on the desktop) within 30 seconds. Buff writes down what "
+            "the controller sent, what it passed to games and what it decided, then saves "
+            "one file with that, this report, your Buff settings and recent logs. Drag the "
+            "file into your GitHub issue. Nothing is sent anywhere by Buff.")
+        text.setWordWrap(True)
+        self.record_button = QPushButton("Record 30 seconds")
+        self.record_button.clicked.connect(self.start_problem_record)
+        self.record_note = QLabel()
+        self.record_note.setWordWrap(True)
+        row = QHBoxLayout()
+        row.addWidget(self.record_button)
+        row.addWidget(self.record_note, 1)
+        col.addWidget(text)
+        col.addLayout(row)
+        self.record_timer = QTimer(self)
+        self.record_timer.timeout.connect(self.tick_problem_record)
+        return box
+
+    def start_problem_record(self) -> None:
+        from buff import capture
+
+        if not driver_active():
+            self.record_note.setText("The driver isn't running: start it (top right) first.")
+            return
+        self.record_until = time.time() + 30
+        try:
+            with open(capture.START_PATH, "w") as f:
+                f.write(str(self.record_until))
+        except OSError as e:
+            self.record_note.setText(f"Couldn't start: {e.strerror}")
+            return
+        self.record_button.setEnabled(False)
+        self.record_timer.start(500)
+        self.tick_problem_record()
+
+    def tick_problem_record(self) -> None:
+        from buff import diagnose
+
+        left = self.record_until - time.time()
+        if left > -1.5:  # give the driver a moment to finish the file
+            self.record_note.setText(f"Recording… make the problem happen now "
+                                     f"({max(0, left):.0f} s left)")
+            return
+        self.record_timer.stop()
+        self.record_note.setText("Saving…")
+        QApplication.processEvents()
+        try:
+            path = diagnose.bundle()
+            self.record_note.setText(f"Saved <b>{path}</b>. Drag it into your GitHub issue "
+                                     "(it holds your Buff settings and logs; nothing else).")
+        except OSError as e:
+            self.record_note.setText(f"Couldn't save: {e}")
+        self.record_button.setEnabled(True)
 
     def copy_report(self) -> None:
         from buff import diagnose
@@ -988,8 +1057,13 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         tabs.addTab(scroll, "Settings")
         tabs.addTab(AdvancedPage(self), "Advanced")
+        self.update_label = QLabel()
+        self.update_label.setOpenExternalLinks(True)
+        self.update_label.setVisible(False)
+        self.update_label.setStyleSheet("color: #4fc3f7;")
         col = QVBoxLayout()
         col.addLayout(top)
+        col.addWidget(self.update_label)
         col.addWidget(tabs, 1)
         root = QWidget()
         root.setLayout(col)
@@ -1000,6 +1074,19 @@ class MainWindow(QMainWindow):
         timer.timeout.connect(self.show_driver)
         timer.start(2000)
         self.show_driver()
+        self.newer: list[str] = []
+        threading.Thread(target=lambda: self.newer.append(updates.latest() or ""),
+                         daemon=True).start()
+        QTimer.singleShot(8000, self.show_update)
+
+    def show_update(self) -> None:
+        tag = self.newer[0] if self.newer else ""
+        if tag:
+            self.update_label.setText(
+                f"A new version of Buff is out ({tag}; you have {__version__}): "
+                f"<a style='color:#4fc3f7' href='{updates.PAGE}'>see what's new</a>, then "
+                "get it and run install.sh again. Your settings are kept.")
+            self.update_label.setVisible(True)
 
     def show_driver(self) -> None:
         if not driver_installed():
@@ -1050,6 +1137,8 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
+    from buff import diagnose
+    diagnose.install_crash_log()
     application = QApplication(sys.argv)
     application.setApplicationName("Buff")
     application.setDesktopFileName("buff")

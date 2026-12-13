@@ -1,1 +1,3 @@
-"""Buff: SCUF Envision Pro V2 support for Linux (setup app now, driver next)."""
+"""Buff: a Linux driver and app for SCUF Envision Pro controllers."""
+
+__version__ = "0.9.0"

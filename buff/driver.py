@@ -19,6 +19,7 @@ import sys
 import time
 
 from buff import control, device, extras, profiles, report, sdnotify, status, tuning
+from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
 
@@ -282,6 +283,9 @@ class Session:
         st = self.decoder.parse(data)
         if st is None:
             return
+        if CAPTURE.active:
+            CAPTURE.write("in", p=self.player_no, raw=data.hex(), pressed=sorted(st.pressed),
+                          sticks=[st.lx, st.ly, st.rx, st.ry], triggers=[st.lt, st.rt])
         self.last_input = time.monotonic()
         if self.resting:  # back in use: show the colour again
             self.resting = False
@@ -312,6 +316,8 @@ class Session:
             self.pad.neutral()
             keys = self.desktop.show(st.lx, st.ly, st.ry, st.rt / 1023, st.pressed,
                                      cfg.mouse_speed, now)
+            if CAPTURE.active:
+                CAPTURE.changed("desktop", self.player_no, keys=sorted(keys))
             if self.kbd:
                 self.kbd.show(keys)
             return
@@ -335,6 +341,9 @@ class Session:
         lx, ly = tuning.stick(st.lx, st.ly, cfg)
         rx, ry = tuning.stick(st.rx, st.ry, cfg)
         self.pad.show(lx, ly, rx, ry, lt, rt, outs)
+        if CAPTURE.active:
+            CAPTURE.changed("out", self.player_no, pressed=sorted(outs),
+                            sticks=[lx, ly, rx, ry], triggers=[round(lt, 3), round(rt, 3)])
         if self.kbd:
             self.kbd.show({c for c in map(tuning.key_code, outs) if c is not None})
 
@@ -439,6 +448,7 @@ class Session:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    log.addHandler(LogToCapture())
     stopping = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.append(True))
@@ -502,6 +512,11 @@ def main() -> int:
                                  profiles.profiles().get(appid, f"game {appid}"))
             if now >= next_check:  # settings changed?
                 next_check = now + 1
+                was = CAPTURE.active
+                CAPTURE.check()
+                if CAPTURE.active and not was:
+                    log.info("recording for a problem report (settings %s, %d controller(s))",
+                             path.name, len(sessions()))
                 if config_stamp(path) != stamp:
                     stamp = config_stamp(path)
                     cfg = load_config(path)
@@ -653,6 +668,8 @@ def main() -> int:
                                  if sl.mixer.last_length else "no set length")
                         sl.quiet_until = now + 10  # at most one line per 10 s
                     sl.rumbling = any(level)
+                    if CAPTURE.active:
+                        CAPTURE.changed("rumble", sl.player, level=list(level))
                     se.rumble(level)
                 except OSError:
                     drop(sl, now)

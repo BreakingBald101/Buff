@@ -1,0 +1,79 @@
+"""Is a newer Buff out? One small question to GitHub, at most once a day.
+
+It asks GitHub's public API for the latest release of Buff and sends nothing about
+you or your computer beyond what any web request carries. Turn it off in the app
+(Advanced → "Check for new versions"), or with BUFF_NO_UPDATE_CHECK=1.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.request
+from pathlib import Path
+
+from buff import __version__
+
+REPO = "BreakingBald101/Buff"
+API = f"https://api.github.com/repos/{REPO}/releases/latest"
+PAGE = f"https://github.com/{REPO}/releases/latest"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "buff" / "update.json"
+OFF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "buff" / "no-update-check"
+DAY = 24 * 3600
+
+
+def _key(version: str) -> tuple[int, ...]:
+    parts = []
+    for bit in version.lstrip("v").split("."):
+        digits = "".join(ch for ch in bit if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def newer(latest: str, current: str = __version__) -> bool:
+    return _key(latest) > _key(current)
+
+
+def enabled() -> bool:
+    return not OFF.exists() and os.environ.get("BUFF_NO_UPDATE_CHECK") != "1"
+
+
+def set_enabled(on: bool) -> None:
+    if on:
+        OFF.unlink(missing_ok=True)
+    else:
+        OFF.parent.mkdir(parents=True, exist_ok=True)
+        OFF.write_text("Delete this file to let Buff check for new versions again.\n")
+
+
+def latest(fetch=None, now: float | None = None) -> str | None:
+    """The newest release's version if it's newer than this one, else None."""
+    if not enabled():
+        return None
+    now = time.time() if now is None else now
+    try:
+        cached = json.loads(CACHE.read_text())
+        if now - cached["checked"] < DAY:
+            tag = cached.get("tag")
+            return tag if tag and newer(tag) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    tag = None
+    try:
+        tag = (fetch or _fetch)()
+    except Exception:  # noqa: BLE001 - offline, private repo, rate limit: just try tomorrow
+        tag = None
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps({"checked": now, "tag": tag}))
+    except OSError:
+        pass
+    return tag if tag and newer(tag) else None
+
+
+def _fetch() -> str | None:
+    req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json",
+                                               "User-Agent": f"Buff/{__version__}"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.load(r).get("tag_name")
