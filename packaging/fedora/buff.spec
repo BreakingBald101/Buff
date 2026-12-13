@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.11.1
+Version:        0.12.0
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -44,6 +44,11 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.12.0-1
+- Starter setups and presets, tap and hold, anti-dead zone, keyboard and mouse mode,
+  per-axis speed, motor strengths, adjustable sleep timer; switching wired/wireless
+  keeps one pad
+
 * Sat Dec 12 2026 Buff contributors - 0.11.1-1
 - Keep the controller's own gamepad away from Steam and games (stuck sticks after waking)
 
