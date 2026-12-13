@@ -83,9 +83,12 @@ def plugin(name: str) -> str | None:
     return None
 
 
-PACKAGES = {  # the plugins' packages, for the app's Install button
-    "fedora": ["dnf", "install", "-y", "ladspa-swh-plugins", "ladspa-noise-suppression-for-voice"],
-    "arch": ["pacman", "-S", "--needed", "--noconfirm", "swh-plugins", "noise-suppression-for-voice"],
+PACKAGES = {  # the plugins' packages, for the app's Install button: one at a time, so a
+    # system without one (plain Fedora has no noise filter package) still gets the other
+    "fedora": ["sh", "-c", "for p in ladspa-swh-plugins ladspa-noise-suppression-for-voice; "
+               "do dnf install -y $p; done; true"],
+    "arch": ["sh", "-c", "for p in swh-plugins noise-suppression-for-voice; "
+             "do pacman -S --needed --noconfirm $p; done; true"],
 }
 
 

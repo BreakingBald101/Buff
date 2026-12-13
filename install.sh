@@ -101,8 +101,11 @@ else
     if [[ -f /etc/udev/rules.d/70-scuf-envision.rules ]] && grep -q 1b1c /etc/udev/rules.d/70-scuf-envision.rules; then
         sudo rm -f /etc/udev/rules.d/70-scuf-envision.rules
     fi
-    sudo udevadm control --reload
-    sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=misc --subsystem-match=input
+    if ! { sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw \
+            --subsystem-match=misc --subsystem-match=input; } 2>/dev/null; then
+        echo "     (couldn't reload the device rules now: unplug and replug the receiver, or"
+        echo "      restart, and they apply)"
+    fi
     # Access already given to the controller's own gamepad lasts until it reconnects;
     # take it back now so Steam and games can't open it.
     if command -v setfacl >/dev/null; then
@@ -111,6 +114,48 @@ else
                     && [[ -e "$n/device/capabilities/abs" && -n "$(ls -d "$n"/device/js* 2>/dev/null)" ]]; then
                 sudo setfacl -b "/dev/input/$(basename "$n")" 2>/dev/null || true
             fi
+        done
+    fi
+fi
+
+# Optional system pieces: night mode and the mic noise filter (sound plugins), and the
+# quick menu as a true overlay on Wayland. Buff works without them; they're offered here
+# so a new user gets everything in one go.
+have_ladspa() {
+    local d
+    for d in /usr/lib64/ladspa /usr/lib/ladspa /usr/lib/x86_64-linux-gnu/ladspa /usr/lib/aarch64-linux-gnu/ladspa; do
+        [[ -e "$d/$1" ]] && return 0
+    done
+    return 1
+}
+have_layer_shell() {
+    ldconfig -p 2>/dev/null | grep -q libLayerShellQtInterface.so.6 \
+        || ls /usr/lib*/libLayerShellQtInterface.so.6 /usr/lib/*/libLayerShellQtInterface.so.6 >/dev/null 2>&1
+}
+EXTRAS=() INSTALL=()
+if command -v dnf >/dev/null; then
+    INSTALL=(sudo dnf install -y)
+    have_ladspa sc4_1882.so || EXTRAS+=(ladspa-swh-plugins)
+    have_ladspa librnnoise_ladspa.so || EXTRAS+=(ladspa-noise-suppression-for-voice)
+    have_layer_shell || EXTRAS+=(layer-shell-qt)
+elif command -v pacman >/dev/null && ! $STEAMOS; then
+    INSTALL=(sudo pacman -S --needed --noconfirm)
+    have_ladspa sc4_1882.so || EXTRAS+=(swh-plugins)
+    have_ladspa librnnoise_ladspa.so || EXTRAS+=(noise-suppression-for-voice)
+    have_layer_shell || EXTRAS+=(layer-shell-qt)
+elif command -v apt-get >/dev/null; then
+    INSTALL=(sudo apt-get install -y)
+    have_ladspa sc4_1882.so || EXTRAS+=(swh-plugins)
+fi
+if (( ${#EXTRAS[@]} )) && ! $UPDATE; then
+    echo "     Optional: ${EXTRAS[*]}"
+    echo "     (night mode, the mic noise filter, and the quick menu over fullscreen games)"
+    read -r -p "     Install them now? [Y/n] " yn
+    if [[ ! "$yn" =~ ^[Nn] ]]; then
+        # one at a time: a system without one of them still gets the others
+        for pkg in "${EXTRAS[@]}"; do
+            "${INSTALL[@]}" "$pkg" >/dev/null 2>&1 && echo "     installed $pkg" \
+                || echo "     $pkg isn't available here; Buff works without it"
         done
     fi
 fi
