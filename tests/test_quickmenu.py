@@ -231,7 +231,7 @@ def test_menu_layout_saved(tmp_path):
 
 
 def test_menu_spots():
-    from buff import overlay as o
+    from buff import quickmenu as o
     screen, size = (1920, 1080), (460, 500)
     a, m, pt = o.menu_spot("top_right", 0, 0, screen, size)
     assert a == o.ANCHOR_TOP | o.ANCHOR_RIGHT and pt == (1920 - 460 - o.EDGE, o.TOP_GAP)

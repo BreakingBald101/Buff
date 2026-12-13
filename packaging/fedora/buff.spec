@@ -51,7 +51,8 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 - Fix a driver crash whenever Buff set the lights (the quick menu vanished);
   Save in Settings no longer resets the button history button; the light signals
   use the whole light; the Quick Menu Overlay gets its own Settings page with
-  regrouped pages, your own layout, placement anywhere and look options; the app
+  regrouped pages, your own layout, placement anywhere and look options with a
+  live preview; the app
   refreshes itself after updates; find my controller buzzes longer.
 
 * Sun Dec 13 2026 Buff contributors - 0.13.1-1

@@ -675,14 +675,29 @@ def quick_menu_box() -> QGroupBox:
            "controller connected", "Short messages at the bottom of the screen, and a small "
            "battery mark in the corner at 15% or less until it's charging.")
 
+    LOOK = {"menu_position": "position", "menu_x": "x", "menu_y": "y", "menu_size": "size",
+            "menu_opacity": "opacity", "menu_accent": "accent"}
+
+    def preview(**unsaved) -> None:
+        """Show the real menu on screen with these looks, for a few seconds."""
+        c = tuning.load(tuning.CONFIG_PATH)
+        look_now = {short: getattr(c, attr) for attr, short in LOOK.items()} | unsaved
+        from buff import quickmenu
+        if not quickmenu.send({"menu": "preview", "look": look_now}):
+            note.setText("To see a preview, Buff's tray program needs to be running "
+                         "(Restart Buff starts it).")
+
     def setting(attr: str, value) -> None:
         c = tuning.load(tuning.CONFIG_PATH)
         setattr(c, attr, value)
         try:
             tuning.save(c, tuning.CONFIG_PATH)
-            note.setText("Saved. It shows next time you open the menu.")
+            note.setText("Saved.")
         except OSError as e:
             note.setText(f"Couldn't save it: {e}")
+            return
+        if attr in LOOK:
+            preview()
     look = tuning.load(tuning.CONFIG_PATH)
 
     def choice(attr: str, label: str, hint: str, items: list[tuple[str, object]]) -> QComboBox:
@@ -718,6 +733,7 @@ def quick_menu_box() -> QGroupBox:
             where.blockSignals(True)
             where.setCurrentIndex(where.findData("custom"))
             where.blockSignals(False)
+            preview()
     place = QPushButton("Drag to place…")
     place.setToolTip("Opens a see-through screen with the menu on it: drag it exactly where "
                      "you want it.")
@@ -734,6 +750,11 @@ def quick_menu_box() -> QGroupBox:
     solid.setRange(50, 100)
     solid.setValue(round(look.menu_opacity * 100))
     solid.sliderReleased.connect(lambda: setting("menu_opacity", solid.value() / 100))
+    live = QTimer(solid)  # a preview while dragging, a few times a second
+    live.setSingleShot(True)
+    live.setInterval(120)
+    live.timeout.connect(lambda: preview(opacity=solid.value() / 100))
+    solid.valueChanged.connect(lambda _v: live.isActive() or live.start())
     ends = QHBoxLayout()
     ends.addWidget(theme.muted(QLabel("See-through")))
     ends.addWidget(solid, 1)
@@ -756,11 +777,13 @@ def quick_menu_box() -> QGroupBox:
     def accent_picked(_i: int) -> None:
         value = accent.currentData()
         if value == "pick":
-            c = QColorDialog.getColor(QColor(tuning.load(tuning.CONFIG_PATH).menu_accent),
-                                      box, "Quick Menu Overlay colour")
-            if not c.isValid():
+            dialog = QColorDialog(QColor(tuning.load(tuning.CONFIG_PATH).menu_accent), box)
+            dialog.setWindowTitle("Quick Menu Overlay colour")
+            dialog.currentColorChanged.connect(lambda col: preview(accent=col.name()))
+            if not dialog.exec():
+                preview()  # back to the saved colour
                 return
-            value = c.name()
+            value = dialog.selectedColor().name()
             accent.blockSignals(True)
             accent.insertItem(0, colour_swatch(value), "Your own", value)
             accent.setCurrentIndex(0)
@@ -770,10 +793,15 @@ def quick_menu_box() -> QGroupBox:
     f.addRow(explain("Highlight colour", "The colour of the chosen row, switches and bars, "
                      "and of the pop-ups."), accent)
 
+    show = QPushButton("Show the menu now")
+    show.setToolTip("Shows the menu on screen for a few seconds, as it will look in a game. "
+                    "It also shows by itself while you change how it looks.")
+    show.clicked.connect(lambda: preview())
+    f.addRow("", show)
     arrange = QPushButton("Arrange the menu…")
     arrange.setToolTip("Put the rows of each page in your own order, and hide the ones you "
                        "don't use.")
-    arrange.clicked.connect(lambda: MenuLayoutDialog(box).exec())
+    arrange.clicked.connect(lambda: MenuLayoutDialog(box).exec() and preview())
     f.addRow(arrange)
     f.addRow(note)
     return box

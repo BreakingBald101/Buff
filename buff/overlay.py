@@ -34,7 +34,7 @@ WIDTH = 460
 
 
 LAYER_LIB = "libLayerShellQtInterface.so.6"
-ANCHOR_TOP, ANCHOR_BOTTOM, ANCHOR_LEFT, ANCHOR_RIGHT = 1, 2, 4, 8
+from buff.quickmenu import ANCHOR_BOTTOM, ANCHOR_LEFT, ANCHOR_TOP, menu_spot  # noqa: E402
 LAYER_OVERLAY = 3
 KEYBOARD_NONE = 0
 SCREEN_FROM_COMPOSITOR = 1
@@ -104,46 +104,24 @@ def _floating(w: QWidget) -> None:
     w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
-EDGE, TOP_GAP = 40, 60  # how far the menu keeps from the screen's edges
+PREVIEW_FOR = 4000  # ms the preview stays after the last change
+LOOK_KEYS = {"position": "menu_position", "x": "menu_x", "y": "menu_y", "size": "menu_size",
+             "opacity": "menu_opacity", "accent": "menu_accent"}
 
 
-def menu_spot(position: str, x: float, y: float, screen: tuple[int, int],
-              size: tuple[int, int]) -> tuple[int, tuple[int, int, int, int], tuple[int, int]]:
-    """Where the menu goes: (layer-shell anchors, margins (left, top, right, bottom), and
-    the top-left point for desktops without layer shell). x, y: for "custom", 0-1 across
-    the room the screen leaves around the menu."""
-    sw, sh = screen
-    w, h = size
-    if position == "custom":
-        left = round(max(0.0, min(1.0, x)) * max(0, sw - w))
-        top = round(max(0.0, min(1.0, y)) * max(0, sh - h))
-        if y > 0.5:  # held from the bottom, so a longer page grows upwards
-            return ANCHOR_BOTTOM | ANCHOR_LEFT, (left, 0, 0, sh - h - top), (left, top)
-        return ANCHOR_TOP | ANCHOR_LEFT, (left, top, 0, 0), (left, top)
-    col = "left" if "left" in position else "right" if "right" in position else "middle"
-    row = "top" if "top" in position else "bottom" if "bottom" in position else "middle"
-    anchors, margins = 0, [0, 0, 0, 0]
-    if col == "left":
-        anchors |= ANCHOR_LEFT
-        margins[0] = EDGE
-        px = EDGE
-    elif col == "right":
-        anchors |= ANCHOR_RIGHT
-        margins[2] = EDGE
-        px = sw - w - EDGE
-    else:
-        px = (sw - w) // 2
-    if row == "top":
-        anchors |= ANCHOR_TOP
-        margins[1] = TOP_GAP
-        py = TOP_GAP
-    elif row == "bottom":
-        anchors |= ANCHOR_BOTTOM
-        margins[3] = TOP_GAP
-        py = sh - h - TOP_GAP
-    else:
-        py = (sh - h) // 2
-    return anchors, tuple(margins), (px, py)
+def apply_look(look, over: dict) -> None:
+    """Look settings from the app that aren't saved yet, for the preview."""
+    for key, attr in LOOK_KEYS.items():
+        v = over.get(key)
+        if v is None:
+            continue
+        if attr in ("menu_x", "menu_y", "menu_opacity"):
+            if isinstance(v, (int, float)):
+                setattr(look, attr, max(0.5 if attr == "menu_opacity" else 0.0, min(1.0, float(v))))
+        elif attr == "menu_position" and v in quickmenu.tuning.MENU_POSITIONS \
+                or attr == "menu_size" and v in quickmenu.tuning.MENU_SIZES \
+                or attr == "menu_accent" and isinstance(v, str) and QColor(v).isValid():
+            setattr(look, attr, v)
 
 
 def set_accent(colour: str) -> None:
@@ -189,14 +167,24 @@ class Panel(QWidget):
         self.scale = 1.0
         self.visible_rows = 99  # how many rows fit on the screen
         self.reach = 0  # the height it may take from the edge it's held to (0: the screen)
+        self.previewing = False  # shown by the app while its look is being changed
+        self.shown_look: dict = {}
+        self.preview_end = QTimer(self)
+        self.preview_end.setSingleShot(True)
+        self.preview_end.setInterval(PREVIEW_FOR)
+        self.preview_end.timeout.connect(self.end_preview)
         self.first = 0  # the first row shown, when a page is longer than that
 
-    def open(self) -> None:
+    def open(self, look_over: dict | None = None) -> None:
+        if look_over is None:  # the real thing: not a preview any more
+            self.previewing = False
+            self.preview_end.stop()
         if self.menu is None:
             self.menu = quickmenu.Menu()
         else:
             self.menu.reload()
         look = self.menu.look
+        apply_look(look, look_over or {})
         set_accent(look.menu_accent)
         self.scale = quickmenu.tuning.MENU_SIZES.get(look.menu_size, 1.0)
         self.first = 0
@@ -242,6 +230,33 @@ class Panel(QWidget):
         elif m.row >= self.first + self.visible_rows:
             self.first = m.row - self.visible_rows + 1
         self.first = max(0, min(self.first, n - self.visible_rows))
+
+    def preview(self, look_over: dict) -> None:
+        """Show the menu as it will look, while the app's look settings are changed; it
+        hides by itself a few seconds after the last change. A real menu that's open just
+        takes the new look."""
+        if self.isVisible() and not self.previewing:
+            apply_look(self.menu.look, look_over)
+            set_accent(self.menu.look.menu_accent)
+            self.update()
+            return
+        placed = ("position", "x", "y", "size")
+        if self.isVisible() and self.menu and all(
+                look_over.get(k) == self.shown_look.get(k) for k in placed):
+            apply_look(self.menu.look, look_over)  # colour or background: no need to move it
+            set_accent(self.menu.look.menu_accent)
+            self.update()
+        else:
+            self.hide()
+            self.open(look_over)
+            self.previewing = True
+        self.shown_look = dict(look_over)
+        self.preview_end.start()
+
+    def end_preview(self) -> None:
+        if self.previewing:
+            self.previewing = False
+            self.close_menu()
 
     def close_menu(self) -> None:
         self.save()
@@ -655,6 +670,8 @@ class Overlay:
                 self.history.add([str(k)[:8] for k in new][:12], [str(k)[:8] for k in held][:12])
         elif m.get("menu") == "open":
             self.panel.open()
+        elif m.get("menu") == "preview" and isinstance(m.get("look"), dict):
+            self.panel.preview(m["look"])
         elif m.get("menu") == "close":
             self.panel.close_menu()
         elif m.get("menu") == "nav":

@@ -25,6 +25,51 @@ from buff import audio, battery, eq, micfilter, presets, profiles, programs, sta
 SOCKET = status.RUNTIME / "buff-menu.sock"
 IDLE_CLOSE = 30.0  # seconds without a press before the menu closes by itself
 
+# Where the menu sits (layer-shell edges), worked out without Qt so it can be tested
+ANCHOR_TOP, ANCHOR_BOTTOM, ANCHOR_LEFT, ANCHOR_RIGHT = 1, 2, 4, 8
+EDGE, TOP_GAP = 40, 60  # how far the menu keeps from the screen's edges
+
+
+def menu_spot(position: str, x: float, y: float, screen: tuple[int, int],
+              size: tuple[int, int]) -> tuple[int, tuple[int, int, int, int], tuple[int, int]]:
+    """Where the menu goes: (layer-shell anchors, margins (left, top, right, bottom), and
+    the top-left point for desktops without layer shell). x, y: for "custom", 0-1 across
+    the room the screen leaves around the menu."""
+    sw, sh = screen
+    w, h = size
+    if position == "custom":
+        left = round(max(0.0, min(1.0, x)) * max(0, sw - w))
+        top = round(max(0.0, min(1.0, y)) * max(0, sh - h))
+        if y > 0.5:  # held from the bottom, so a longer page grows upwards
+            return ANCHOR_BOTTOM | ANCHOR_LEFT, (left, 0, 0, sh - h - top), (left, top)
+        return ANCHOR_TOP | ANCHOR_LEFT, (left, top, 0, 0), (left, top)
+    col = "left" if "left" in position else "right" if "right" in position else "middle"
+    row = "top" if "top" in position else "bottom" if "bottom" in position else "middle"
+    anchors, margins = 0, [0, 0, 0, 0]
+    if col == "left":
+        anchors |= ANCHOR_LEFT
+        margins[0] = EDGE
+        px = EDGE
+    elif col == "right":
+        anchors |= ANCHOR_RIGHT
+        margins[2] = EDGE
+        px = sw - w - EDGE
+    else:
+        px = (sw - w) // 2
+    if row == "top":
+        anchors |= ANCHOR_TOP
+        margins[1] = TOP_GAP
+        py = TOP_GAP
+    elif row == "bottom":
+        anchors |= ANCHOR_BOTTOM
+        margins[3] = TOP_GAP
+        py = sh - h - TOP_GAP
+    else:
+        py = (sh - h) // 2
+    return anchors, tuple(margins), (px, py)
+
+
+
 
 def send(message: dict, path: Path = SOCKET) -> bool:
     """Tell the tray program something. False if it isn't listening."""
