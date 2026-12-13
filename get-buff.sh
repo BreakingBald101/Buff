@@ -15,9 +15,14 @@ for tool in curl tar; do
     command -v "$tool" >/dev/null || { echo "Buff's installer needs $tool."; exit 1; }
 done
 
-tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-      | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
-if [ -n "$tag" ]; then
+release=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || true)
+tag=$(printf '%s\n' "$release" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
+# The release's own file (GitHub counts its downloads); else the tag's source archive.
+asset=$(printf '%s\n' "$release" | sed -n 's/.*"browser_download_url": *"\([^"]*buff-[^"]*\.tar\.gz\)".*/\1/p' | head -1)
+if [ -n "$asset" ]; then
+    url="$asset"
+    echo "Getting Buff $tag"
+elif [ -n "$tag" ]; then
     url="https://github.com/$REPO/archive/refs/tags/$tag.tar.gz"
     echo "Getting Buff $tag"
 else
