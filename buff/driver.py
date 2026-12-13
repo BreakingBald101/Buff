@@ -239,7 +239,7 @@ class Session:
         self.buzz_until = 0.0
         self.wake = False  # a shortcut changed the profile choice: the main loop re-checks
         self.soft = False  # in software mode, showing Buff's light colour
-        self.shown_light: tuple[int, int, int] | None = None
+        self.shown_light: tuple[tuple[int, int, int], ...] | None = None  # all the lights
         self.last_input = time.monotonic()
         self.resting = False  # handed back to the controller after a quiet spell
         self.many = False  # more than one controller connected (for messages)
@@ -1068,6 +1068,11 @@ def apply_mic_filter(cfg: tuning.Config) -> None:
         log.info("mic chain off")
 
 
+def light_hex(frame) -> str | None:
+    """The colour on show (all the lights share the first one), as #rrggbb, for the app."""
+    return "#%02x%02x%02x" % tuple(frame[0]) if frame else None
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     log.addHandler(LogToCapture())
@@ -1301,8 +1306,7 @@ def main() -> int:
                     "version": __version__,
                     "playing": any(now - se.last_input < 120 for se in sessions()),
                     "desktop": any(se.desktop for se in sessions()),
-                    "light": ("#%02x%02x%02x" % lead.shown_light
-                              if lead and lead.soft and lead.shown_light else None),
+                    "light": light_hex(lead.shown_light) if lead and lead.soft else None,
                 }
                 if note != shown:
                     shown = note

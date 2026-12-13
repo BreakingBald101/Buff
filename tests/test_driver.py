@@ -860,3 +860,8 @@ def test_history_button_saved(tmp_path):
     c = tuning.Config(history_button="G5")
     tuning.save(c, path)
     assert tuning.load(path).history_button == "G5"
+
+
+def test_light_hex_takes_the_whole_frame():
+    assert driver.light_hex(((255, 0, 16),) * 9) == "#ff0010"
+    assert driver.light_hex(None) is None and driver.light_hex(()) is None
