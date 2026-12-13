@@ -139,7 +139,16 @@ LAUNCH
     chmod +x "$BIN/$1"
 }
 launcher buff-setup buff.ui
-ln -sf buff-setup "$BIN/buff"
+rm -f "$BIN/buff"  # was a link to buff-setup
+cat > "$BIN/buff" <<CLI
+#!/bin/sh
+# buff: open the app; buff status / buff profile ... work without the app's PySide6.
+if [ \$# -gt 0 ]; then
+    PYTHONPATH="$PYPATH" exec python3 -m buff.cli "\$@"
+fi
+exec "$BIN/buff-setup"
+CLI
+chmod +x "$BIN/buff"
 cat > "$DATA/applications/buff.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

@@ -62,6 +62,14 @@ EXTRA_NAMES = {
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
     "PROFILE": "Player button (below the SCUF button)",
 }
+MAIN_NAMES = {
+    "A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "Left bumper", "RB": "Right bumper",
+    "VIEW": "View", "MENU": "Menu", "HOME": "SCUF button", "LS": "Left stick click",
+    "RS": "Right stick click", "DUP": "D-pad up", "DDOWN": "D-pad down",
+    "DLEFT": "D-pad left", "DRIGHT": "D-pad right",
+}
+ALL_NAMES = {**MAIN_NAMES, **EXTRA_NAMES}
+SAME = "__same__"
 TARGET_NAMES = [
     ("none", "Nothing"), ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
     ("LB", "Left bumper"), ("RB", "Right bumper"), ("LT", "Left trigger (full pull)"),
@@ -152,9 +160,25 @@ class TestPage(QWidget):
         self.view.back_row = True
         self.note = QLabel()
         self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview = QCheckBox("Show what the game gets (with your settings)")
+        self.preview.setToolTip(
+            "The small blue ring on each stick and the line across each trigger show what "
+            "the game receives after your dead zones, curves, trigger points and sniper "
+            "mode, using the settings in use right now.")
+        self.preview.setChecked(True)
+        self.preview.toggled.connect(lambda _on: self.legend.setVisible(_on))
+        self.legend = theme.muted(QLabel(
+            "The stick top and the filled trigger are what you do; the blue ring and the "
+            "line are what the game gets."))
+        self.legend.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.note, 1)
+        bottom.addWidget(self.preview)
         col = QVBoxLayout(self)
         col.addWidget(self.view, 1)
-        col.addWidget(self.note)
+        col.addWidget(self.legend)
+        col.addLayout(bottom)
+        self.cfg_cache: tuple[float, object, tuning.Config] | None = None
         self.fd: int | None = None
         self.notifier: QSocketNotifier | None = None
         self.last = b""
@@ -162,6 +186,21 @@ class TestPage(QWidget):
         timer.timeout.connect(self.connect)
         timer.start(1000)
         self.connect()
+
+    def settings_in_use(self) -> tuning.Config:
+        """The settings the driver uses now (a game's profile or the default), re-read
+        every two seconds so a Save shows straight away."""
+        now = time.monotonic()
+        if self.cfg_cache and now - self.cfg_cache[0] < 2:
+            return self.cfg_cache[2]
+        profile = status.read().get("profile")
+        path = profiles.path_for(profile) if profile else tuning.CONFIG_PATH
+        try:
+            cfg = tuning.load(path) if path.exists() else tuning.Config()
+        except OSError:
+            cfg = tuning.Config()
+        self.cfg_cache = (now, path, cfg)
+        return cfg
 
     def connect(self) -> None:
         light = status.read().get("light")
@@ -207,6 +246,13 @@ class TestPage(QWidget):
         v.pressed = set(st.pressed)
         v.triggers = {"LT": st.lt / 1023, "RT": st.rt / 1023}
         v.sticks = {"LS": (st.lx / 32768, st.ly / 32768), "RS": (st.rx / 32768, st.ry / 32768)}
+        if self.preview.isChecked():
+            cfg = self.settings_in_use()
+            lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
+            v.out_sticks = {"LS": (lx / 32768, ly / 32768), "RS": (rx / 32768, ry / 32768)}
+            v.out_triggers = {"LT": tuning.trigger(st.lt, cfg), "RT": tuning.trigger(st.rt, cfg)}
+        else:
+            v.out_sticks = v.out_triggers = None
 
     def drop(self) -> None:
         if self.notifier:
@@ -222,7 +268,7 @@ class TestPage(QWidget):
 
 
 class GameDialog(QDialog):
-    """Pick an installed Steam game to make a profile for."""
+    """Pick a game to make a profile for: a running program or an installed Steam game."""
 
     def __init__(self, taken: set[str], parent: QWidget) -> None:
         super().__init__(parent)
@@ -233,8 +279,25 @@ class GameDialog(QDialog):
         self.search.setPlaceholderText("Search your games")
         self.list = QListWidget()
         games = profiles.steam_games()
-        if running and running not in games:  # e.g. a non-Steam game added to Steam
+        if running and running not in games and running.isdigit():  # a non-Steam game in Steam
             games = {running: f"The game running now (Steam id {running})", **games}
+
+        def heading(text: str) -> None:
+            item = QListWidgetItem(text)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            f = item.font()
+            f.setBold(True)
+            item.setFont(f)
+            self.list.addItem(item)
+
+        programs = {k: v for k, v in profiles.running_programs().items() if k not in taken}
+        if programs:
+            heading("Running now (any game: Heroic, Lutris, emulators...)")
+            for pid, name in programs.items():
+                item = QListWidgetItem(f"{name}   ▶ running")
+                item.setData(Qt.ItemDataRole.UserRole, (pid, name))
+                self.list.addItem(item)
+        heading("Steam games")
         for appid, name in games.items():
             if appid in taken:
                 continue
@@ -255,8 +318,11 @@ class GameDialog(QDialog):
         row.addWidget(cancel)
         row.addWidget(ok)
         col = QVBoxLayout(self)
-        col.addWidget(QLabel("Which game? The new profile starts as a copy of the settings "
-                             "on screen."))
+        intro = QLabel("Which game? The new profile starts as a copy of the settings on "
+                       "screen. Not a Steam game? Start it first, then pick it under "
+                       "<i>Running now</i>.")
+        intro.setWordWrap(True)
+        col.addWidget(intro)
         col.addWidget(self.search)
         col.addWidget(self.list, 1)
         col.addLayout(row)
@@ -265,7 +331,8 @@ class GameDialog(QDialog):
     def filter(self, text: str) -> None:
         for i in range(self.list.count()):
             item = self.list.item(i)
-            item.setHidden(text.lower() not in item.text().lower())
+            item.setHidden(bool(text) and (item.data(Qt.ItemDataRole.UserRole) is None
+                                           or text.lower() not in item.text().lower()))
 
     def pick(self) -> None:
         item = self.list.currentItem()
@@ -401,16 +468,15 @@ class SettingsPage(QWidget):
         buttons = QGroupBox("Extra buttons: what each one presses")
         grid = QGridLayout(buttons)
         for i, name in enumerate(tuning.EXTRA_BUTTONS):
-            combo = QComboBox()
-            for key, label in TARGET_NAMES:
-                combo.addItem(label, key)
-            combo.insertSeparator(combo.count())
-            combo.addItem("Keyboard key…", KEY_PICK)
-            combo.activated.connect(lambda _i, n=name: self.picked(n))
-            combo.setProperty("previous", "none")
+            combo = self.target_combo(EXTRA_NAMES[name])
             self.combos[name] = combo
             grid.addWidget(QLabel(EXTRA_NAMES[name]), i // 2, (i % 2) * 2)
             grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
+        main_box = self.main_buttons_box()
+        shift_box = self.shift_box()
+        sniper_box = self.sniper_box()
+        self.swap_sticks = QCheckBox("Swap the sticks (the right stick moves, the left one aims)")
+        sticks.layout().addRow(self.swap_sticks)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -467,6 +533,8 @@ class SettingsPage(QWidget):
         sections = [
             ("Sticks and triggers", [sticks, trig]),
             ("Extra buttons", [buttons, self.toggle_box()]),
+            ("Main buttons", [main_box]),
+            ("Shift and sniper", [shift_box, sniper_box]),
             ("Rumble", [rum]),
             ("Lights", [self.lights_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
@@ -652,6 +720,15 @@ class SettingsPage(QWidget):
         f.addRow("Show", self.light_mode)
         f.addRow("Colour", self.colour_button)
         f.addRow("Brightness", self.light_bright)
+        self.dim_idle = QComboBox()
+        for minutes, label in ((0, "Never"), (1, "After 1 minute"), (2, "After 2 minutes"),
+                               (5, "After 5 minutes")):
+            self.dim_idle.addItem(label, minutes)
+        self.dim_idle.setToolTip("Dim the light to a soft glow when you haven't touched the "
+                                 "controller for a while; it comes back the moment you do.")
+        self.dim_low = QCheckBox("Dim when the battery is low (20% or less, not charging)")
+        f.addRow("Dim when idle", self.dim_idle)
+        f.addRow(self.dim_low)
         note = QLabel("Buff's colours put the controller in software mode while it's in use; "
                       "after 10 idle minutes it gets its own lighting back so it can sleep.")
         note.setWordWrap(True)
@@ -772,7 +849,8 @@ class SettingsPage(QWidget):
     def show_playing(self) -> None:
         appid = profiles.running_appid()
         if not appid:
-            self.playing.setText("No Steam game running: the default settings are in use.")
+            self.playing.setText("No game with a profile is running, and no Steam game: the "
+                                 "default settings are in use.")
             return
         have = profiles.profiles()
         if appid not in self.names:
@@ -794,6 +872,12 @@ class SettingsPage(QWidget):
         self.light_mode.setCurrentIndex(max(0, self.light_mode.findData(c.light_mode)))
         self.light_colour = c.light_colour
         self.light_bright.set(c.light_brightness)
+        i = self.dim_idle.findData(round(c.dim_idle))
+        if i < 0:
+            self.dim_idle.addItem(f"After {c.dim_idle:g} minutes", c.dim_idle)
+            i = self.dim_idle.count() - 1
+        self.dim_idle.setCurrentIndex(i)
+        self.dim_low.setChecked(c.dim_low_battery)
         self.hair.setChecked(c.hair)
         for name, box in self.turbo_checks.items():
             box.setChecked(name in c.turbo)
@@ -812,6 +896,15 @@ class SettingsPage(QWidget):
         self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
+        for name, combo in self.main_combos.items():
+            self.select(combo, c.buttons.get(name, name))
+        for name, combo in self.shift_combos.items():
+            self.select(combo, c.shift_buttons.get(name, SAME))
+        for box, value in ((self.shift_button, c.shift_button), (self.sniper_button, c.sniper_button),
+                           (self.sniper_stick, c.sniper_stick)):
+            box.setCurrentIndex(max(0, box.findData(value)))
+        self.sniper_speed.set(c.sniper_speed)
+        self.swap_sticks.setChecked(c.swap_sticks)
         if baseline:
             self.baseline = self.gather()
         if c.problems:
@@ -825,12 +918,102 @@ class SettingsPage(QWidget):
         combo.setCurrentIndex(max(0, combo.findData(target)))
         combo.setProperty("previous", combo.currentData())
 
-    def picked(self, name: str) -> None:
-        combo = self.combos[name]
+    # ---- button menus -------------------------------------------------------------------
+    def target_combo(self, label: str, same: bool = False) -> QComboBox:
+        """A menu of what a button can press: pad buttons, macros or a keyboard key."""
+        combo = QComboBox()
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(11)
+        if same:
+            combo.addItem("Same as normal", SAME)
+        for key, text in TARGET_NAMES:
+            combo.addItem(text, key)
+        combo.insertSeparator(combo.count())
+        combo.addItem("Keyboard key…", KEY_PICK)
+        combo.activated.connect(lambda _i, c=combo, n=label: self.picked(c, n))
+        combo.setProperty("previous", SAME if same else "none")
+        return combo
+
+    def main_buttons_box(self) -> QGroupBox:
+        box = QGroupBox("Main buttons: change what they press")
+        col = QVBoxLayout(box)
+        presets = QHBoxLayout()
+        presets.addWidget(QLabel("Quick layouts:"))
+        for text, swap in (("Standard", {}),
+                           ("Nintendo style (A↔B, X↔Y)", {"A": "B", "B": "A", "X": "Y", "Y": "X"}),
+                           ("Swap bumpers", {"LB": "RB", "RB": "LB"})):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _c=False, m=swap: self.main_preset(m))
+            presets.addWidget(b)
+        presets.addStretch(1)
+        col.addLayout(presets)
+        grid = QGridLayout()
+        self.main_combos: dict[str, QComboBox] = {}
+        for i, name in enumerate(MAIN_NAMES):
+            combo = self.target_combo(MAIN_NAMES[name])
+            self.main_combos[name] = combo
+            grid.addWidget(QLabel(MAIN_NAMES[name]), i // 2, (i % 2) * 2)
+            grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
+        col.addLayout(grid)
+        return box
+
+    def main_preset(self, swap: dict[str, str]) -> None:
+        for name, combo in self.main_combos.items():
+            self.select(combo, swap.get(name, name))
+
+    def holdable_combo(self) -> QComboBox:
+        combo = QComboBox()
+        combo.addItem("None", "none")
+        for name, label in ALL_NAMES.items():
+            combo.addItem(label, name)
+        return combo
+
+    def shift_box(self) -> QGroupBox:
+        box = QGroupBox("Shift: hold a button for a second layout")
+        col = QVBoxLayout(box)
+        intro = theme.muted(QLabel(
+            "While the shift button is held, the buttons below press something else. "
+            "Buttons left on <i>Same as normal</i> don't change. A back paddle makes a "
+            "good shift button."))
+        intro.setWordWrap(True)
+        row = QFormLayout()
+        self.shift_button = self.holdable_combo()
+        row.addRow("Shift button", self.shift_button)
+        col.addWidget(intro)
+        col.addLayout(row)
+        grid = QGridLayout()
+        self.shift_combos: dict[str, QComboBox] = {}
+        for i, (name, label) in enumerate(ALL_NAMES.items()):
+            combo = self.target_combo(label, same=True)
+            self.shift_combos[name] = combo
+            grid.addWidget(QLabel(label), i // 2, (i % 2) * 2)
+            grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        col.addLayout(grid)
+        return box
+
+    def sniper_box(self) -> QGroupBox:
+        box = QGroupBox("Sniper: hold a button to slow a stick down")
+        f = QFormLayout(box)
+        self.sniper_button = self.holdable_combo()
+        self.sniper_speed = Slider(0.1, 0.9, pct)
+        self.sniper_speed.setToolTip("How much of its normal speed the stick keeps while "
+                                     "the button is held")
+        self.sniper_stick = QComboBox()
+        for key, label in (("right", "Right stick (aiming)"), ("left", "Left stick"),
+                           ("both", "Both sticks")):
+            self.sniper_stick.addItem(label, key)
+        f.addRow("Sniper button", self.sniper_button)
+        f.addRow("Stick speed while held", self.sniper_speed)
+        f.addRow("Which stick", self.sniper_stick)
+        return box
+
+    def picked(self, combo: QComboBox, label: str) -> None:
         if combo.currentData() != KEY_PICK:
             combo.setProperty("previous", combo.currentData())
             return
-        dialog = KeyDialog(EXTRA_NAMES[name], self)
+        dialog = KeyDialog(label, self)
         if dialog.exec() and dialog.target:
             self.select(combo, dialog.target)
         else:
@@ -844,6 +1027,8 @@ class SettingsPage(QWidget):
                           light_mode=self.light_mode.currentData(),
                           light_colour=self.light_colour,
                           light_brightness=self.light_bright.value(),
+                          dim_idle=self.dim_idle.currentData(),
+                          dim_low_battery=self.dim_low.isChecked(),
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),
@@ -854,6 +1039,15 @@ class SettingsPage(QWidget):
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
+        c.buttons.update({n: combo.currentData() for n, combo in self.main_combos.items()
+                          if combo.currentData() != n})
+        c.shift_button = self.shift_button.currentData()
+        c.shift_buttons = {n: combo.currentData() for n, combo in self.shift_combos.items()
+                           if combo.currentData() != SAME}
+        c.sniper_button = self.sniper_button.currentData()
+        c.sniper_speed = self.sniper_speed.value()
+        c.sniper_stick = self.sniper_stick.currentData()
+        c.swap_sticks = self.swap_sticks.isChecked()
         return c
 
     def save(self) -> None:

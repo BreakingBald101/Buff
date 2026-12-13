@@ -96,6 +96,9 @@ class ControllerView(QWidget):
         self.pressed: set[str] = set()
         self.triggers = {"LT": 0.0, "RT": 0.0}
         self.sticks: dict[str, tuple[float, float]] = {}
+        # what the game gets after the settings (None: don't show)
+        self.out_sticks: dict[str, tuple[float, float]] | None = None
+        self.out_triggers: dict[str, float] | None = None
         self.extras: list[str] = []  # labels of paddles found so far
         self.extras_target = False
         self.flash: str | None = None  # briefly shown after a correct press
@@ -324,6 +327,11 @@ class ControllerView(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(ACCENT)
             p.drawRoundedRect(fill, 8, 8)
+        if self.out_triggers is not None:  # what the game gets: a line across
+            out = self.out_triggers.get(cid, 0.0)
+            yline = r.bottom() - 4 - (r.height() - 8) * out
+            p.setPen(QPen(TEXT, 3))
+            p.drawLine(QPointF(r.left() - 8, yline), QPointF(r.right() + 8, yline))
         self._label(p, r, cid, LABEL, cid, 12)
 
     def _stick(self, p, cid, x, y) -> None:
@@ -337,6 +345,11 @@ class ControllerView(QWidget):
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(PRESSED if cid in self.pressed else STICK_CAP)
         p.drawEllipse(cap, 30, 30)
+        if self.out_sticks is not None:  # where the game sees the stick
+            ox, oy = self.out_sticks.get(cid, (0.0, 0.0))
+            p.setPen(QPen(ACCENT, 4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(x + ox * STICK_R * 0.55, y + oy * STICK_R * 0.55), 11, 11)
         if cid == self.target and self.arrow:
             ax, ay = ARROWS[self.arrow]
             pen = QPen(self._glow(), 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)

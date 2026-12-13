@@ -72,6 +72,7 @@ DEFAULT_TEXT = """\
 deadzone = 0.0       # 0-0.5: ignore this much movement around the centre
 outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
 curve = 1.0          # 1 = straight; above 1 = finer control near the centre
+swap = false         # true = the sticks swap places (left stick moves, right stick aims)
 
 [right_stick]
 same = true          # true = the right stick uses the [sticks] values above
@@ -94,6 +95,8 @@ keep_eco_off = true  # eco mode silences rumble; G5 toggles it. true = Buff swit
 mode = "controller"  # "controller" (its own lighting), "colour", or "off"
 colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
+dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
+dim_low_battery = true  # dim the light when the battery is low (20% or less, not charging)
 
 [turbo]
 # Pad buttons that repeat while you hold them, e.g. ["RT", "A"].
@@ -118,6 +121,17 @@ buttons = []
 # keys, Menu is Enter and View is Escape. Games get no input while it's on.
 speed = 1.0          # 0.2-3: how fast the pointer moves
 
+[shift]
+# Hold this button for a second layout: while it's held, the buttons listed under
+# [shift_buttons] (at the end) do something else. It does nothing else itself.
+button = "none"      # e.g. "PADDLE_L1"
+
+[sniper]
+# Hold this button to slow a stick down for precise aiming.
+button = "none"      # e.g. "PADDLE_R1"
+speed = 0.4          # 0.1-0.9: how much of its normal speed the stick keeps
+stick = "right"      # "right", "left" or "both"
+
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
 # or a keyboard key, written "key:" plus its Linux name: "key:R", "key:LEFTSHIFT", "key:F5"
@@ -137,6 +151,10 @@ G3 = "none"
 G4 = "none"
 G5 = "none"
 PROFILE = "none"
+# The main buttons can be changed here too, e.g.  A = "B"
+
+# While the [shift] button is held: what buttons do instead, e.g.  A = "key:F5"
+[shift_buttons]
 """
 
 
@@ -155,6 +173,12 @@ class Config:
     turbo_rate: float = 10.0
     toggle: list[str] = field(default_factory=list)
     right_same: bool = True
+    swap_sticks: bool = False
+    shift_button: str = "none"
+    shift_buttons: dict[str, str] = field(default_factory=dict)
+    sniper_button: str = "none"
+    sniper_speed: float = 0.4
+    sniper_stick: str = "right"
     r_deadzone: float = 0.0
     r_outer: float = 1.0
     r_curve: float = 1.0
@@ -163,6 +187,8 @@ class Config:
     light_mode: str = "controller"
     light_colour: str = "#4fc3f7"
     light_brightness: float = 1.0
+    dim_idle: float = 0.0
+    dim_low_battery: bool = True
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -212,6 +238,24 @@ def load(path: Path = CONFIG_PATH) -> Config:
         c.toggle = list(tg)
     else:
         c.problems.append(f"toggle: buttons = {tg!r}: use names from {', '.join(TURBO_ABLE)}")
+    swap = s.get("swap", False)
+    c.swap_sticks = swap if isinstance(swap, bool) else False
+    holdable = set(EXTRA_BUTTONS) | set(STANDARD) | {"none"}
+    for section, attr in (("shift", "shift_button"), ("sniper", "sniper_button")):
+        v = raw.get(section, {}).get("button", "none")
+        if v in holdable:
+            setattr(c, attr, v)
+        else:
+            c.problems.append(f"{section}: button = {v!r} isn't a button; ignoring it")
+    sn = raw.get("sniper", {})
+    c.sniper_speed = _num(sn, "speed", 0.4, 0.1, 0.9, c.problems)
+    stick_choice = sn.get("stick", "right")
+    c.sniper_stick = stick_choice if stick_choice in ("right", "left", "both") else "right"
+    for name, target in raw.get("shift_buttons", {}).items():
+        if name not in holdable - {"none"} or not isinstance(target, str) or not is_target(target):
+            c.problems.append(f"shift_buttons: {name} = {target!r} isn't a choice; ignoring it")
+        else:
+            c.shift_buttons[name] = target
     rs = raw.get("right_stick", {})
     same = rs.get("same", True)
     c.right_same = same if isinstance(same, bool) else True
@@ -238,6 +282,9 @@ def load(path: Path = CONFIG_PATH) -> Config:
     else:
         c.problems.append(f"lights: colour = {colour!r} isn't like \"#ff8800\"; ignoring it")
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
+    c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
+    dl = lt.get("dim_low_battery", True)
+    c.dim_low_battery = dl if isinstance(dl, bool) else True
     eco = r.get("keep_eco_off", True)
     if isinstance(eco, bool):
         c.keep_eco_off = eco
@@ -291,13 +338,40 @@ def trigger(v: int, c: Config) -> float:
 
 
 def outputs(pressed: set[str], c: Config) -> set[str]:
-    """Which virtual-pad buttons are down, after the button settings."""
+    """Which virtual-pad buttons are down, after the button settings (and the second
+    layout, while the shift button is held)."""
     out = set()
+    shifted = c.shift_button != "none" and c.shift_button in pressed
     for name in pressed:
+        if name in (c.shift_button, c.sniper_button):
+            continue  # holding these changes other things; they press nothing themselves
         target = c.buttons.get(name, name if name in STANDARD else "none")
+        if shifted and name in c.shift_buttons:
+            target = c.shift_buttons[name]
         if target != "none":
             out.add(target)
     return out
+
+
+def sniper_on(pressed: set[str], c: Config) -> bool:
+    return c.sniper_button != "none" and c.sniper_button in pressed
+
+
+def sticks(lx: int, ly: int, rx: int, ry: int, pressed: set[str],
+           c: Config) -> tuple[int, int, int, int]:
+    """Both sticks as the game gets them: swapped if asked, shaped by the dead zone and
+    curve settings, and slowed while the sniper button is held."""
+    if c.swap_sticks:
+        lx, ly, rx, ry = rx, ry, lx, ly
+    lx, ly = stick(lx, ly, c)
+    rx, ry = stick(rx, ry, c, right=True)
+    if sniper_on(pressed, c):
+        k = c.sniper_speed
+        if c.sniper_stick in ("left", "both"):
+            lx, ly = _clamp16(lx * k), _clamp16(ly * k)
+        if c.sniper_stick in ("right", "both"):
+            rx, ry = _clamp16(rx * k), _clamp16(ry * k)
+    return lx, ly, rx, ry
 
 
 LIGHT_MODES = ("controller", "colour", "player", "off")
@@ -331,8 +405,12 @@ def keyboard_use(c: Config) -> list[str]:
     return lines
 
 
-def light_rgb(c: Config, player: int = 1) -> tuple[int, int, int] | None:
-    """The colour to show, or None to leave the controller's own lighting alone."""
+DIM = 0.15  # how bright a dimmed light is, as a share of its set brightness
+
+
+def light_rgb(c: Config, player: int = 1, dim: bool = False) -> tuple[int, int, int] | None:
+    """The colour to show, or None to leave the controller's own lighting alone. dim: the
+    battery-saving glow (idle or low battery)."""
     if c.light_mode == "controller":
         return None
     if c.light_mode == "off":
@@ -341,8 +419,15 @@ def light_rgb(c: Config, player: int = 1) -> tuple[int, int, int] | None:
         r, g, b = PLAYER_COLOURS[(player - 1) % len(PLAYER_COLOURS)]
     else:
         r, g, b = parse_colour(c.light_colour) or (79, 195, 247)
-    k = c.light_brightness
+    k = c.light_brightness * (DIM if dim else 1.0)
     return round(r * k), round(g * k), round(b * k)
+
+
+def dim_light(c: Config, idle_s: float, battery: int | None, on_power: bool) -> bool:
+    """Whether the light should be dimmed to save battery."""
+    if c.dim_idle and idle_s > c.dim_idle * 60:
+        return True
+    return c.dim_low_battery and battery is not None and battery <= 20 and not on_power
 
 
 def save(c: Config, path: Path = CONFIG_PATH) -> Path:
@@ -368,11 +453,20 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "mode", f'"{c.light_mode}"')
     text = _swap(text, "[lights]", "colour", f'"{c.light_colour}"')
     text = _swap(text, "[lights]", "brightness", f"{c.light_brightness:g}")
+    text = _swap(text, "[lights]", "dim_idle", f"{c.dim_idle:g}")
+    text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
+    text = _swap(text, "[sticks]", "swap", "true" if c.swap_sticks else "false")
+    text = _swap(text, "[shift]", "button", f'"{c.shift_button}"')
+    text = _swap(text, "[sniper]", "button", f'"{c.sniper_button}"')
+    text = _swap(text, "[sniper]", "speed", f"{c.sniper_speed:g}")
+    text = _swap(text, "[sniper]", "stick", f'"{c.sniper_stick}"')
     extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]
+    marker = "\n# While the [shift] button is held"
     if extra:
-        text += "".join(line + "\n" for line in extra)
+        text = text.replace(marker, "".join("\n" + line for line in extra) + marker, 1)
+    text += "".join(f'{n} = "{t}"\n' for n, t in c.shift_buttons.items())
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(text)

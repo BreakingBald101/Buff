@@ -47,3 +47,18 @@ def test_a_deleted_profile_is_not_recreated(tmp_path: Path):
     gone = profiles.path_for("1091500", tmp_path / "profiles")
     assert tuning.load(gone) == tuning.Config()
     assert not gone.exists()
+
+
+def test_programs_get_profiles_too(tmp_path, monkeypatch):
+    from buff import tuning
+    folder = tmp_path / "profiles"
+    profiles.save(tuning.Config(), profiles.app_id("Witcher3.exe"), "The Witcher 3", folder)
+    assert profiles.profiles(folder) == {"app-witcher3.exe": "The Witcher 3"}
+    proc = tmp_path / "proc"
+    (proc / "4242").mkdir(parents=True)
+    (proc / "4242" / "cmdline").write_bytes(b"Z:\\\\Games\\\\Witcher3\\\\Witcher3.exe\0-dx12\0")
+    assert profiles.running_appid(proc, folder) == "app-witcher3.exe"
+    (proc / "4243").mkdir()  # a Steam game wins over a profiled program
+    (proc / "4243" / "cmdline").write_bytes(b"/steam/reaper\0SteamLaunch\0AppId=292030\0")
+    assert profiles.running_appid(proc, folder) == "292030"
+    assert profiles.is_id("app-dolphin-emu") and not profiles.is_id("app-../x")

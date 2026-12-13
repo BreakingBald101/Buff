@@ -67,7 +67,7 @@ def notify(title: str, body: str, urgent: bool = False) -> None:
     """A desktop notification, if the desktop offers them. Never raises."""
     try:
         if shutil.which("notify-send"):
-            subprocess.run(["notify-send", "--app-name=Buff", "--icon=input-gaming",
+            subprocess.run(["notify-send", "--app-name=Buff", "--icon=buff",
                             f"--urgency={'critical' if urgent else 'normal'}", title, body],
                            timeout=5, check=False, capture_output=True)
         elif shutil.which("gdbus"):

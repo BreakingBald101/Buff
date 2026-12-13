@@ -278,7 +278,7 @@ class Session:
     def apply_lights(self) -> None:
         """Show the settings' light colour (software mode), or give the controller its own
         lighting back (hardware mode). Never raises."""
-        want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no)
+        want = None if self.resting else tuning.light_rgb(self.cfg, self.player_no, self.dimmed)
         if not self.commands:
             return
         try:
@@ -297,11 +297,20 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't set the lights: %s", e)
 
+    @property
+    def dimmed(self) -> bool:
+        charge, battery = getattr(self, "charge", 0), getattr(self, "battery", None)
+        on_power = charge in (status.CHARGING, status.FULL) or getattr(self, "kind", "") == "wired"
+        return tuning.dim_light(self.cfg, time.monotonic() - self.last_input, battery, on_power)
+
     def idle_check(self, now: float) -> None:
-        """After a quiet spell, hand the controller back so it can go to sleep as usual."""
+        """After a quiet spell, hand the controller back so it can go to sleep as usual;
+        before that, dim the light if the settings ask."""
         if self.soft and not self.resting and now - self.last_input > IDLE_HANDBACK:
             self.resting = True
             self.apply_lights()
+        elif self.soft and not self.resting:
+            self.apply_lights()  # only writes if the colour changed (dimming)
 
     def handle(self, data: bytes) -> None:
         st = self.decoder.parse(data)
@@ -310,8 +319,9 @@ class Session:
         if CAPTURE.active:
             CAPTURE.write("in", p=self.player_no, raw=data.hex(), pressed=sorted(st.pressed),
                           sticks=[st.lx, st.ly, st.rx, st.ry], triggers=[st.lt, st.rt])
+        was_dim = self.soft and self.cfg.dim_idle and self.dimmed
         self.last_input = time.monotonic()
-        if self.resting:  # back in use: show the colour again
+        if self.resting or was_dim:  # back in use: show the colour again
             self.resting = False
             self.apply_lights()
         g5 = "G5" in st.pressed
@@ -364,8 +374,7 @@ class Session:
                 lt = 0.0
             if "RT" in cfg.turbo:
                 rt = 0.0
-        lx, ly = tuning.stick(st.lx, st.ly, cfg)
-        rx, ry = tuning.stick(st.rx, st.ry, cfg, right=True)
+        lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
         self.pad.show(lx, ly, rx, ry, lt, rt, outs)
         if CAPTURE.active:
             CAPTURE.changed("out", self.player_no, pressed=sorted(outs),

@@ -25,11 +25,18 @@ the **rumble motors work** in games.
 - Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
 - Back paddles P1-P4, side buttons S1 and S2, G1-G5 and the Player button, each assignable to any
   pad button **or any keyboard key** (quick-save, map, push-to-talk...).
-- **Per-game profiles** for your Steam games: Buff spots the game you start and switches
-  to its settings, and back when you quit.
+- **Per-game profiles** for any game: Steam games, and games from Heroic, Lutris or an
+  emulator (start the game, then pick it under "Running now"). Buff spots the game you
+  start and switches to its settings, and back when you quit.
+- **Main buttons can be changed too**, with one-click layouts (Nintendo-style A/B and
+  X/Y, swapped bumpers) and an option to swap the sticks.
+- **Shift**: hold a chosen button (a paddle works well) for a second layout, so every
+  button can do two things.
+- **Sniper mode**: hold a button to slow the aiming stick down for precise shots.
 - Stick dead zone, outer edge and response curve, the same for both sticks or set
   separately (say, a finer curve for aiming); trigger start and end points.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
+  To save battery they can dim when idle and when the battery is low.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
 - **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
@@ -47,6 +54,8 @@ the **rumble motors work** in games.
   switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
   it stays one player.
 - **Stick drift check** that measures your sticks at rest and suggests a dead zone.
+- **Live preview**: the Test tab shows what you do and, next to it, what the game gets
+  after your dead zones, curves, trigger points and sniper mode.
 - **Export and import** settings, to share a game's profile.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
 - **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%) and a minimum length that makes short rumbles like gunshots easier to feel.
@@ -207,6 +216,9 @@ that off under Help and reports.
 ## Commands
 
 ```sh
+buff                              # open the app
+buff status                       # controllers, battery, settings in use
+buff profile next                 # next profile (also: prev, auto, default, or a name)
 systemctl --user status buff      # is the driver running?
 systemctl --user stop buff        # give the controller back to Linux as it is
 journalctl --user -u buff -f      # the driver's log
@@ -250,7 +262,9 @@ restart picks the same devices back up instead of making new ones (a vanished an
 reappeared pad leaves Steam holding a stuck "ghost" controller).
 
 The running Steam game is found from Steam's launcher, whose command line carries
-`SteamLaunch AppId=<id>` for native and Proton games alike.
+`SteamLaunch AppId=<id>` for native and Proton games alike. Any other game is found by
+its program's file name (for Windows games under Wine, the `.exe`), once it has a profile;
+only your own programs are looked at.
 
 ## System updates
 
