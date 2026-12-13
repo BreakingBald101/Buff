@@ -15,9 +15,10 @@ Suggests:       ladspa-noise-suppression-for-voice
 Suggests:       layer-shell-qt
 
 %description
-Makes the SCUF Envision Pro V2 work properly on Linux: games see a standard Xbox pad
-with the right layout, rumble works, and the back paddles, side buttons and G-keys can
-be set to any button, key or macro, per game. Includes a settings app and a tray icon.
+Makes the SCUF Envision Pro V2 work properly on Linux: games see a standard
+Xbox pad with the right layout, rumble works, and the back paddles, side
+buttons and G-keys can be set to any button, key or macro, per game.
+Includes a settings app, a tray icon and in-game overlays.
 
 %prep
 %autosetup -n Buff-%{version}
