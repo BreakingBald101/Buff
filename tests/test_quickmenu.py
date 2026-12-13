@@ -23,6 +23,9 @@ def _menu(monkeypatch, cfg, tmp_path=None):
     monkeypatch.setattr(quickmenu.audio, "sink", lambda: None)
     monkeypatch.setattr(quickmenu.audio, "source", lambda: None)
     page = Path(tempfile.mkdtemp()) / "page"
+    # never write the real settings, whatever a test presses
+    monkeypatch.setattr(quickmenu, "save_settings", lambda c, p: None)
+    monkeypatch.setattr(quickmenu.profiles, "save", lambda *a, **k: None)
     return quickmenu.Menu(page_file=page)
 
 

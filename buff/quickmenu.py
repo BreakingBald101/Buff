@@ -116,7 +116,7 @@ NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
          "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
-         "pitch": "Voice pitch (your own)", "restart": "Restart Buff"}
+         "pitch": "Own pitch", "restart": "Restart Buff"}
 STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
@@ -251,7 +251,7 @@ class Menu:
                 return "needs a plugin (see the app)"
             return micfilter.VOICES.get(c.voice, ("Off",))[0]
         if row == "pitch":
-            return f"{c.voice_pitch:.2f}×" + ("" if c.voice == "custom" else "  (for Your own pitch)")
+            return f"{c.voice_pitch:.2f}×"
         if row == "restart":
             return "A twice: restart" if not self.confirm_restart else "A again to restart"
         if row == "volume":
@@ -287,6 +287,36 @@ class Menu:
             b = row[4:]
             return BUTTON_NAMES.get(b, b)
         return NAMES[row]
+
+    def kind(self, row: str) -> tuple[str, float | None]:
+        """How to draw a row: ("nav" | "back" | "toggle" | "slider" | "choice" | "action" |
+        "value", and for toggles 1/0, for sliders how full)."""
+        c = self.cfg
+        if row.startswith("go:"):
+            return "nav", None
+        if row == "back":
+            return "back", None
+        if row in PRESETS or row in ("make_profile", "restart"):
+            return "action", None
+        if row in ("surround", "night", "noise", "hair"):
+            v = self.value(row)
+            return ("toggle", 1.0 if v == "On" else 0.0) if v in ("On", "Off") else ("value", None)
+        if row == "mic":
+            v = self.value(row)
+            return ("toggle", 0.0 if v == "Muted" else 1.0) if v in ("On", "Muted") else ("value", None)
+        if row in SLIDERS:
+            key, _st, lo, hi, _p = SLIDERS[row]
+            v = getattr(c, self.field(row))
+            return "slider", (v - lo) / (hi - lo) if hi > lo else 0.0
+        if row == "volume" and self.sound.get("volume") is not None:
+            return "slider", self.sound["volume"] / 100
+        if row == "mic_level" and self.sound.get("mic_level") is not None:
+            return "slider", self.sound["mic_level"] / 300
+        if row == "voice" and c.sidetone >= 0:
+            return "slider", c.sidetone / 100
+        if row == "pitch":
+            return "slider", (c.voice_pitch - 0.5) / 1.5
+        return "choice", None
 
     def lines(self) -> list[tuple[str, str, bool]]:
         return [(self.name(r), self.value(r), i == self.row) for i, r in enumerate(self.ROWS)]

@@ -17,9 +17,10 @@ import os
 import signal
 import socket
 import sys
+import time
 
 from PySide6.QtCore import QRectF, QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from buff import quickmenu
@@ -28,7 +29,7 @@ BG = QColor(18, 20, 26, 235)
 FG = QColor(235, 238, 245)
 DIM = QColor(150, 158, 175)
 ACCENT = QColor(76, 154, 255)
-ROW = 34
+ROW = 36
 WIDTH = 460
 
 
@@ -137,8 +138,7 @@ class Panel(QWidget):
             self.menu = quickmenu.Menu()
         else:
             self.menu.reload()
-        rows = max(len(r) for r in quickmenu.PAGES.values())
-        self.setFixedSize(WIDTH, 70 + ROW * rows + 64)
+        self.fit()
         if not self.layered:
             self.layered = make_layer(self, ANCHOR_TOP | ANCHOR_RIGHT, (0, 80, 40, 0))
         _place(self, "right")
@@ -146,6 +146,11 @@ class Panel(QWidget):
         self.raise_()
         self.ticker.start(3000)
         self.update()
+
+    def fit(self) -> None:
+        """As tall as the page's rows."""
+        if self.menu:
+            self.setFixedSize(WIDTH, 72 + ROW * len(self.menu.ROWS) + 70)
 
     def close_menu(self) -> None:
         self.save()
@@ -157,7 +162,10 @@ class Panel(QWidget):
     def press(self, button: str) -> None:
         if not self.menu or not self.isVisible():
             return
+        page = self.menu.page
         self.menu.press(button)
+        if self.menu.page != page:
+            self.fit()
         if self.menu.dirty:
             self.saver.start()
         self.update()
@@ -176,43 +184,115 @@ class Panel(QWidget):
     def paintEvent(self, _event) -> None:
         if not self.menu:
             return
+        m = self.menu
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(BG)
-        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
+        card = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        grad = QLinearGradient(0, 0, 0, self.height())
+        grad.setColorAt(0, QColor(30, 33, 42, 240))
+        grad.setColorAt(1, QColor(16, 18, 24, 240))
+        p.setBrush(grad)
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        p.drawRoundedRect(card, 18, 18)
+
+        # header: a small accent mark, the title, and on the right the time and battery
         f = QFont(self.font())
-        f.setPointSizeF(11)
+        f.setPointSizeF(12)
         f.setBold(True)
         p.setFont(f)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ACCENT)
+        p.drawRoundedRect(QRectF(22, 24, 6, 20), 3, 3)
         p.setPen(FG)
-        p.drawText(QRectF(20, 14, WIDTH - 40, 30), Qt.AlignmentFlag.AlignVCenter, self.menu.header())
+        title = "Buff" if m.page == "main" else quickmenu.PAGE_TITLES[m.page]
+        p.drawText(QRectF(38, 16, WIDTH - 200, 36), Qt.AlignmentFlag.AlignVCenter, title)
         f.setBold(False)
+        f.setPointSizeF(10)
         p.setFont(f)
-        y = 56
-        for name, value, selected in self.menu.lines():
-            r = QRectF(10, y, WIDTH - 20, ROW - 4)
+        p.setPen(DIM)
+        c = (m.note.get("controllers") or [{}])[0]
+        right = time.strftime("%H:%M")
+        if c.get("battery") is not None:
+            right = f"{c['battery']}%" + (" ⚡" if c.get("charging") == quickmenu.status.CHARGING
+                                          else "") + "    " + right
+        p.drawText(QRectF(WIDTH - 200, 16, 178, 36),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, right)
+        p.setPen(QPen(QColor(255, 255, 255, 22), 1))
+        p.drawLine(22, 62, WIDTH - 22, 62)
+
+        f.setPointSizeF(10.5)
+        p.setFont(f)
+        y = 72
+        for i, row in enumerate(m.ROWS):
+            name, value, selected = m.name(row), m.value(row), i == m.row
+            r = QRectF(12, y, WIDTH - 24, ROW - 4)
             if selected:
                 p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(ACCENT.red(), ACCENT.green(), ACCENT.blue(), 46))
+                p.drawRoundedRect(r, 10, 10)
                 p.setBrush(ACCENT)
-                p.drawRoundedRect(r, 8, 8)
-            p.setPen(FG)
-            p.drawText(r.adjusted(12, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, name)
-            p.drawText(r.adjusted(0, 0, -12, 0),
-                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                       ("◀  " + value + "  ▶") if selected else value)
+                p.drawRoundedRect(QRectF(r.left() + 2, r.top() + 7, 3, r.height() - 14), 1.5, 1.5)
+            kind, level = m.kind(row)
+            p.setPen(FG if selected or kind != "back" else DIM)
+            label = ("‹  " + name) if kind == "back" else name
+            p.drawText(r.adjusted(16, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, label)
+            vr = r.adjusted(0, 0, -14, 0)
+            fm = QFontMetrics(f)
+            room = vr.width() - fm.horizontalAdvance(label) - 40  # what a value may take
+
+            def fit(text: str, less: float = 0) -> str:
+                return fm.elidedText(text, Qt.TextElideMode.ElideRight, max(20, int(room - less)))
+            if kind == "nav":
+                p.setPen(DIM if not selected else FG)
+                p.drawText(vr, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "›")
+            elif kind == "toggle":
+                on = bool(level)
+                pill = QRectF(vr.right() - 38, vr.center().y() - 10, 38, 20)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(ACCENT if on else QColor(70, 76, 92))
+                p.drawRoundedRect(pill, 10, 10)
+                p.setBrush(QColor(250, 250, 252))
+                knob = pill.right() - 18 if on else pill.left() + 2
+                p.drawEllipse(QRectF(knob, pill.top() + 2, 16, 16))
+            elif kind == "slider":
+                bar = QRectF(vr.right() - 110, vr.center().y() - 3, 110, 6)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(70, 76, 92))
+                p.drawRoundedRect(bar, 3, 3)
+                p.setBrush(ACCENT if selected else QColor(160, 170, 190))
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(),
+                                         max(6.0, bar.width() * max(0.0, min(1.0, level or 0))), 6), 3, 3)
+                p.setPen(FG if selected else DIM)
+                p.drawText(vr.adjusted(0, 0, -122, 0),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, fit(value, 122))
+            elif kind != "back":
+                text = value.replace("  (A to use)", "")
+                if kind == "action" and selected and "(A to use)" in value:
+                    text = text + "   Ⓐ"
+                p.setPen(ACCENT if (selected and kind == "action") else (FG if selected else DIM))
+                shown = ("‹ " + text + " ›") if selected and kind == "choice" else text
+                p.drawText(vr, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, fit(shown))
             y += ROW
+
+        # footer: a word after an action, then the buttons
         f.setPointSizeF(9)
         p.setFont(f)
-        y = self.height() - 64
-        if self.menu.message:
+        y = self.height() - 58
+        if m.message:
             p.setPen(ACCENT)
-            p.drawText(QRectF(20, y, WIDTH - 40, 28), Qt.AlignmentFlag.AlignVCenter,
-                       self.menu.message)
-        p.setPen(DIM)
-        p.drawText(QRectF(20, y + 28, WIDTH - 40, 28), Qt.AlignmentFlag.AlignVCenter,
-                   "D-pad: choose and change  ·  A: open or use  ·  "
-                   + ("B: back" if self.menu.page != "main" else "B: close"))
+            p.drawText(QRectF(22, y, WIDTH - 44, 22), Qt.AlignmentFlag.AlignVCenter, m.message)
+        p.setPen(QPen(QColor(255, 255, 255, 22), 1))
+        p.drawLine(22, self.height() - 34, WIDTH - 22, self.height() - 34)
+        hints = [("✥", "move"), ("Ⓐ", "open · use"), ("Ⓑ", "back" if m.page != "main" else "close")]
+        x = 22.0
+        fm = QFontMetrics(f)
+        for glyph, word in hints:
+            p.setPen(FG)
+            p.drawText(QRectF(x, self.height() - 30, 30, 24), Qt.AlignmentFlag.AlignVCenter, glyph)
+            x += fm.horizontalAdvance(glyph) + 6
+            p.setPen(DIM)
+            p.drawText(QRectF(x, self.height() - 30, 160, 24), Qt.AlignmentFlag.AlignVCenter, word)
+            x += fm.horizontalAdvance(word) + 22
         p.end()
 
 
