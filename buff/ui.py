@@ -8,6 +8,7 @@ or not the driver is running, and shows every button, paddles included.
 from __future__ import annotations
 
 import math
+import copy
 import os
 import re
 import shutil
@@ -825,6 +826,66 @@ SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top spee
              "up/down aiming than left/right turning.")
 
 
+PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and reset
+    "Sticks and triggers": ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
+                            "r_deadzone", "r_outer", "r_curve", "r_x_speed", "r_y_speed",
+                            "r_anti", "right_same", "swap_sticks", "t_start", "t_end", "hair"),
+    "Main buttons": ("buttons:main",),
+    "Extra buttons": ("buttons:extra", "hold", "toggle"),
+    "Shift and sniper": ("shift_button", "shift_buttons", "sniper_button", "sniper_speed",
+                         "sniper_stick"),
+    "Turbo and macros": ("turbo", "turbo_rate", "macros"),
+    "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "noise_filter", "volume",
+                        "mic_level"),
+    "Equalizer and effects": ("eq", "eq_bands", "surround", "night"),
+    "Rumble": ("rumble", "min_ms", "rumble_heavy", "rumble_light", "keep_eco_off"),
+    "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery"),
+    "Sleep": ("sleep",),
+    "Keyboard and mouse games": ("kbm", "look_speed"),
+    "Desktop mode": ("mouse_speed",),
+}
+FIELD_NAMES = {
+    "deadzone": "dead zone", "outer": "full push at", "curve": "aim feel",
+    "x_speed": "left/right speed", "y_speed": "up/down speed", "anti": "skip the game's dead zone",
+    "right_same": "same settings for the right stick", "t_start": "triggers start at",
+    "t_end": "triggers full at", "hair": "hair triggers", "buttons:main": "main buttons",
+    "buttons:extra": "extra buttons", "hold": "when held", "sidetone": "hear your own voice",
+    "sidetone_via": "own voice through", "switch_audio": "use the headset while on",
+    "volume": "kept volume", "mic_level": "kept mic level", "eq": "equalizer",
+    "eq_bands": "equalizer sliders", "min_ms": "shortest rumble", "rumble_heavy": "heavy motor",
+    "rumble_light": "light motor", "keep_eco_off": "eco mode", "kbm": "keyboard and mouse mode",
+}
+
+
+def _field_value(c: tuning.Config, name: str):
+    if name.startswith("buttons:"):
+        keys = tuning.EXTRA_BUTTONS if name.endswith("extra") else MAIN_NAMES
+        return {k: c.buttons.get(k, "none" if name.endswith("extra") else k) for k in keys}
+    return getattr(c, name)
+
+
+def changed_fields(c: tuning.Config, page: str) -> list[str]:
+    """The settings on a page that aren't at Buff's defaults."""
+    base = tuning.Config()
+    out = []
+    for name in PAGE_FIELDS.get(page, ()):
+        if _field_value(c, name) != _field_value(base, name):
+            key = name[2:] if name.startswith("r_") else name
+            label = FIELD_NAMES.get(name) or FIELD_NAMES.get(key) or key.replace("_", " ")
+            out.append(("right stick " if name.startswith("r_") else "") + label)
+    return out
+
+
+def reset_fields(c: tuning.Config, page: str) -> None:
+    base = tuning.Config()
+    for name in PAGE_FIELDS.get(page, ()):
+        if name.startswith("buttons:"):
+            for k, v in _field_value(base, name).items():
+                c.buttons[k] = v
+        else:
+            setattr(c, name, copy.deepcopy(getattr(base, name)))
+
+
 class SettingsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -1101,9 +1162,15 @@ class SettingsPage(QWidget):
         self.search.setFixedWidth(round(200 * T.scale))
         self.search.textChanged.connect(self.find_setting)
         self.search.returnPressed.connect(lambda: self.find_setting(self.search.text()))
+        self.page_reset = QPushButton("Reset this page")
+        self.page_reset.setToolTip(tip_text(
+            "Puts the settings on this page back to Buff's defaults. A dot in the list marks "
+            "pages you've changed. Nothing is kept until you Save."))
+        self.page_reset.clicked.connect(self.reset_page)
         side = QVBoxLayout()
         side.addWidget(self.search)
         side.addWidget(self.nav, 1)
+        side.addWidget(self.page_reset)
         body = QHBoxLayout()
         body.addLayout(side)
         body.addWidget(self.pages, 1)
@@ -1130,7 +1197,32 @@ class SettingsPage(QWidget):
     def dirty(self) -> bool:
         return self.baseline is not None and not self._same(self.gather(), self.baseline)
 
+    def current_title(self) -> str:
+        item = self.nav.currentItem()
+        return item.text().strip().lstrip("• ").strip() if item else ""
+
+    def mark_changed(self, c: tuning.Config) -> None:
+        """A dot beside each page whose settings aren't the defaults."""
+        for row in self.nav_page:
+            item = self.nav.item(row)
+            title = item.text().strip().lstrip("• ").strip()
+            changes = changed_fields(c, title)
+            text = ("• " if changes else "   ") + title
+            if item.text() != text:
+                item.setText(text)
+            item.setToolTip(tip_text("Changed from the defaults: " + ", ".join(changes))
+                            if changes else "")
+        self.page_reset.setEnabled(bool(changed_fields(c, self.current_title())))
+
+    def reset_page(self) -> None:
+        c = self.gather()
+        reset_fields(c, self.current_title())
+        self.show_config(c, baseline=False)
+        self.say(f"{self.current_title()}: defaults shown. Press Save to keep them.", T.muted)
+
     def check_dirty(self) -> None:
+        if hasattr(self, "page_reset"):
+            self.mark_changed(self.gather())
         d = self.dirty()
         self.undo.setVisible(d)
         if d != self.was_dirty:
@@ -1376,7 +1468,7 @@ class SettingsPage(QWidget):
     def go(self, title: str) -> None:
         """Open a settings page by its name."""
         for row in self.nav_page:
-            if self.nav.item(row).text().strip() == title:
+            if self.nav.item(row).text().strip().lstrip("• ").strip() == title:
                 self.nav.setCurrentRow(row)
 
     def eq_box(self) -> QGroupBox:

@@ -117,17 +117,17 @@ def test_audio_settings_on_the_page():
 def test_search_finds_settings_pages():
     page = ui.SettingsPage()
     def shown():
-        return [page.nav.item(r).text().strip() for r in range(page.nav.count())
+        return [page.nav.item(r).text().strip().lstrip("• ") for r in range(page.nav.count())
                 if not page.nav.item(r).isHidden()]
     page.find_setting("dead zone")
     assert shown() == ["BUTTONS AND STICKS", "Sticks and triggers"]
-    assert page.nav.currentItem().text().strip() == "Sticks and triggers"
+    assert page.nav.currentItem().text().strip().lstrip("• ") == "Sticks and triggers"
     page.find_setting("noise")
     assert "Headset and mic" in shown() and "Rumble" not in shown()
     page.find_setting("")
     assert len(shown()) == page.nav.count()
     page.go("Lights")
-    assert page.nav.currentItem().text().strip() == "Lights"
+    assert page.nav.currentItem().text().strip().lstrip("• ") == "Lights"
 
 
 def test_descriptions_become_pop_ups_and_stay_searchable():
@@ -144,4 +144,19 @@ def test_descriptions_become_pop_ups_and_stay_searchable():
     assert short.text() == "Short and kept."
     page = ui.SettingsPage()
     page.find_setting("sidetone")  # only in the pop-up of "Hear your own voice"
-    assert page.nav.currentItem().text().strip() == "Headset and mic"
+    assert page.nav.currentItem().text().strip().lstrip("• ") == "Headset and mic"
+
+
+def test_changed_pages_get_a_dot_and_reset():
+    c = ui.tuning.Config(deadzone=0.1, buttons={"G2": "A"})
+    assert ui.changed_fields(c, "Sticks and triggers") == ["dead zone"]
+    assert ui.changed_fields(c, "Extra buttons") == ["extra buttons"]
+    assert ui.changed_fields(c, "Rumble") == []
+    page = ui.SettingsPage()
+    page.show_config(c)
+    page.check_dirty()
+    texts = [page.nav.item(r).text() for r in range(page.nav.count())]
+    assert "• Sticks and triggers" in texts and "   Rumble" in texts
+    page.go("Sticks and triggers")
+    page.reset_page()
+    assert page.gather().deadzone == 0.0 and page.gather().buttons.get("G2") == "A"
