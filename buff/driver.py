@@ -281,8 +281,13 @@ class Session:
         before = self.charge_watch.state()[0]
         self.charge_watch.update(level, charge, self.kind == "wired")
         state, why = self.charge_watch.state()
+        who = f"Player {self.player_no}'s controller" if self.many else "The controller"
         if state == battery.PROBLEM and before != battery.PROBLEM:
             log.info("charging problem: %s", why)
+            status.notify("Buff: charging problem", f"{who}: {why}")
+        if state == battery.FULL and before == battery.CHARGING:
+            log.info("fully charged")
+            status.notify("Buff: fully charged", f"{who} is fully charged. You can unplug it.")
         changed = (level, charge) != (self.battery, self.charge)
         self.battery, self.charge = level, charge
         if changed and self.cfg.light_mode == "battery":
@@ -302,6 +307,22 @@ class Session:
             charging = charge in (status.CHARGING, status.FULL) or self.kind == "wired"
             battery_badge(level if level is not None and level <= 15 and not charging else None)
         return changed
+
+    def check_signal(self, now: float) -> None:
+        """While playing, say once when the wireless signal turns weak; again only after
+        it has recovered."""
+        sig = self.link_watch.summary() if getattr(self, "link_watch", None) else None
+        if not sig:
+            return
+        if sig["bars"] == 3:
+            self.signal_warned = False
+        elif (sig["bars"] == 1 and not getattr(self, "signal_warned", False)
+              and now - self.last_input < 30):
+            self.signal_warned = True
+            log.info("weak wireless signal (%s ms, %d of %d checks missed)",
+                     sig["ms"], sig["missed"], sig["of"])
+            popup(("Player %d: " % self.player_no if self.many else "")
+                  + "Weak wireless signal: move closer to the receiver")
 
     def check_eco(self) -> None:
         """Eco mode silences the motors; switch it off if the settings say so."""
@@ -1109,6 +1130,45 @@ def popup(text: str) -> bool:
     return bool(_global("popups")) and quickmenu.send({"osd": "text", "text": text})
 
 
+NUDGE_BELOW = 25  # % : after a game, remind to charge below this
+
+
+def charge_nudge(sessions: list) -> None:
+    """A game just closed: if a controller is low and not charging, remind to plug it in."""
+    for se in sessions:
+        if se.battery is None or se.kind == "wired" or se.charge in (status.CHARGING, status.FULL):
+            continue
+        if se.battery < NUDGE_BELOW:
+            who = (f"Player {getattr(se, 'player_no', 1)}'s controller"
+                   if getattr(se, "many", False) else "Your controller")
+            log.info("game closed with the battery at %d%%: reminding to charge", se.battery)
+            status.notify("Buff: time to charge",
+                          f"{who} is at {se.battery}%. Plug it in now so it's ready next time.")
+
+
+DROPOUTS: list[float] = []   # when the wireless link dropped mid-use
+DROPOUT_WINDOW = 30 * 60
+DROPOUT_WARN = 3
+_DROPOUT_TOLD = {"at": None}
+
+
+def dropout(now: float) -> None:
+    """Count wireless dropouts; after several in half an hour, say what usually fixes it
+    (at most once an hour)."""
+    DROPOUTS.append(now)
+    DROPOUTS[:] = [t for t in DROPOUTS if now - t <= DROPOUT_WINDOW]
+    told = _DROPOUT_TOLD["at"]
+    log.info("wireless dropout (%d in the last 30 minutes)", len(DROPOUTS))
+    if len(DROPOUTS) >= DROPOUT_WARN and (told is None or now - told > 3600):
+        _DROPOUT_TOLD["at"] = now
+        msg = (f"The wireless connection dropped {len(DROPOUTS)} times in the last 30 minutes. "
+               "Plugging the receiver into a USB extension cable and putting it in plain view "
+               "of where you sit usually fixes this; USB 3 ports and Wi-Fi routers nearby can "
+               "interfere too.")
+        status.notify("Buff: wireless keeps dropping", msg)
+        popup("Wireless keeps dropping: see the notification for a fix")
+
+
 def battery_badge(level: int | None) -> None:
     """The small low-battery mark in the corner; None takes it away."""
     if _global("popups") or level is None:
@@ -1247,6 +1307,8 @@ def main() -> int:
 
     def drop(sl: Slot, now: float) -> None:
         log.info("player %d's controller disconnected", sl.player)
+        if sl.session.kind == "wireless" and now - sl.session.last_input < 5:
+            dropout(now)  # it was in use a moment ago: the link dropped, it wasn't switched off
         sl.session.close()
         sl.session = None
         sl.mixer.stop_all()
@@ -1261,7 +1323,9 @@ def main() -> int:
             now = time.monotonic()
             if now >= next_game or not path.exists():  # profile game started/quit/deleted?
                 next_game = now + 2
-                appid = profiles.running_appid()
+                was, appid = appid, profiles.running_appid()
+                if was and not appid:
+                    charge_nudge(sessions())
                 if chosen_path(appid) != path:
                     path = chosen_path(appid)
                     ACTIVE["path"] = path
@@ -1398,6 +1462,7 @@ def main() -> int:
             for se in sessions():
                 se.many = many
                 se.poll_battery(now)
+                se.check_signal(now)
                 se.idle_check(now)
                 se.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
                 if se.wake:  # a Player + G shortcut changed the choice
@@ -1420,6 +1485,7 @@ def main() -> int:
                               if hasattr(sl.session, "charge_watch") else None),
                     "signal": (sl.session.link_watch.summary()
                                if getattr(sl.session, "link_watch", None) else None),
+                    "dropouts": len([t for t in DROPOUTS if now - t <= DROPOUT_WINDOW]),
                     "sleep": getattr(sl.session, "sleep_now", "unknown"),
                 } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                 first = players[0] if players else {}

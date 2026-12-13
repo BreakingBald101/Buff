@@ -3828,6 +3828,9 @@ class MainWindow(QMainWindow):
                 tip += " Moving closer to the receiver, or giving it a clear line of sight (a USB extension cable helps), makes it stronger."
         else:
             tip = "Wireless signal: Buff times the controller's answers for about 10 seconds first."
+        if pick.get("dropouts"):
+            n = pick["dropouts"]
+            tip += f" The connection dropped {n} time{'s' if n > 1 else ''} in the last 30 minutes."
         for w in (self.signal_icon, self.signal_text):
             w.setToolTip(tip)
             w.setVisible(True)

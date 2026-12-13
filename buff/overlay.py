@@ -366,21 +366,33 @@ class Panel(QWidget):
         p.drawRoundedRect(QRectF(22, 24, 6, 20), 3, 3)
         p.setPen(FG)
         title = "Buff" if m.page == "main" else quickmenu.PAGE_TITLES[m.page]
-        p.drawText(QRectF(38, 16, WIDTH - 200, 36), Qt.AlignmentFlag.AlignVCenter, title)
+        p.drawText(QRectF(38, 16, WIDTH - 260, 36), Qt.AlignmentFlag.AlignVCenter, title)
         f.setBold(False)
         f.setPointSizeF(10)
         p.setFont(f)
         p.setPen(DIM)
+        from buff import batteryicon
         c = (m.note.get("controllers") or [{}])[0]
-        right = time.strftime("%H:%M")
+        x = WIDTH - 22  # right to left: the time, the signal bars, the battery
+        clock = time.strftime("%H:%M")
+        w = p.fontMetrics().horizontalAdvance(clock)
+        p.drawText(QRectF(x - w, 16, w, 36), Qt.AlignmentFlag.AlignVCenter, clock)
+        x -= w + 12
+        if c.get("connection") == "wireless":
+            sig = c.get("signal")
+            p.drawPixmap(int(x - 20), 24, batteryicon.signal_pixmap(sig["bars"] if sig else None, 20))
+            x -= 28
         if c.get("battery") is not None:
-            left = ""
-            if c.get("hours_left") and c.get("charging") != quickmenu.status.CHARGING:
-                left = "  · " + quickmenu.battery.describe(c["hours_left"]).replace("about ", "~")
-            right = f"{c['battery']}%" + (" ⚡" if c.get("charging") == quickmenu.status.CHARGING
-                                          else "") + left + "    " + right
-        p.drawText(QRectF(WIDTH - 200, 16, 178, 36),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, right)
+            state = batteryicon.state_of(c)[0]
+            words = f"{c['battery']}%"
+            if state == quickmenu.battery.DRAINING and c.get("hours_left"):
+                words += " · " + quickmenu.battery.describe(c["hours_left"]).replace("about ", "~")
+            elif state == quickmenu.battery.PROBLEM:
+                words += " · charging problem"
+            w = p.fontMetrics().horizontalAdvance(words)
+            p.drawText(QRectF(x - w, 16, w, 36), Qt.AlignmentFlag.AlignVCenter, words)
+            x -= w + 4
+            p.drawPixmap(int(x - 28), 20, batteryicon.pixmap(c["battery"], state, True, 28))
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(22, 62, WIDTH - 22, 62)
 

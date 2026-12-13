@@ -507,6 +507,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
         def find(self, now): pass
         def apply_lights(self): pass
         def poll_battery(self, now): pass
+        def check_signal(self, now): pass
         def idle_check(self, now): pass
         def busy(self): return False
         def render(self, now): pass
@@ -942,3 +943,59 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
     s.cfg = tuning.Config(switch_audio=True, sidetone=-1)
     s.apply_audio()
     assert calls == [audio.SINK_PREFIX + "x", "speakers"]
+
+
+def test_dropouts_warn_once_after_several(monkeypatch):
+    from buff import driver, status
+    told, shown = [], []
+    monkeypatch.setattr(status, "notify", lambda title, body, urgent=False: told.append(title))
+    monkeypatch.setattr(driver, "popup", lambda text: shown.append(text) or True)
+    monkeypatch.setattr(driver, "DROPOUTS", [])
+    monkeypatch.setitem(driver._DROPOUT_TOLD, "at", None)
+    driver.dropout(0)
+    driver.dropout(60)
+    assert told == []
+    driver.dropout(120)
+    assert told == ["Buff: wireless keeps dropping"] and len(shown) == 1
+    driver.dropout(180)  # not again within the hour
+    assert len(told) == 1
+    driver.dropout(3 * 3600)  # the old ones have aged out: one in the window
+    assert len(told) == 1
+
+
+def test_charge_nudge_only_when_low_and_unplugged(monkeypatch):
+    from types import SimpleNamespace
+    from buff import driver, status
+    told = []
+    monkeypatch.setattr(status, "notify", lambda title, body, urgent=False: told.append(body))
+    pad = lambda **kw: SimpleNamespace(**{"battery": 20, "kind": "wireless", "charge": status.ON_BATTERY,
+                                          "player_no": 1, "many": False, **kw})
+    driver.charge_nudge([pad(battery=60), pad(charge=status.CHARGING), pad(kind="wired"), pad(battery=None)])
+    assert told == []
+    driver.charge_nudge([pad()])
+    assert told and "20%" in told[0]
+
+
+def test_weak_signal_popup_once_until_it_recovers(monkeypatch):
+    from types import SimpleNamespace
+    from buff import driver
+    shown = []
+    monkeypatch.setattr(driver, "popup", lambda text: shown.append(text) or True)
+    sig = {"bars": 1, "words": "weak", "ms": 300, "missed": 3, "of": 20}
+    se = SimpleNamespace(link_watch=SimpleNamespace(summary=lambda: sig), last_input=100.0,
+                         many=False, player_no=1)
+    check = lambda now: driver.Session.check_signal(se, now)
+    check(110)
+    check(115)
+    assert len(shown) == 1
+    sig["bars"] = 3
+    check(120)
+    sig["bars"] = 1
+    check(125)
+    assert len(shown) == 2
+    se.last_input = 0.0  # not playing: no pop-up
+    sig["bars"] = 3
+    check(200)
+    sig["bars"] = 1
+    check(201)
+    assert len(shown) == 2
