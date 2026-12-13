@@ -95,6 +95,22 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+# What the controller does by itself with an extra button Buff leaves alone ("none")
+OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "mic mute",
+            "G5": "eco mode"}
+
+
+def none_label(button: str, menu_button: str = "none", history_button: str = "none") -> str:
+    """How "none" reads for an extra button: what it really does then."""
+    if button != "none" and button == menu_button:
+        return "Opens the Quick Menu Overlay"
+    if button != "none" and button == history_button:
+        return "Shows the button history"
+    if button in OWN_JOBS:
+        return f"Its own job: {OWN_JOBS[button]}"
+    return "Nothing"
+
+
 MENU_POSITIONS = ("top_left", "top", "top_right", "left", "center", "right",
                   "bottom_left", "bottom", "bottom_right", "custom")
 MENU_SIZES = {"small": 0.85, "normal": 1.0, "large": 1.25}

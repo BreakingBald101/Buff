@@ -314,7 +314,11 @@ class Menu:
             b = row[4:]
             if b == c.menu_button or b == tuning.load(tuning.CONFIG_PATH).menu_button:
                 return "opens this menu"
-            return target_name(c.buttons.get(b, "none"))
+            target = c.buttons.get(b, "none")
+            if target == "none":
+                return tuning.none_label(b, "none", self.look.history_button).replace(
+                    "Its own job: ", "own: ")
+            return target_name(target)
         if row == "make_profile":
             appid, name = self.game()
             if not appid:

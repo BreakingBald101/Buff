@@ -1829,6 +1829,7 @@ class SettingsPage(QWidget):
                 grid.addWidget(theme.muted(QLabel(head)), 0, c_)
         for i, name in enumerate(tuning.EXTRA_BUTTONS):
             combo = self.target_combo(EXTRA_NAMES[name])
+            combo.setProperty("extra", name)
             hold = self.target_combo(EXTRA_NAMES[name] + " (held)")
             self.combos[name] = combo
             self.hold_combos[name] = hold
@@ -2718,7 +2719,20 @@ class SettingsPage(QWidget):
             "Its profile is in use." if appid in have else
             "It has no profile, so the default settings are in use."))
 
+    def label_unassigned(self) -> None:
+        """An extra button set to "nothing" in Buff may still do something: the controller's
+        own job (G2-G5), or open an overlay. Say so in its menu."""
+        look = tuning.load(tuning.CONFIG_PATH)
+        for name, combo in getattr(self, "combos", {}).items():
+            if combo.property("extra") is None:
+                continue
+            at = combo.findData("none")
+            if at >= 0:
+                combo.setItemText(at, tuning.none_label(name, look.menu_button,
+                                                        look.history_button))
+
     def show_config(self, c: tuning.Config, baseline: bool = True) -> None:
+        self.label_unassigned()
         self.deadzone.set(c.deadzone)
         self.outer.set(c.outer)
         self.curve.set(c.curve)
