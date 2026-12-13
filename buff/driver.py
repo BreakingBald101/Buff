@@ -1320,6 +1320,8 @@ def main() -> int:
                 if fd in pads:
                     try:
                         pads[fd].pad.service_ff(pads[fd].mixer)
+                    except OSError as e:  # usually a game closing mid-request
+                        log.info("a rumble request didn't finish (%s); usually a game closing", e)
                     except Exception:  # noqa: BLE001 - a bad rumble request mustn't stop the pad
                         log.exception("rumble request failed")
             for sl in list(slots.values()):
