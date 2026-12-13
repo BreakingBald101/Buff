@@ -7,6 +7,7 @@ or not the driver is running, and shows every button, paddles included.
 
 from __future__ import annotations
 
+import json
 import math
 import copy
 import os
@@ -1250,6 +1251,9 @@ def needs_welcome() -> bool:
     return not WELCOMED.exists() and not tuning.CONFIG_PATH.exists()
 
 
+REOPEN_STATE = status.RUNTIME / "buff-app-reopen.json"  # where the window was, for reopening
+
+
 def code_stamp() -> tuple:
     """Which version of Buff's files is the newest: an installed update points "current"
     at a new folder; working from the source, the files themselves change."""
@@ -1849,7 +1853,8 @@ class SettingsPage(QWidget):
     @staticmethod
     def _same(a: tuning.Config, b: tuning.Config) -> bool:
         from dataclasses import replace
-        return replace(a, problems=[]) == replace(b, problems=[])
+        same_globals = {f: getattr(b, f) for f in tuning.GLOBAL_FIELDS}  # saved on their own
+        return replace(a, problems=[], **same_globals) == replace(b, problems=[])
 
     def dirty(self) -> bool:
         return self.baseline is not None and not self._same(self.gather(), self.baseline)
@@ -2768,9 +2773,6 @@ class SettingsPage(QWidget):
                           dim_low_battery=self.dim_low.isChecked(),
                           indicators=self.indicators.isChecked(),
                           sleep=self.sleep.currentData(),
-                          menu_button=tuning.load(tuning.CONFIG_PATH).menu_button,  # Tools' own
-                          popups=tuning.load(tuning.CONFIG_PATH).popups,
-                          menu_light=tuning.load(tuning.CONFIG_PATH).menu_light,
                           volume=self.kept_levels[0] if self.keep_levels.isChecked() else -1,
                           mic_level=self.kept_levels[1] if self.keep_levels.isChecked() else -1,
                           switch_audio=self.switch_audio.isChecked(),
@@ -2810,6 +2812,9 @@ class SettingsPage(QWidget):
         c.sniper_speed = self.sniper_speed.value()
         c.sniper_stick = self.sniper_stick.currentData()
         c.swap_sticks = self.swap_sticks.isChecked()
+        on_disk = tuning.load(tuning.CONFIG_PATH)  # the Quick Menu Overlay page's own
+        for name in tuning.GLOBAL_FIELDS:
+            setattr(c, name, copy.deepcopy(getattr(on_disk, name)))
         return c
 
     def save(self) -> None:
@@ -3401,6 +3406,7 @@ class MainWindow(QMainWindow):
         self.quit_button.clicked.connect(self.quit_buff)
         top.addWidget(self.quit_button)
         tabs = QTabWidget()
+        self.tabs = tabs
         self.test = TestPage()
         tabs.addTab(self.test, "Test")
         self.settings = SettingsPage()
@@ -3420,13 +3426,15 @@ class MainWindow(QMainWindow):
         self.stale.setObjectName("savebar")
         stale_row = QHBoxLayout(self.stale)
         stale_row.setContentsMargins(12, 6, 12, 6)
-        stale_row.addWidget(QLabel("Buff was updated or restarted. Reopen this window to see "
-                                   "what's new."), 1)
+        stale_row.addWidget(QLabel("Buff was updated. This window reopens by itself to show "
+                                   "what's new once nothing is unsaved, or now:"), 1)
         reopen = QPushButton("Reopen")
         reopen.clicked.connect(self.reopen)
         stale_row.addWidget(reopen)
         self.stale.setVisible(False)
         self.code_stamp = code_stamp()
+        self.new_code_seen: tuple | None = None  # new files noticed, waiting for them to settle
+        self.file_seen: tuple | None = None  # (file, when changed) of the settings on show
         col = QVBoxLayout()
         col.addLayout(top)
         col.addWidget(self.stale)
@@ -3452,19 +3460,79 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(8000, self.show_update)
 
     def check_stale(self) -> None:
-        if not self.stale.isVisible() and code_stamp() != self.code_stamp:
+        """Buff updated underneath: reopen by itself, back on the same tab and page, unless
+        there are unsaved settings or a window is open (then a bar offers it)."""
+        self.check_settings_file()
+        now = code_stamp()
+        if now == self.code_stamp or self.stale.isVisible():
+            return
+        if self.new_code_seen != now:  # wait one more check: files may still be arriving
+            self.new_code_seen = now
+            return
+        if self.settings.dirty() or QApplication.activeModalWidget() is not None \
+                or QApplication.activePopupWidget() is not None:
             self.stale.setVisible(True)
+            return
+        self.reopen(asked=True)
 
-    def reopen(self) -> None:
-        if self.settings.dirty() and QMessageBox.question(
+    def check_settings_file(self) -> None:
+        """Settings changed elsewhere (the Quick Menu Overlay, a shortcut on the controller):
+        show them, unless there are unsaved changes here."""
+        path = Path(self.settings.current_path())
+        try:
+            seen = (str(path), path.stat().st_mtime)
+        except OSError:
+            return
+        before, self.file_seen = self.file_seen, seen
+        if before is None or before[0] != seen[0] or before == seen:
+            return
+        if self.settings.dirty():
+            self.settings.say("These settings were changed elsewhere (the Quick Menu Overlay?). "
+                              "Saving keeps yours.", T.warn)
+            return
+        self.settings.show_config(tuning.load(path))
+
+    def reopen(self, asked: bool = False) -> None:
+        if not asked and self.settings.dirty() and QMessageBox.question(
                 self, "Reopen Buff", "You have unsaved settings. Reopen anyway and lose them?") \
                 != QMessageBox.StandardButton.Yes:
             return
+        g = self.geometry()
+        state = {"tab": self.tabs.currentIndex(), "page": self.settings.nav.currentRow(),
+                 "profile": self.settings.profile.currentData(),
+                 "size": [g.width(), g.height()], "max": self.isMaximized(),
+                 "minimized": self.isMinimized()}
+        try:
+            REOPEN_STATE.write_text(json.dumps(state))
+        except OSError:
+            pass
         env = os.environ.copy()
         env.setdefault("PYTHONPATH", str(Path(__file__).resolve().parent.parent))
         subprocess.Popen(["sh", "-c", f"sleep 1; exec {shlex.quote(sys.executable)} -m buff.ui"],
                          env=env, start_new_session=True)
         QApplication.quit()
+
+    def restore(self) -> None:
+        """Back where it was before reopening by itself."""
+        try:
+            state = json.loads(REOPEN_STATE.read_text())
+            REOPEN_STATE.unlink()
+        except (OSError, ValueError):
+            return
+        try:
+            if state.get("profile") is not None:
+                at = self.settings.profile.findData(state["profile"])
+                if at >= 0:
+                    self.settings.profile.setCurrentIndex(at)
+            if 0 <= state.get("page", -1) < self.settings.nav.count():
+                self.settings.nav.setCurrentRow(state["page"])
+            self.tabs.setCurrentIndex(int(state.get("tab", 0)))
+            w, h = state.get("size", [0, 0])
+            if w and h and not state.get("max"):
+                self.resize(int(w), int(h))
+        except (TypeError, ValueError):
+            pass
+        self.reopened_state = state
 
     def welcome(self) -> None:
         if WelcomeGuide(self).exec():
@@ -3596,6 +3664,7 @@ def main() -> int:
     server.listen(name)
 
     w = MainWindow()
+    w.restore()
     if needs_welcome():
         QTimer.singleShot(400, w.welcome)
 
@@ -3609,7 +3678,13 @@ def main() -> int:
         w.raise_()
         w.activateWindow()
     server.newConnection.connect(show_again)
-    w.show()
+    state = getattr(w, "reopened_state", {})
+    if state.get("max"):
+        w.showMaximized()
+    elif state.get("minimized"):
+        w.showMinimized()
+    else:
+        w.show()
     return application.exec()
 
 

@@ -99,6 +99,11 @@ MENU_POSITIONS = ("top_left", "top", "top_right", "left", "center", "right",
                   "bottom_left", "bottom", "bottom_right", "custom")
 MENU_SIZES = {"small": 0.85, "normal": 1.0, "large": 1.25}
 MENU_PAGES = ("main", "sound", "sticks", "controller")
+# Settings only the all-games file decides, changed straight away from the Quick Menu
+# Overlay page: saving a page of settings keeps them as they are on disk
+GLOBAL_FIELDS = ("menu_button", "history_button", "popups", "menu_light", "menu_position",
+                 "menu_x", "menu_y", "menu_size", "menu_opacity", "menu_accent", "menu_close",
+                 "menu_hidden", "menu_order")
 MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
 
 DEFAULT_TEXT = """\
