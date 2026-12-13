@@ -434,6 +434,11 @@ class Overlay:
             self.panel.press(str(m.get("button")))
         elif m.get("osd") == "volume" and isinstance(m.get("value"), int):
             self.popup.flash(f"Headset volume {m['value']}%", m["value"] / 100)
+        elif m.get("osd") == "mic" and m.get("ptt"):
+            if m.get("muted"):
+                self.popup.hide()
+            else:
+                self.popup.flash("🎙  Talking", None, 30)  # until the button is let go
         elif m.get("osd") == "mic":
             self.popup.flash("Mic muted" if m.get("muted") else "Mic on")
         elif m.get("osd") == "text" and isinstance(m.get("text"), str):

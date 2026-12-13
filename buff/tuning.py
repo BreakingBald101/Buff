@@ -22,7 +22,8 @@ CONFIG_PATH = CONFIG_DIR / "config.toml"
 TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
            "DUP", "DDOWN", "DLEFT", "DRIGHT", "LT", "RT", "none"}
 AUDIO_TARGETS = {"audio:mic": "Mute or unmute the headset mic",
-                 "audio:up": "Headset volume up", "audio:down": "Headset volume down"}
+                 "audio:up": "Headset volume up", "audio:down": "Headset volume down",
+                 "audio:ptt": "Push to talk: the mic is on only while it's held"}
 TARGET_NAMES = [
     ("none", "Nothing"), ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
     ("LB", "Left bumper"), ("RB", "Right bumper"), ("LT", "Left trigger (full pull)"),
@@ -32,7 +33,7 @@ TARGET_NAMES = [
     ("MENU", "Menu"), ("HOME", "Guide / home"),
     ("macro:1", "Macro 1"), ("macro:2", "Macro 2"), ("macro:3", "Macro 3"),
     ("audio:mic", "Mute mic (on/off)"), ("audio:up", "Headset volume up"),
-    ("audio:down", "Headset volume down"),
+    ("audio:down", "Headset volume down"), ("audio:ptt", "Push to talk (hold)"),
 ]
 VOICES = ("off", "deep", "high", "chipmunk", "robot", "radio", "monster", "alien", "custom")
 KEY_PREFIX = "key:"  # e.g. "key:R", "key:LEFTSHIFT", "key:F5": a keyboard key
@@ -55,6 +56,11 @@ TURBO_ABLE = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
 def is_target(target: str) -> bool:
     return (target in TARGETS or target in AUDIO_TARGETS or key_code(target) is not None
             or target in {f"macro:{m}" for m in MACROS})
+
+
+def uses_ptt(c: "Config") -> bool:
+    """Whether any button is push to talk (then the mic stays muted unless it's held)."""
+    return "audio:ptt" in set(c.buttons.values()) | set(c.hold.values())
 
 
 def parse_macro(text: str) -> list[tuple[frozenset[str], int]] | None:

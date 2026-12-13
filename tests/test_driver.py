@@ -770,3 +770,21 @@ def test_only_one_copy_of_each_program(tmp_path):
     assert programs.only_one("thing", tmp_path)
     assert not programs.only_one("thing", tmp_path)  # a second copy is turned away
     assert programs.only_one("other", tmp_path)
+
+
+def test_push_to_talk_mutes_until_held(monkeypatch):
+    calls = []
+    monkeypatch.setattr(driver.audio, "background", lambda f: f())
+    monkeypatch.setattr(driver.audio, "source", lambda: "mic")
+    monkeypatch.setattr(driver.audio, "set_muted", lambda k, n, on: calls.append(on))
+    monkeypatch.setattr(driver.quickmenu, "send", lambda m: True)
+    driver._PTT["on"] = False
+    cfg = tuning.Config(buttons={"PADDLE_L1": "audio:ptt"})
+    assert tuning.uses_ptt(cfg)
+    driver.apply_ptt(cfg)
+    assert calls == [True]  # waits muted
+    driver.push_to_talk(True)
+    driver.push_to_talk(False)
+    assert calls == [True, False, True]
+    driver.apply_ptt(tuning.Config())
+    assert calls[-1] is False and not driver._PTT["on"]  # no button: the mic is let go

@@ -402,7 +402,10 @@ class Session:
         self.macros_down = held_macros
         outs -= held_macros
         held_audio = {o for o in outs if o in tuning.AUDIO_TARGETS}
-        for a in held_audio - getattr(self, "audio_down", set()):
+        was = getattr(self, "audio_down", set())
+        if ("audio:ptt" in held_audio) != ("audio:ptt" in was):
+            push_to_talk("audio:ptt" in held_audio)
+        for a in held_audio - was - {"audio:ptt"}:
             self.audio_action(a)
         self.audio_down = held_audio
         outs -= held_audio
@@ -704,6 +707,9 @@ class Session:
                 eq.stop()
             if micfilter.running():
                 micfilter.stop()
+            if _PTT["on"]:  # don't leave the mic muted once Buff lets go of it
+                _PTT["on"] = False
+                audio.set_muted("source", audio.source(), False)
         else:
             self.restore_audio()
         self.pad.neutral()
@@ -753,6 +759,30 @@ def _global(key: str):
 
 def menu_button() -> str:
     return _global("button")
+
+
+_PTT = {"on": False}  # Buff is holding the mic muted for push to talk
+
+
+def push_to_talk(talking: bool) -> None:
+    """The push-to-talk button went down (talking) or up."""
+    def run() -> None:
+        audio.set_muted("source", audio.source(), not talking)
+    audio.background(run)
+    if _global("popups"):
+        quickmenu.send({"osd": "mic", "muted": not talking, "ptt": True})
+
+
+def apply_ptt(cfg: tuning.Config) -> None:
+    """With a push-to-talk button, the mic waits muted; without one, Buff lets it go."""
+    want = tuning.uses_ptt(cfg)
+    if want == _PTT["on"]:
+        return
+    _PTT["on"] = want
+    def run() -> None:
+        audio.set_muted("source", audio.source(), want)
+    audio.background(run)
+    log.info("push to talk %s", "on: the mic is muted until the button is held" if want else "off")
 
 
 def menu_page() -> str:
@@ -944,6 +974,7 @@ def main() -> int:
                         if not cfg.switch_audio:
                             se.restore_audio()
                     apply_levels(cfg, path)
+                    apply_ptt(cfg)
                     log.info("settings reloaded")
             if now >= next_look:  # a controller switched on or plugged in?
                 next_look = now + 1
@@ -1016,6 +1047,8 @@ def main() -> int:
                     se.apply_audio()
                     if n == 1:
                         apply_levels(cfg, path, force=True)
+                        _PTT["on"] = not tuning.uses_ptt(cfg)  # set it again for this mic
+                        apply_ptt(cfg)
                     popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
                            else "Controller") + f" connected ({se.kind})")
                     if n in desktop_players() and se.mouse:  # kept across a driver restart
