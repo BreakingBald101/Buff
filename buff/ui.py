@@ -98,6 +98,10 @@ def battery_text(note: dict) -> str:
     if level is None:
         return ""
     state = {status.CHARGING: ", charging", status.FULL: ", charged"}.get(note.get("charging"), "")
+    first = (note.get("controllers") or [{}])[0]
+    if not state and first.get("hours_left"):
+        from buff import battery
+        state = ", " + battery.describe(first["hours_left"])
     return f"{level}%{state}"
 
 

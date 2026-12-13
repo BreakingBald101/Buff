@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import audio, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, battery, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -267,6 +267,10 @@ class Session:
             return False
         changed = (level, charge) != (self.battery, self.charge)
         self.battery, self.charge = level, charge
+        if getattr(self, "player_no", 1) == 1:  # one controller's drain is learned
+            if not hasattr(self, "drain"):
+                self.drain = battery.Drain()
+            self.drain.add(level, charge in (status.CHARGING, status.FULL) or self.kind == "wired")
         message, self.warned = status.battery_warning(
             level, charge in (status.CHARGING, status.FULL) or self.kind == "wired", self.warned)
         if message:
@@ -1091,6 +1095,8 @@ def main() -> int:
                     "connection": sl.session.kind,
                     "battery": sl.session.battery,
                     "charging": sl.session.charge,
+                    "hours_left": (sl.session.drain.hours_left()
+                                   if hasattr(sl.session, "drain") else None),
                     "sleep": getattr(sl.session, "sleep_now", "unknown"),
                 } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                 first = players[0] if players else {}

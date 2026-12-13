@@ -213,8 +213,11 @@ class Panel(QWidget):
         c = (m.note.get("controllers") or [{}])[0]
         right = time.strftime("%H:%M")
         if c.get("battery") is not None:
+            left = ""
+            if c.get("hours_left") and c.get("charging") != quickmenu.status.CHARGING:
+                left = "  · " + quickmenu.battery.describe(c["hours_left"]).replace("about ", "~")
             right = f"{c['battery']}%" + (" ⚡" if c.get("charging") == quickmenu.status.CHARGING
-                                          else "") + "    " + right
+                                          else "") + left + "    " + right
         p.drawText(QRectF(WIDTH - 200, 16, 178, 36),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, right)
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
