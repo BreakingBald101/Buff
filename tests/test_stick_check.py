@@ -51,3 +51,38 @@ def test_right_stick_rows_hide_when_both_sticks_share_settings():
     assert all(page.sticks_form.isRowVisible(w) for _, w in rows)
     page.right_same.setChecked(True)
     assert not any(page.sticks_form.isRowVisible(w) for _, w in rows)
+
+
+def test_presets_fill_in_the_page():
+    page = ui.SettingsPage()
+    page.show_config(ui.tuning.Config())
+    page.trigger_preset("hair")
+    page.rumble_preset("strong")
+    page.paddle_preset("face")
+    c = page.gather()
+    assert c.hair and c.rumble == 2.5 and c.min_ms == 80
+    assert c.buttons["PADDLE_R1"] == "A" and c.buttons["PADDLE_L1"] == "Y"
+    for text, preset in ui.AIM_PRESETS:
+        page.aim_preset(preset)
+    c = page.gather()
+    assert c.right_same and c.deadzone == c.r_deadzone == 0.12  # "Worn stick" came last
+    page.show_config(ui.presets.starter(page.gather(), "shooter"), baseline=False)
+    c = page.gather()
+    assert c.hair and not c.right_same and c.r_curve == 1.6
+
+
+def test_starter_dialog_lists_every_setup():
+    parent = QWidget()
+    d = ui.StarterDialog(parent, keep="Keep")
+    assert d.list.count() == len(ui.presets.STARTERS) + 1
+    d.list.setCurrentRow(2)
+    d.accept()
+    assert d.choice == list(ui.presets.STARTERS)[1]
+
+
+def test_unchanged_settings_save_exactly():
+    page = ui.SettingsPage()
+    c = ui.tuning.Config(curve=1.0, min_ms=80, r_curve=1.6)
+    page.show_config(c)
+    g = page.gather()
+    assert (g.curve, g.min_ms, g.r_curve) == (1.0, 80, 1.6)

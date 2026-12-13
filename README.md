@@ -26,6 +26,12 @@ the **rumble motors work** in games.
 - Back paddles P1-P4, side buttons S1 and S2, G1-G5 and the Player button, each assignable to any
   pad button **or any keyboard key** (quick-save, map, push-to-talk...). Each can also do
   something else when **held**: tap to reload, hold to switch weapons.
+- **Starter setups** for a kind of game (shooter, racing, action / Souls-like, platformer,
+  keyboard and mouse), offered when you make a game profile. Plus one-click presets for
+  the sticks (precise aiming, fast turning, competitive, worn stick), triggers (normal,
+  short pull, hair trigger), rumble (subtle, normal, strong) and the back paddles (face
+  buttons, stick clicks). Each one just fills in the settings, so you can see and change
+  everything it did.
 - **Per-game profiles** for any game: Steam games, and games from Heroic, Lutris or an
   emulator (start the game, then pick it under "Running now"). Buff spots the game you
   start and switches to its settings, and back when you quit.

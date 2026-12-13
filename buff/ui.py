@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QFormLayout,
@@ -46,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import __version__, device, profiles, status, tuning, updates
-from buff import control, rumble
+from buff import control, presets, rumble
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -393,10 +394,17 @@ class Slider(QWidget):
         self.s.valueChanged.connect(lambda _v: self.label.setText(self.fmt(self.value())))
 
     def value(self) -> float:
+        # A value set exactly (from the settings file or a preset) stays exact until the
+        # slider is moved; the 100 slider steps would otherwise round 1.0 to 1.002.
+        exact = getattr(self, "exact", None)
+        if exact is not None and exact[0] == self.s.value():
+            return exact[1]
         return round(self.lo + (self.hi - self.lo) * self.s.value() / 100, 3)
 
     def set(self, v: float) -> None:
-        self.s.setValue(round((v - self.lo) / (self.hi - self.lo) * 100))
+        pos = round((v - self.lo) / (self.hi - self.lo) * 100)
+        self.exact = (max(0, min(100, pos)), min(self.hi, max(self.lo, v)))
+        self.s.setValue(pos)
         self.label.setText(self.fmt(self.value()))
 
 
@@ -452,11 +460,65 @@ AIM_PRESETS = [
                       "done": "Right stick set for fast turning. Press Save to keep it.",
                       "values": {"deadzone": 0.05, "outer": 0.9, "curve": 0.8, "x_speed": 1.3,
                                  "y_speed": 1.0, "anti": 0.15}}),
+    ("Competitive", {"tip": "Right stick: tiny dead zone, strong anti-dead zone, quick response.",
+                     "done": "Right stick set for competitive play. Press Save to keep it.",
+                     "values": {k: v for k, v in presets.STICKS["competitive"].items() if k != "same"}}),
+    ("Worn stick", {"same": True, "tip": "Both sticks: a bigger dead zone and a lower full-push "
+                                         "point, for older or drifting sticks.",
+                    "done": "Both sticks set for worn sticks. Press Save to keep it.",
+                    "values": {k: v for k, v in presets.STICKS["worn"].items() if k != "same"}}),
 ]
 
-KBM_KEYS = {"A": "key:SPACE", "B": "key:LEFTCTRL", "X": "key:R", "Y": "key:Q", "LB": "key:G",
-            "RB": "key:E", "LS": "key:LEFTSHIFT", "RS": "key:V", "MENU": "key:ESC",
-            "VIEW": "key:TAB", "DUP": "key:1", "DRIGHT": "key:2", "DDOWN": "key:3", "DLEFT": "key:4"}
+KBM_KEYS = presets.KBM_KEYS
+
+
+class StarterDialog(QDialog):
+    """Pick a starter setup for a kind of game."""
+
+    def __init__(self, parent: QWidget, keep: str | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Starter setup")
+        self.choice: str | None = None
+        col = QVBoxLayout(self)
+        intro = QLabel("A starter setup fills in the sticks, triggers, rumble and buttons for a "
+                       "kind of game. Your lights, macros and other personal settings are kept, "
+                       "and you can change anything afterwards.")
+        intro.setWordWrap(True)
+        col.addWidget(intro)
+        self.list = QListWidget()
+        if keep:
+            item = QListWidgetItem(keep)
+            item.setData(Qt.ItemDataRole.UserRole, None)
+            item.setToolTip("No starter setup: copy the settings shown now.")
+            self.list.addItem(item)
+        for name, info in presets.STARTERS.items():
+            item = QListWidgetItem(info["title"])
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(info["about"])
+            self.list.addItem(item)
+        self.about = QLabel()
+        self.about.setWordWrap(True)
+        self.about.setMinimumHeight(60)
+        self.list.currentItemChanged.connect(self.show_about)
+        self.list.itemDoubleClicked.connect(lambda _i: self.accept())
+        col.addWidget(self.list)
+        col.addWidget(self.about)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        col.addWidget(buttons)
+        self.list.setCurrentRow(0)
+        self.resize(480, 420)
+
+    def show_about(self, item: QListWidgetItem | None) -> None:
+        if item:
+            self.about.setText(item.toolTip())
+
+    def accept(self) -> None:
+        item = self.list.currentItem()
+        self.choice = item.data(Qt.ItemDataRole.UserRole) if item else None
+        super().accept()
 
 SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top speed in that "
              "direction; above 100% reaches full speed with a smaller push. Handy for slower "
@@ -539,6 +601,11 @@ class SettingsPage(QWidget):
         self.same_changed = same_changed
         trig = QGroupBox("Triggers")
         f = QFormLayout(trig)
+        f.addRow(self.quick_row("Quick trigger settings:", [
+            ("Normal", "The whole pull, as the controller is.", "normal"),
+            ("Short pull", "Full at about 60% of the pull: faster shots and throttle.", "short"),
+            ("Hair trigger", "The slightest pull counts as a full pull.", "hair")],
+            self.trigger_preset))
         f.addRow(explain("Starts at", "How far you pull before anything happens. Raise it if "
                                        "light touches set the trigger off."), self.t_start)
         f.addRow(explain("Full press at", "How far you pull for a full press. Lower it for "
@@ -547,6 +614,11 @@ class SettingsPage(QWidget):
         f.addRow(self.hair)
         rum = QGroupBox("Rumble")
         f = QFormLayout(rum)
+        f.addRow(self.quick_row("Quick rumble settings:", [
+            ("Subtle", "Half strength, lighter thuds.", "subtle"),
+            ("Normal", "What the game asks for.", "normal"),
+            ("Strong", "Much stronger, and quick rumbles like gunshots last long enough "
+                       "to feel.", "strong")], self.rumble_preset))
         f.addRow(explain("Strength", "100% is what the game asks for. Raise it if rumble feels "
                                      "weak; all the way down turns it off."), self.rumble)
         f.addRow(explain("Shortest rumble", "Stretches very quick rumbles, like gunshots, so "
@@ -565,6 +637,12 @@ class SettingsPage(QWidget):
         col.addWidget(theme.muted(QLabel(
             "A button can do two things: one when you tap it, and another when you hold it "
             "for a quarter of a second. Leave <i>When held</i> on Nothing for a normal button.")))
+        col.addLayout(self.quick_row("Quick paddle layouts:", [
+            ("Face buttons", "P1 Y, P2 X, P3 A, P4 B: jump, crouch, reload and swap without "
+                             "taking your thumb off the right stick.", "face"),
+            ("Stick clicks", "P2 left stick click, P3 right stick click: for sprint and melee "
+                             "without pressing the sticks.", "sticks"),
+            ("Clear paddles", "The back paddles press nothing.", "clear")], self.paddle_preset))
         grid = QGridLayout()
         col.addLayout(grid)
         self.hold_combos: dict[str, QComboBox] = {}
@@ -626,6 +704,11 @@ class SettingsPage(QWidget):
         top.addWidget(self.profile, 1)
         top.addWidget(new)
         top.addWidget(self.remove)
+        start = QPushButton("Starter setup…")
+        start.setToolTip("Fill in these settings for a kind of game: shooter, racing, "
+                         "action, platformer, or keyboard and mouse")
+        start.clicked.connect(self.pick_starter)
+        top.addWidget(start)
         share = QPushButton("Export…")
         share.setToolTip("Save these settings to a file you can share")
         share.clicked.connect(self.export_profile)
@@ -827,9 +910,11 @@ class SettingsPage(QWidget):
         values = preset["values"]
         self.right_same.setChecked(preset.get("same", False))
         self.same_changed(self.right_same.isChecked())
-        prefix = "" if self.right_same.isChecked() else "r_"
+        same = self.right_same.isChecked()
         for key, value in values.items():
-            getattr(self, prefix + key).set(value)
+            getattr(self, "r_" + key).set(value)  # with "same" ticked, both stay in step
+            if same:
+                getattr(self, key).set(value)
         if not self.right_same.isChecked():
             for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti"):
                 if key not in values:
@@ -928,11 +1013,56 @@ class SettingsPage(QWidget):
         if not dialog.exec() or not dialog.choice:
             return
         appid, name = dialog.choice
-        profiles.save(self.gather(), appid, name)
+        start = StarterDialog(self, keep="Start from the settings shown now")
+        if not start.exec():
+            return
+        c = self.gather()
+        if start.choice:
+            c = presets.starter(c, start.choice)
+        profiles.save(c, appid, name)
         self.fill_profiles(appid)
         self.show_config(tuning.load(self.current_path()))
-        self.say(f"Made a profile for {name}, starting from the settings shown. Change "
-                 "anything, then Save. Buff switches to it whenever the game runs.", T.good)
+        origin = (f"the {presets.STARTERS[start.choice]['title'].lower()} starter setup"
+                  if start.choice else "the settings shown")
+        self.say(f"Made a profile for {name}, starting from {origin}. Change anything, then "
+                 "Save. Buff switches to it whenever the game runs.", T.good)
+
+    def pick_starter(self) -> None:
+        dialog = StarterDialog(self)
+        if not dialog.exec() or not dialog.choice:
+            return
+        self.show_config(presets.starter(self.gather(), dialog.choice), baseline=False)
+        self.say(f"Filled in the {presets.STARTERS[dialog.choice]['title'].lower()} starter "
+                 f"setup for {self.profile.currentText()}. Look it over, then Save to keep it.",
+                 T.good)
+
+    def quick_row(self, label: str, choices: list, apply) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(QLabel(label))
+        for text, tip, value in choices:
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _c=False, v=value: apply(v))
+            row.addWidget(b)
+        row.addStretch(1)
+        return row
+
+    def trigger_preset(self, name: str) -> None:
+        v = presets.TRIGGERS[name]
+        self.t_start.set(v["t_start"])
+        self.t_end.set(v["t_end"])
+        self.hair.setChecked(v["hair"])
+
+    def rumble_preset(self, name: str) -> None:
+        v = presets.RUMBLE[name]
+        self.rumble.set(v["rumble"])
+        self.min_ms.set(v["min_ms"])
+        self.heavy.set(v["rumble_heavy"])
+        self.light.set(v["rumble_light"])
+
+    def paddle_preset(self, name: str) -> None:
+        for button, target in presets.PADDLE_LAYOUTS[name].items():
+            self.select(self.combos[button], target)
 
     def delete_profile(self) -> None:
         appid, name = self.profile.currentData(), self.profile.currentText()
