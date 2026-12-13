@@ -718,3 +718,14 @@ def test_audio_settings_round_trip(tmp_path):
     assert (c.switch_audio, c.sidetone, c.sidetone_via, c.problems) == (True, 40, "buff", [])
     assert tuning.load(tmp_path / "none.toml").sidetone == -1
     assert tuning.is_target("audio:mic") and not tuning.is_target("audio:nope")
+
+
+def test_saving_adds_settings_an_older_file_lacks(tmp_path):
+    path = tmp_path / "c.toml"
+    tuning.save(tuning.Config(), path)
+    old = "\n".join(l for l in path.read_text().splitlines() if not l.startswith("sidetone_via"))
+    path.write_text(old)
+    tuning.save(tuning.Config(sidetone=50, sidetone_via="buff"), path)
+    c = tuning.load(path)
+    assert (c.sidetone, c.sidetone_via, c.problems) == (50, "buff", [])
+    assert path.read_text().count("sidetone_via") == 1

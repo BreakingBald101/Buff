@@ -620,10 +620,16 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
 def _swap(text: str, section: str, key: str, value: str) -> str:
     head, _, body = text.partition(section)
     lines = body.split("\n")
+    last = 0  # the section's last setting, for a key an older file doesn't have yet
     for i, line in enumerate(lines):
+        if i and line.startswith("["):
+            break
         if line.startswith(key + " ="):
             comment = line[line.index("#"):] if "#" in line else ""
             new = f"{key} = {value}"
             lines[i] = f"{new:<20} {comment}".rstrip() if comment else new
-            break
+            return head + section + "\n".join(lines)
+        if line.strip() and not line.startswith("#"):
+            last = i
+    lines.insert(last + 1, f"{key} = {value}")
     return head + section + "\n".join(lines)
