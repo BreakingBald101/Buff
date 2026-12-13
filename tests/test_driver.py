@@ -460,8 +460,8 @@ def test_shared_keyboard_holds_every_players_keys():
     assert kbd.down == {E.KEY_R}
 
 
-def test_players_come_and_go(monkeypatch):
-    """Two controllers, a disconnect, a newcomer: run the real main loop on fakes."""
+def run_players(monkeypatch, schedule, look_at, stop_at):
+    """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}."""
     import types
     pipes = []
 
@@ -523,19 +523,15 @@ def test_players_come_and_go(monkeypatch):
         clock[0] += 1.1
         steps.append(1)
         n = len(steps)
-        if n == 3:
-            nodes.append("/dev/hidrawB")
-        if n == 6:  # A switches off
-            nodes.remove("/dev/hidrawA"); gone.add("/dev/hidrawA")
-            os.write(made["/dev/hidrawA"].w, b"x")
-        if n == 9:
-            nodes.append("/dev/hidrawC")
-        if n == 12:  # B switches off
-            nodes.remove("/dev/hidrawB"); gone.add("/dev/hidrawB")
-            os.write(made["/dev/hidrawB"].w, b"x")
-        if n == 21:
+        for what, node in schedule.get(n, []):
+            if what == "add":
+                nodes.append(node)
+            else:
+                nodes.remove(node); gone.add(node)
+                os.write(made[node].w, b"x")
+        if n == look_at:
             during.append([pad.closed for pad in Pad.made])
-        if n == 22:
+        if n == stop_at:
             os.kill(os.getpid(), signal.SIGINT)
         return [fd for fd in r if real_select([fd], [], [], 0)[0]], [], []
 
@@ -562,7 +558,16 @@ def test_players_come_and_go(monkeypatch):
         for r, w in pipes:
             os.close(r); os.close(w)
     players = lambda note: {(c["player"]) for c in note["controllers"]}
-    seen = [players(n) for n in notes]
+    return [players(n) for n in notes], made, during, first, Pad.made
+
+
+def test_players_come_and_go(monkeypatch):
+    """Two controllers, a disconnect, a newcomer."""
+    seen, made, during, first, pads = run_players(monkeypatch, {
+        3: [("add", "/dev/hidrawB")],
+        9: [("remove", "/dev/hidrawA")],   # B joined as player 2 after its short wait
+        12: [("add", "/dev/hidrawC")],
+        15: [("remove", "/dev/hidrawB")]}, look_at=24, stop_at=25)
     assert {1} in seen and {1, 2} in seen   # A is player 1, B player 2
     assert {2} in seen                      # A gone: B stays player 2
     assert seen[-1] == {1}                  # C took the free player 1 slot, then B left
@@ -662,3 +667,16 @@ def test_sleep_setting_round_trips(tmp_path):
     tuning.save(tuning.Config(sleep=30), path)
     assert tuning.load(path).sleep == 30
     assert tuning.load(tmp_path / "missing.toml").sleep == -1
+
+
+def test_switching_wired_and_wireless_stays_player_one(monkeypatch):
+    """The cable connection appears a moment before the wireless one is reported gone:
+    it must become player 1 again on the same pad, not player 2 with a second pad."""
+    seen, made, during, first, pads = run_players(monkeypatch, {
+        3: [("add", "/dev/hidrawWired")],
+        4: [("remove", "/dev/hidrawA")],
+        8: [("add", "/dev/hidrawA2")],     # and back to wireless
+        9: [("remove", "/dev/hidrawWired")]}, look_at=14, stop_at=15)
+    assert all(s <= {1} for s in seen)
+    assert made["/dev/hidrawWired"].pad is first and made["/dev/hidrawA2"].pad is first
+    assert pads == [first]  # no second pad was ever made

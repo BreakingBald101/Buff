@@ -35,6 +35,10 @@ RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 EFFECTS_PATH = os.path.join(RUNTIME, "buff-effects.json")
 MAX_PLAYERS = 4
 GONE_GRACE = 5.0  # seconds a vanished player 2-4 keeps its pad, in case it's straight back
+# A controller switched between wired and wireless shows up on its new connection a moment
+# before the old one is reported gone. A newcomer waits this long before it may become
+# player 2-4, so a switching controller stays player 1 instead of getting a second pad.
+JOIN_WAIT = 3.0
 
 
 
@@ -577,6 +581,7 @@ def main() -> int:
     waiting_said = False
     denied = 0
     announced: set[tuple] = set()
+    appeared: dict[str, float] = {}  # newcomers waiting to see if they're player 1 switching
     strangers: list = []
 
     def sessions() -> list[Session]:
@@ -628,6 +633,9 @@ def main() -> int:
                 open_nodes = {se.node for se in sessions()}
                 found = device.controllers()
                 new = [m.node for m in found if m.decoder and m.node not in open_nodes]
+                for node in list(appeared):
+                    if node not in new:
+                        del appeared[node]
                 strangers = [m for m in found if m.decoder is None]
                 for m in strangers:  # say once per controller; never take it over
                     key = (m.vendor, m.product, m.how)
@@ -649,14 +657,11 @@ def main() -> int:
                         log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
                         continue
                     n = free[0]
-                    if n not in slots:
-                        m = Mixer()
-                        tune_mixer(m, cfg)
-                        slots[n] = Slot(n, make_pad(n, m, {}, held), m)
-                    sl = slots[n]
-                    try:
-                        se = Session(node, sl.pad, cfg, keys.view(n), mouse,
-                                     others=bool(open_nodes))
+                    if n > 1 and now - appeared.setdefault(node, now) < JOIN_WAIT:
+                        continue  # maybe player 1 switching connection: wait for it to go
+                    try:  # the pad is made only once the controller opens, never in vain
+                        se = Session(node, slots[n].pad if n in slots else None, cfg,
+                                     keys.view(n), mouse, others=bool(open_nodes))
                     except PermissionError as e:
                         # Normal for a second after the controller appears, while the
                         # permission rule is applied; only worth a word if it lasts.
@@ -669,6 +674,13 @@ def main() -> int:
                         log.warning("couldn't open %s: %s", node, e)
                         next_look = now + 2
                         continue
+                    if n not in slots:
+                        m = Mixer()
+                        tune_mixer(m, cfg)
+                        slots[n] = Slot(n, make_pad(n, m, {}, held), m)
+                        se.pad = slots[n].pad
+                    sl = slots[n]
+                    appeared.pop(node, None)
                     se.player_no = n
                     sl.session, sl.gone_at = se, None
                     open_nodes.add(node)
