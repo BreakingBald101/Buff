@@ -86,3 +86,15 @@ def test_unchanged_settings_save_exactly():
     page.show_config(c)
     g = page.gather()
     assert (g.curve, g.min_ms, g.r_curve) == (1.0, 80, 1.6)
+
+
+def test_sleep_choice_greys_out_while_wired(monkeypatch):
+    page = ui.SettingsPage()
+    monkeypatch.setattr(ui.status, "read", lambda: {"controllers": [
+        {"connection": "wired", "sleep": "unknown"}]})
+    page.show_sleep_note()
+    assert not page.sleep.isEnabled() and "cable" in page.sleep_now.text()
+    monkeypatch.setattr(ui.status, "read", lambda: {"controllers": [
+        {"connection": "wireless", "sleep": 10}]})
+    page.show_sleep_note()
+    assert page.sleep.isEnabled() and "10 minutes" in page.sleep_now.text()

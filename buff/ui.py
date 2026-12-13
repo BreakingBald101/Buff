@@ -946,7 +946,14 @@ class SettingsPage(QWidget):
 
     def show_sleep_note(self) -> None:
         players = status.read().get("controllers") or []
+        wired = bool(players) and all(pl.get("connection") == "wired" for pl in players)
+        self.sleep.setEnabled(not wired)
         now = players[0].get("sleep", "unknown") if players else "unknown"
+        if wired:
+            text = ("Connected by cable, the controller doesn't switch itself off, so this "
+                    "can only be changed while it's wireless.")
+            self.sleep_now.setText(text)
+            return
         if now == "unknown":
             text = "Switch the controller on wirelessly to see its current setting."
         else:
@@ -1163,6 +1170,7 @@ class SettingsPage(QWidget):
         self.say(f"Imported as the profile for {name}.{extra}", T.good)
 
     def show_playing(self) -> None:
+        self.show_sleep_note()
         appid = profiles.running_appid()
         if not appid:
             self.playing.setText("No game with a profile is running, and no Steam game: the "
