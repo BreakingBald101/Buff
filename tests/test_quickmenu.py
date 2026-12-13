@@ -40,11 +40,14 @@ def test_menu_rows_change_settings(monkeypatch):
     m.row = m.ROWS.index("voice")
     m.press("right")
     assert cfg.sidetone == 10 and m.value("voice") == "10%"
-    m.press("up")
+    m.press("up"), m.press("up"), m.press("up")
     assert m.ROWS[m.row] == "eq"
+    m.row = m.ROWS.index("surround")
+    m.press("a")
+    assert cfg.surround and m.value("surround") == "On"
     for _ in range(len(m.ROWS)):
         m.press("down")
-    assert m.ROWS[m.row] == "eq"  # wraps round
+    assert m.ROWS[m.row] == "surround"  # wraps round
 
 
 def test_menu_saves_only_when_changed(monkeypatch):

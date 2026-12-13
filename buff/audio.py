@@ -154,25 +154,27 @@ def set_sidetone(percent: int) -> bool:
     return done
 
 
-def move_streams(from_sink: str | None, to_sink: str | None) -> int:
-    """Move what's playing on one sound device to another (not Buff's own streams).
+def move_streams(from_sink: str | None, to_sink: str | None, kind: str = "sink") -> int:
+    """Move what's playing on one sound device to another (kind "sink"), or what's
+    recording from one mic to another (kind "source"); never Buff's own streams.
     Returns how many moved."""
     if not (from_sink and to_sink):
         return 0
     import json
+    stream = "sink-input" if kind == "sink" else "source-output"
     try:
-        sinks = json.loads(_run("pactl", "-f", "json", "list", "sinks", "short") or "[]")
-        inputs = json.loads(_run("pactl", "-f", "json", "list", "sink-inputs") or "[]")
+        devices = json.loads(_run("pactl", "-f", "json", "list", f"{kind}s", "short") or "[]")
+        streams = json.loads(_run("pactl", "-f", "json", "list", f"{stream}s") or "[]")
     except ValueError:
         return 0
-    index = next((s["index"] for s in sinks if s.get("name") == from_sink), None)
+    index = next((d["index"] for d in devices if d.get("name") == from_sink), None)
     moved = 0
-    for i in inputs:
+    for i in streams:
         props = i.get("properties") or {}
-        if i.get("sink") != index or props.get("media.name") in OWN_STREAMS \
+        if i.get(kind) != index or props.get("media.name") in OWN_STREAMS \
                 or str(props.get("node.name", "")).startswith("buff_"):
             continue
-        if _run("pactl", "move-sink-input", str(i["index"]), to_sink) is not None:
+        if _run("pactl", f"move-{stream}", str(i["index"]), to_sink) is not None:
             moved += 1
     return moved
 
@@ -182,7 +184,7 @@ def move_streams(from_sink: str | None, to_sink: str | None) -> int:
 # any boost) back into the headset. Clearer, at the cost of about 30 ms of delay.
 
 SOFT = "buff-sidetone"
-OWN_STREAMS = {SOFT, "Buff headset EQ"}  # never moved between devices
+OWN_STREAMS = {SOFT, "Buff headset EQ", "Buff headset sound", "Buff clean mic"}  # never moved
 
 
 def soft_sidetone_ids(text: str | None = None) -> list[str]:

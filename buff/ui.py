@@ -975,7 +975,7 @@ class SettingsPage(QWidget):
             ("Lights", [self.lights_box()]),
             ("Sleep", [self.sleep_box()]),
             ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
-            ("Equalizer", [self.eq_box()]),
+            ("Headset sound", [self.eq_box(), self.effects_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ("Keyboard and mouse games", [self.kbm_box()]),
             ("Desktop mode", [self.desktop_box()]),
@@ -1189,6 +1189,17 @@ class SettingsPage(QWidget):
         self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
                                       "and switch back when it turns off")
         f.addRow(self.switch_audio)
+        from buff import eq, micfilter
+        self.noise_filter = QCheckBox("Clean up background noise on the mic")
+        f.addRow(explain("Noise filter", "Takes fans, keyboards and hum off your voice before "
+                                         "anyone hears it. Programs then use \"Buff clean "
+                                         "mic\"."), self.noise_filter)
+        if not micfilter.available():
+            self.noise_filter.setEnabled(False)
+            need = QLabel(f"It needs the noise-suppression-for-voice plugin:  {eq.install_hint()}")
+            need.setWordWrap(True)
+            need.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            f.addRow(need)
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
@@ -1203,7 +1214,9 @@ class SettingsPage(QWidget):
             "Shapes the sound in the headphones plugged into the controller: drag a band up "
             "to make it louder, down to make it quieter. Low notes are on the left, high on "
             "the right. While it's on, sliders change the sound straight away; press Save to "
-            "keep them. Switching it on or off takes effect when you press Save."))
+            "keep them. Switching it on or off takes effect when you press Save. Each game "
+            "profile keeps its own equalizer: Footsteps for shooters, Music for the rest, "
+            "switching by itself as games start."))
         intro.setWordWrap(True)
         col.addWidget(intro)
         presets = QGridLayout()
@@ -1247,6 +1260,40 @@ class SettingsPage(QWidget):
         self.eq_timer.setSingleShot(True)
         self.eq_timer.setInterval(80)
         self.eq_timer.timeout.connect(self.eq_live)
+        return box
+
+    def effects_box(self) -> QGroupBox:
+        from buff import eq
+        box = QGroupBox("Surround and night mode")
+        col = QVBoxLayout(box)
+        self.surround = QCheckBox("Virtual surround: 7.1 sound in the headphones")
+        col.addWidget(self.surround)
+        a = theme.muted(QLabel(
+            "Games that support 7.1 send sound from all around you, and this places each "
+            "speaker around your head, so footsteps behind you sound behind you. Games "
+            "pick their speaker setup when they start, so restart a game after switching "
+            "it on. Stereo sound plays as two speakers in front of you."))
+        a.setWordWrap(True)
+        col.addWidget(a)
+        self.night = QCheckBox("Night mode: loud parts quieter, quiet parts louder")
+        col.addWidget(self.night)
+        b = theme.muted(QLabel(
+            "Explosions stop blasting your ears while footsteps and voices stay clear: good "
+            "for late nights and for hearing quiet sounds."))
+        b.setWordWrap(True)
+        col.addWidget(b)
+        if eq.plugin(eq.COMPRESSOR) is None:
+            self.night.setEnabled(False)
+            need = QLabel(f"Night mode needs the swh plugins. Install them with:  {eq.install_hint()}")
+            need.setWordWrap(True)
+            need.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            col.addWidget(need)
+        credit = theme.muted(QLabel("Surround uses head measurements from the SADIE II "
+                                    "database, University of York (Apache 2.0)."))
+        credit.setWordWrap(True)
+        col.addWidget(credit)
+        col.addWidget(theme.muted(QLabel("These take effect when you press Save, and are kept "
+                                         "for each game profile, like the equalizer.")))
         return box
 
     def eq_gains(self) -> list[float]:
@@ -1543,6 +1590,9 @@ class SettingsPage(QWidget):
         self.dim_low.setChecked(c.dim_low_battery)
         self.switch_audio.setChecked(c.switch_audio)
         self.eq_on.setChecked(c.eq)
+        self.surround.setChecked(c.surround)
+        self.night.setChecked(c.night)
+        self.noise_filter.setChecked(c.noise_filter)
         for sl, g in zip(self.eq_sliders, c.eq_bands):
             sl.blockSignals(True)
             sl.setValue(round(g * 2))
@@ -1724,6 +1774,9 @@ class SettingsPage(QWidget):
                           menu_button=tuning.load(tuning.CONFIG_PATH).menu_button,  # Tools' own
                           switch_audio=self.switch_audio.isChecked(),
                           eq=self.eq_on.isChecked(),
+                          surround=self.surround.isChecked(),
+                          night=self.night.isChecked(),
+                          noise_filter=self.noise_filter.isChecked(),
                           eq_bands=self.eq_gains(),
                           sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
                                     else max(1, round(self.sidetone_level.value() * 100))),

@@ -1,0 +1,21 @@
+Head responses for Buff's virtual surround
+==========================================
+
+The .wav files in this folder are the 48 kHz head-related impulse responses of
+subject D2 (a KEMAR dummy head) at ear height, for the angles of a 7.1 speaker
+layout (front 30 and 330 degrees, centre 0, sides 90 and 270, rear 150 and 210),
+from the SADIE II database. Buff renamed them and scaled them all by the same
+factor; it did not otherwise change them.
+
+This product includes data developed at The Audio Lab, University of York, UK
+(Cal Armstrong, Lewis Thresh, Gavin Kearney) as part of the SADIE Project.
+
+Copyright 2018, University of York. Licensed under the Apache License, Version
+2.0 (LICENSE-APACHE-2.0.txt in this folder). The data is provided "AS IS",
+without warranties or conditions of any kind.
+
+Source: https://www.york.ac.uk/sadie-project/database.html (v2-2,
+https://zenodo.org/records/12092466). Paper: Armstrong, Thresh, Murphy and
+Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case
+Study of the SADIE II Database", Applied Sciences 8(11), 2029 (2018),
+doi:10.3390/app8112029.

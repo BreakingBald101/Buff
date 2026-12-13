@@ -71,9 +71,11 @@ class Menu:
     """The rows of the quick menu and what left, right and A do to each. Kept free of
     Qt so it can be tested; the tray draws it."""
 
-    ROWS = ("profile", "volume", "mic", "mic_level", "eq", "voice", "rumble", "sniper", "light")
+    ROWS = ("profile", "volume", "mic", "mic_level", "noise", "eq", "surround", "night", "voice",
+            "rumble", "sniper", "light")
     NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
-             "mic_level": "Mic level", "eq": "Equalizer", "voice": "Hear your own voice",
+             "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
+             "surround": "Virtual surround", "night": "Night mode", "voice": "Hear your own voice",
              "rumble": "Rumble", "sniper": "Sniper speed", "light": "Light brightness"}
 
     def __init__(self) -> None:
@@ -136,6 +138,11 @@ class Menu:
             return "no mic" if s.get("mic_level") is None else f"{s['mic_level']}%"
         if row == "eq":
             return eq_name(c)
+        if row in ("surround", "night", "noise"):
+            key = {"surround": "surround", "night": "night", "noise": "noise_filter"}[row]
+            missing = (row == "night" and eq.plugin(eq.COMPRESSOR) is None) or (
+                row == "noise" and eq.plugin(eq.NOISE) is None)
+            return "needs a plugin (see the app)" if missing else ("On" if getattr(c, key) else "Off")
         if row == "voice":
             if c.sidetone < 0:
                 return "As it is"
@@ -187,6 +194,10 @@ class Menu:
             c.eq = pick != "Off"
             if c.eq:
                 c.eq_bands = [float(b) for b in eq.PRESETS[pick]]
+            self.dirty = True
+        elif row in ("surround", "night", "noise"):
+            key = {"surround": "surround", "night": "night", "noise": "noise_filter"}[row]
+            setattr(c, key, not getattr(c, key))
             self.dirty = True
         elif row == "voice":
             c.sidetone = int(_step(max(0, c.sidetone), 10 * d, 0, 100))

@@ -19,7 +19,7 @@ import sys
 import time
 
 from buff import __version__
-from buff import audio, control, eq, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
+from buff import audio, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -594,9 +594,11 @@ class Session:
             audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
             if first:
                 apply_eq(cfg)
+                apply_mic_filter(cfg)
             if cfg.switch_audio and first:
                 headset, mic = audio.sink(), audio.source()
-                out = eq.NODE if cfg.eq and headset and eq.running() else headset
+                out = eq.NODE if headset and eq.running() else headset
+                mic = micfilter.NODE if mic and micfilter.running() else mic
                 if out or mic:
                     if not getattr(self, "audio_before", None):
                         self.audio_before = audio.defaults()
@@ -616,8 +618,8 @@ class Session:
         def run() -> None:
             now_out, now_mic = audio.defaults()
             ours = now_out and (now_out.startswith(audio.SINK_PREFIX) or now_out == eq.NODE)
-            audio.set_defaults(before[0] if ours else None,
-                               before[1] if now_mic and now_mic.startswith(audio.SOURCE_PREFIX) else None)
+            our_mic = now_mic and (now_mic.startswith(audio.SOURCE_PREFIX) or now_mic == micfilter.NODE)
+            audio.set_defaults(before[0] if ours else None, before[1] if our_mic else None)
             log.info("default sound devices put back")
         run() if wait else audio.background(run)
 
@@ -690,6 +692,8 @@ class Session:
             audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
             if eq.running():
                 eq.stop()
+            if micfilter.running():
+                micfilter.stop()
         else:
             self.restore_audio()
         self.pad.neutral()
@@ -735,19 +739,24 @@ def menu_button() -> str:
 
 
 def apply_eq(cfg: tuning.Config) -> None:
-    """Start, update or stop the headset equalizer to match the settings, moving what's
-    playing on the headset through it (or back)."""
+    """Start, update or stop the headset's sound chain (equalizer, virtual surround,
+    night mode) to match the settings, moving what's playing on the headset through it
+    (or back)."""
     headset = audio.sink()
-    if cfg.eq and headset:
-        if eq.running() and eq.current() and eq.node_id() is not None:
-            eq.set_live(cfg.eq_bands)
+    night = cfg.night and eq.plugin(eq.COMPRESSOR) is not None
+    gains = cfg.eq_bands if cfg.eq else [0.0] * len(eq.BANDS)
+    if (cfg.eq or cfg.surround or night) and headset:
+        if eq.running() and eq.current(cfg.surround, night) and eq.node_id() is not None:
+            eq.set_live(gains)
         else:
-            eq.start(cfg.eq_bands, headset)
+            eq.start(gains, headset, cfg.surround, night)
             for _ in range(20):
                 if eq.node_id() is not None:
                     break
                 time.sleep(0.15)
-            log.info("headset equalizer on")
+            log.info("headset sound on (equalizer %s, surround %s, night mode %s)",
+                     "on" if cfg.eq else "off", "on" if cfg.surround else "off",
+                     "on" if night else "off")
         audio.move_streams(headset, eq.NODE)
         if audio.defaults()[0] == headset:
             audio.set_defaults(eq.NODE, None)
@@ -756,7 +765,29 @@ def apply_eq(cfg: tuning.Config) -> None:
             audio.set_defaults(headset, None)
         audio.move_streams(eq.NODE, headset)
         eq.stop()
-        log.info("headset equalizer off")
+        log.info("headset sound chain off")
+
+
+def apply_mic_filter(cfg: tuning.Config) -> None:
+    """Start or stop the mic's noise filter, moving what records the mic onto it (or back)."""
+    mic = audio.source()
+    if cfg.noise_filter and mic and micfilter.available():
+        if not (micfilter.running() and micfilter.current()):
+            micfilter.start(mic)
+            for _ in range(20):
+                if micfilter.NODE in (audio._run("pactl", "list", "sources", "short") or ""):
+                    break
+                time.sleep(0.15)
+            log.info("mic noise filter on")
+        audio.move_streams(mic, micfilter.NODE, "source")
+        if audio.defaults()[1] == mic:
+            audio.set_defaults(None, micfilter.NODE)
+    elif micfilter.running():
+        if audio.defaults()[1] == micfilter.NODE:
+            audio.set_defaults(None, mic)
+        audio.move_streams(micfilter.NODE, mic, "source")
+        micfilter.stop()
+        log.info("mic noise filter off")
 
 
 def main() -> int:

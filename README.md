@@ -70,10 +70,16 @@ the **rumble motors work** in games.
   hearing your own voice, rumble, sniper speed and light. The d-pad drives it and B closes
   it; the game doesn't see the controller meanwhile. Volume and mic changes also flash a
   small pop-up. It's shown by Buff's tray program, and needs it running.
-- **Headset equalizer** (Settings → Equalizer): 10 bands from 31 Hz to 16 kHz, with presets
-  (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost). It uses
-  PipeWire's own filter-chain, so there's nothing extra to install; sliders change the sound
-  live, and boosts are balanced so they don't distort.
+- **Headset sound** (Settings → Headset sound): a 10-band equalizer (31 Hz to 16 kHz) with
+  presets (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost) that
+  changes live and is kept per game profile; **virtual surround**, which places a game's
+  7.1 speakers around your head in the headphones; and **night mode**, which evens out
+  loud and quiet sounds. All of it runs in PipeWire's own filter-chain. Night mode needs
+  the swh LADSPA plugins (`ladspa-swh-plugins` on Fedora, `swh-plugins` on Arch).
+- **Mic noise filter** (Settings → Headset and mic): takes fans, keyboards and hum off your
+  voice with RNNoise, as a "Buff clean mic". Needs `ladspa-noise-suppression-for-voice`
+  (Fedora) or `noise-suppression-for-voice` (Arch).
+- **Find my controller** (Tools): it buzzes and flashes for a few seconds.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
   light strip can show the player number. A cable plugged in while the controller's
@@ -344,3 +350,10 @@ Corsair. "SCUF" and "Envision" are their trademarks, used here only to say which
 controller this works with. It never touches the controller's firmware or stored
 button profile. The one setting it changes is eco mode (off, so rumble works), and only
 while "Keep eco mode off" is ticked.
+
+## Credits
+
+Virtual surround uses head-related impulse responses from the SADIE II database: this
+product includes data developed at The Audio Lab, University of York, UK (Cal Armstrong,
+Lewis Thresh, Gavin Kearney) as part of the SADIE Project, licensed under the Apache
+License 2.0. See `buff/hrir/NOTICE`.
