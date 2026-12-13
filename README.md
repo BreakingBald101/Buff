@@ -66,10 +66,24 @@ the **rumble motors work** in games.
   voice (sidetone, from the controller or, for quiet mics, through Buff); use the headset and its mic as the computer's default while the
   controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
 - **Quick menu** (Tools → Quick menu): pick a button, such as G1, and pressing it in a game
-  opens a small menu over it for the settings in use, headset volume, mic, equalizer,
-  hearing your own voice, rumble, sniper speed and light. The d-pad drives it and B closes
-  it; the game doesn't see the controller meanwhile. Volume and mic changes also flash a
-  small pop-up. It's shown by Buff's tray program, and needs it running.
+  opens a menu over the game without minimizing it: the settings in use, volume, mic,
+  starter setups, and sections for sound, sticks and triggers (presets and sliders),
+  what each extra button does, and rumble, sniper speed and light. It can also make a
+  profile for the game you're in. The d-pad moves, A opens or uses, B goes back and
+  closes; the game doesn't see the controller meanwhile, and the controller's light
+  turns amber. On KDE, Sway and Hyprland it's a true overlay (layer shell) on the
+  monitor you're playing on.
+- **News over the game**: low battery, the settings switching with a game, and the
+  controller connecting show briefly at the bottom of the screen, with a small battery
+  mark in the corner at 15% or less. Volume and mic changes flash a small bar.
+- **Per-game volume**: a profile can keep its own headset volume and mic level.
+- **Finding your way**: settings are grouped with a search box, each setting explains
+  itself in a (?) pop-up, a dot marks pages changed from the defaults (with Reset this
+  page), and a welcome guide walks new users through the basics.
+- **Back up and restore** (Tools): all settings, profiles, macros and learned layouts in
+  one file.
+- **Restart and quit** from the app or the tray icon, for when something is stuck. Only
+  one copy of each part of Buff runs; opening the app again brings its window forward.
 - **Headset sound** (Settings → Headset sound): a 10-band equalizer (31 Hz to 16 kHz) with
   presets (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost) that
   changes live and is kept per game profile; **virtual surround**, which places a game's
