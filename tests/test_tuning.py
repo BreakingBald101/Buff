@@ -111,3 +111,26 @@ def test_each_section_is_named_first_by_its_own_heading():
     text = tuning.DEFAULT_TEXT
     for section in ("[buttons]", "[hold]", "[sticks]", "[right_stick]", "[rumble]", "[keyboard_mode]"):
         assert text.index(section) == text.index("\n" + section + "\n") + 1, section
+
+
+def test_a_broken_settings_file_never_stops_buff(tmp_path):
+    """Found by stress testing: bad bytes, and a section written as a plain value."""
+    p = tmp_path / "config.toml"
+    p.write_bytes(b'[sticks]\ndeadzone = 0.1\n\xff\xfe')
+    c = tuning.load(p)
+    assert c.problems and c.deadzone == 0.0  # defaults, with a note
+    p.write_text('buttons = [1, 2]\nhold = 3\n[sticks]\ndeadzone = 0.1\n')
+    c = tuning.load(p)
+    assert c.deadzone == 0.1  # the rest still counts
+    assert any("[buttons]" in x for x in c.problems) and any("[hold]" in x for x in c.problems)
+
+
+def test_overlay_checks_unsaved_history_settings():
+    import pytest
+    pytest.importorskip("PySide6")
+    from buff import overlay
+    v = overlay.history_value
+    assert v("rows", 99) == 30 and v("rows", "9") is None and v("rows", True) is None
+    assert v("opacity", float("nan")) is None and v("opacity", 0.1) == 0.3
+    assert v("size", {"x": 1}) is None and v("size", "large") == "large"
+    assert v("position", "moon") is None and v("timing", 1) is None

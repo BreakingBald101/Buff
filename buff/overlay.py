@@ -109,6 +109,47 @@ LOOK_KEYS = {"position": "menu_position", "x": "menu_x", "y": "menu_y", "size": 
              "opacity": "menu_opacity", "accent": "menu_accent"}
 
 
+def safe_paint(draw):
+    """A drawing error mustn't take the overlay down: Qt crashes outright if one escapes
+    halfway through painting. Skip that frame instead (once logged)."""
+    import functools
+
+    @functools.wraps(draw)
+    def wrapped(self, event) -> None:
+        try:
+            draw(self, event)
+        except Exception:  # noqa: BLE001
+            if not getattr(self, "_paint_failed", False):
+                self._paint_failed = True
+                import traceback
+                traceback.print_exc()
+    return wrapped
+
+
+HISTORY_LIMITS = {"rows": (4, 30), "seconds": (2, 60), "opacity": (0.3, 1.0),
+                  "x": (0.0, 1.0), "y": (0.0, 1.0)}
+
+
+def history_value(key: str, value):
+    """An unsaved history setting from the app, checked; None if it isn't usable."""
+    t = quickmenu.tuning
+    if key in HISTORY_LIMITS:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+            return None
+        lo, hi = HISTORY_LIMITS[key]
+        value = max(lo, min(hi, value))
+        return int(value) if key == "rows" else float(value)
+    if key in ("timing", "right_stick"):
+        return value if isinstance(value, bool) else None
+    if not isinstance(value, str):
+        return None
+    if key == "position":
+        return value if value in t.MENU_POSITIONS else None
+    if key == "size":
+        return value if value in t.MENU_SIZES else None
+    return None
+
+
 def apply_look(look, over: dict) -> None:
     """Look settings from the app that aren't saved yet, for the preview."""
     for key, attr in LOOK_KEYS.items():
@@ -118,6 +159,8 @@ def apply_look(look, over: dict) -> None:
         if attr in ("menu_x", "menu_y", "menu_opacity"):
             if isinstance(v, (int, float)):
                 setattr(look, attr, max(0.5 if attr == "menu_opacity" else 0.0, min(1.0, float(v))))
+        elif not isinstance(v, str):
+            continue
         elif attr == "menu_position" and v in quickmenu.tuning.MENU_POSITIONS \
                 or attr == "menu_size" and v in quickmenu.tuning.MENU_SIZES \
                 or attr == "menu_accent" and isinstance(v, str) and QColor(v).isValid():
@@ -295,6 +338,7 @@ class Panel(QWidget):
             self.menu.read_sound()
             self.update()
 
+    @safe_paint
     def paintEvent(self, _event) -> None:
         if not self.menu:
             return
@@ -459,6 +503,7 @@ class Popup(QWidget):
         f.setPointSizeF(11)
         return f
 
+    @safe_paint
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -504,6 +549,7 @@ class Badge(QWidget):
         self.show()
         self.update()
 
+    @safe_paint
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -558,10 +604,10 @@ class History(QWidget):
     def show_with(self, over: dict | None = None) -> None:
         """Size and place it by the settings (and any unsaved ones from the app), and show."""
         self.look = quickmenu.tuning.load(quickmenu.tuning.CONFIG_PATH)
-        for key, value in (over or {}).items():
-            attr = "history_" + key
-            if hasattr(self.look, attr) and value is not None:
-                setattr(self.look, attr, value)
+        for key, value in (over or {}).items() if isinstance(over, dict) else ():
+            value = history_value(key, value)
+            if value is not None and hasattr(self.look, "history_" + key):
+                setattr(self.look, "history_" + key, value)
         self.scale = quickmenu.tuning.MENU_SIZES.get(self.look.history_size, 1.0)
         rows = max(4, min(30, int(self.look.history_rows)))
         screen = QApplication.primaryScreen()
@@ -652,6 +698,7 @@ class History(QWidget):
             p.drawText(QRectF(x, y, w, 24), Qt.AlignmentFlag.AlignCenter, k)
             x += w + 2
 
+    @safe_paint
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)

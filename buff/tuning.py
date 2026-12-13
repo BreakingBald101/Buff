@@ -396,10 +396,26 @@ def load(path: Path = CONFIG_PATH) -> Config:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(DEFAULT_TEXT)
     try:
-        raw = tomllib.loads(path.read_text())
-    except (OSError, tomllib.TOMLDecodeError) as e:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:  # (ValueError: not text, or not valid TOML)
         return Config(problems=[f"couldn't read {path}: {e}; using defaults"])
+    try:
+        return _from_raw(raw)
+    except Exception as e:  # noqa: BLE001 - a settings file mustn't stop Buff
+        return Config(problems=[f"couldn't understand {path} ({e}); using defaults"])
+
+
+SECTIONS = ("audio", "buttons", "desktop", "hold", "keyboard_mode", "lights", "macros", "power",
+            "quick_menu", "right_stick", "rumble", "shift_buttons", "sniper", "sticks", "toggle",
+            "triggers", "turbo")
+
+
+def _from_raw(raw: dict) -> Config:
     c = Config()
+    for name in SECTIONS:  # a section written as a plain value ("buttons = 3")
+        if name in raw and not isinstance(raw[name], dict):
+            c.problems.append(f"[{name}] must be a section; ignored")
+            raw[name] = {}
     s, t, b = raw.get("sticks", {}), raw.get("triggers", {}), raw.get("buttons", {})
     c.deadzone = _num(s, "deadzone", 0.0, 0.0, 0.5, c.problems)
     c.x_speed = _num(s, "x_speed", 1.0, 0.25, 2.0, c.problems)
