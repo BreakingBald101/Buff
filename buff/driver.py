@@ -707,7 +707,7 @@ def apply_eq(cfg: tuning.Config) -> None:
     playing on the headset through it (or back)."""
     headset = audio.sink()
     if cfg.eq and headset:
-        if eq.running() and eq.node_id() is not None:
+        if eq.running() and eq.current() and eq.node_id() is not None:
             eq.set_live(cfg.eq_bands)
         else:
             eq.start(cfg.eq_bands, headset)

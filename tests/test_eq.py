@@ -11,6 +11,9 @@ def test_config_has_every_band_and_turns_down_boosts():
     assert '"Gain 1" = 0.5012' in text  # 6 dB of boost: everything down 6 dB first
     assert 'target.object = "alsa_output.usb-Scuf_Gaming_x"' in text
     assert text.count("{") == text.count("}")
+    # one input and one output, so PipeWire copies it per channel: without them it's silent
+    assert 'inputs = [ "pre:In 1" ]' in text and 'outputs = [ "band9:Out" ]' in text
+    assert eq.MARK in text
 
 
 def test_flat_needs_no_turning_down():
@@ -45,6 +48,7 @@ def test_switching_on_and_off_moves_the_sound(monkeypatch):
                         lambda o, m: (calls.append(("default", o)), state.update(default=o)))
     monkeypatch.setattr(driver.audio, "move_streams", lambda a, b: calls.append(("move", a, b)))
     monkeypatch.setattr(driver.eq, "running", lambda: state["running"])
+    monkeypatch.setattr(driver.eq, "current", lambda: True)
     monkeypatch.setattr(driver.eq, "node_id", lambda: 1 if state["running"] else None)
     monkeypatch.setattr(driver.eq, "start", lambda g, s: (calls.append(("start", s)), state.update(running=True)))
     monkeypatch.setattr(driver.eq, "set_live", lambda g: calls.append(("live",)))

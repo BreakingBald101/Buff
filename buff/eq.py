@@ -22,6 +22,7 @@ UNIT = "buff-eq"
 NODE = "buff_eq"  # its sound device's name
 DESCRIPTION = "Buff headset EQ"
 Q = 1.41  # one octave wide
+MARK = "# buff-eq layout 2"  # changes when the layout does, so an old one is replaced
 
 PRESETS: dict[str, tuple[float, ...]] = {
     "Flat": (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -65,6 +66,7 @@ def config(gains, headset_sink: str) -> str:
     links = ['{ output = "pre:Out" input = "band0:In" }'] + [
         f'{{ output = "band{i}:Out" input = "band{i + 1}:In" }}' for i in range(len(BANDS) - 1)]
     return f"""# Written by Buff: the headset equalizer. Changes are lost; use Buff's app.
+{MARK}
 context.properties = {{ log.level = 0 }}
 context.spa-libs = {{
     audio.convert.* = audioconvert/libspa-audioconvert
@@ -86,6 +88,10 @@ context.modules = [
                 links = [
                     {chr(10).join("                    " + x for x in links).lstrip()}
                 ]
+                # one way in and one way out, so it's copied for each channel (left and
+                # right); without this the turn-down's 8 inputs leave it silent
+                inputs = [ "pre:In 1" ]
+                outputs = [ "band{len(BANDS) - 1}:Out" ]
             }}
             audio.channels = 2
             audio.position = [ FL FR ]
@@ -112,6 +118,14 @@ def _run(*args: str, timeout: float = 5) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
+
+
+def current() -> bool:
+    """Whether the running equalizer was made by this version's layout."""
+    try:
+        return MARK in CONF.read_text()
+    except OSError:
+        return False
 
 
 def running() -> bool:
