@@ -84,7 +84,7 @@ the **rumble motors work** in games.
   one file.
 - **Restart and quit** from the app or the tray icon, for when something is stuck. Only
   one copy of each part of Buff runs; opening the app again brings its window forward.
-- **Headset sound** (Settings → Headset sound): a 10-band equalizer (31 Hz to 16 kHz) with
+- **Headset sound** (Settings → Equalizer and effects): a 10-band equalizer (31 Hz to 16 kHz) with
   presets (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost) that
   changes live and is kept per game profile; **virtual surround**, which places a game's
   7.1 speakers around your head in the headphones; and **night mode**, which evens out
