@@ -512,6 +512,67 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
                  ("Never", 0)]
 
 
+def backup_box() -> QGroupBox:
+    box = QGroupBox("Back up and restore")
+    col = QVBoxLayout(box)
+    text = QLabel("Saves all your settings, game profiles, macros and learned layouts in one "
+                  "file, to keep safe or move to another computer. Restoring keeps a copy of "
+                  "the settings it replaces, next to them, in case you change your mind.")
+    text.setWordWrap(True)
+    col.addWidget(text)
+    row = QHBoxLayout()
+    save_b = QPushButton("Back up everything…")
+    load_b = QPushButton("Restore from a backup…")
+    row.addWidget(save_b)
+    row.addWidget(load_b)
+    row.addStretch(1)
+    col.addLayout(row)
+    note = theme.muted(QLabel())
+    note.setWordWrap(True)
+    note.setProperty("live", True)
+    col.addWidget(note)
+
+    def do_save() -> None:
+        from buff import backup
+        name = os.path.join(os.path.expanduser("~"), f"buff-settings-{time.strftime('%Y-%m-%d')}.zip")
+        path, _ = QFileDialog.getSaveFileName(box, "Back up Buff's settings", name,
+                                              "Buff backup (*.zip)")
+        if not path:
+            return
+        try:
+            n = backup.save(Path(path))
+            note.setText(f"Saved {n} file{'s' if n != 1 else ''} to {path}")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+
+    def do_load() -> None:
+        from buff import backup
+        path, _ = QFileDialog.getOpenFileName(box, "Restore Buff's settings",
+                                              os.path.expanduser("~"), "Buff backup (*.zip)")
+        if not path:
+            return
+        try:
+            names = backup.check(Path(path))
+        except (ValueError, OSError) as e:
+            note.setText(f"Couldn't use it: {e}")
+            return
+        if QMessageBox.question(box, "Restore settings",
+                                f"Replace your settings with the {len(names)} files in this "
+                                "backup? A copy of your current settings is kept first.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            n, before = backup.restore(Path(path))
+        except (ValueError, OSError) as e:
+            note.setText(f"Couldn't restore it: {e}")
+            return
+        note.setText(f"Restored {n} files. The driver uses them within a second; reopen Buff "
+                     "to see them here." + (f" Your old settings are in {before}" if before else ""))
+    save_b.clicked.connect(do_save)
+    load_b.clicked.connect(do_load)
+    return box
+
+
 def find_box() -> QGroupBox:
     box = QGroupBox("Find my controller")
     row = QHBoxLayout(box)
@@ -2431,7 +2492,7 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, find_box(), quick_menu_box(), self.rumble_box(), DriftCheck(main))
+        self.tools = scrolling(checks, find_box(), quick_menu_box(), backup_box(), self.rumble_box(), DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
