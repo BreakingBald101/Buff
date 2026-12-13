@@ -98,11 +98,25 @@ fi
 
 echo "3/4  App launcher"
 mkdir -p "$BIN" "$DATA/applications"
-cat > "$BIN/buff-setup" <<LAUNCH
+# The launchers check the app's Python still works: a big system update can replace
+# Python and leave a downloaded PySide6 behind. Then they fall back to the system's
+# Python if it has PySide6, or say how to repair it.
+launcher() {  # launcher <file> <module>
+    cat > "$BIN/$1" <<LAUNCH
 #!/bin/sh
-PYTHONPATH="$PYPATH" exec "$APP_PY" -m buff.ui "\$@"
+for py in "$APP_PY" python3; do
+    if "\$py" -c 'import PySide6.QtWidgets' 2>/dev/null; then
+        PYTHONPATH="$PYPATH" exec "\$py" -m $2 "\$@"
+    fi
+done
+msg="Buff's app can't start: PySide6 is missing, probably after a system update. Run Buff's install.sh again to repair it (your settings are kept)."
+echo "\$msg" >&2
+command -v notify-send >/dev/null && notify-send "Buff" "\$msg"
+exit 1
 LAUNCH
-chmod +x "$BIN/buff-setup"
+    chmod +x "$BIN/$1"
+}
+launcher buff-setup buff.ui
 ln -sf buff-setup "$BIN/buff"
 cat > "$DATA/applications/buff.desktop" <<DESKTOP
 [Desktop Entry]
@@ -114,11 +128,7 @@ Icon=input-gaming
 Categories=Game;Settings;
 DESKTOP
 # The tray icon (battery, quick profile switch), started at every login.
-cat > "$BIN/buff-tray" <<LAUNCH
-#!/bin/sh
-PYTHONPATH="$PYPATH" exec "$APP_PY" -m buff.tray "\$@"
-LAUNCH
-chmod +x "$BIN/buff-tray"
+launcher buff-tray buff.tray
 if "$APP_PY" -c 'import PySide6' 2>/dev/null; then
     mkdir -p "$CONF/autostart"
     cat > "$CONF/autostart/buff-tray.desktop" <<DESKTOP

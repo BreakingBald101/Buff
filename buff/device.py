@@ -150,9 +150,24 @@ def find_gamepad(hidraw_node: str | None = None) -> evdev.InputDevice | None:
     and a cabled controller plugged in together can't get mixed up."""
     want = (os.path.realpath(f"/sys/class/hidraw/{os.path.basename(hidraw_node)}/device")
             if hidraw_node else None)
+    usb = _usb_parent(hidraw_node) + "/" if hidraw_node else None
+    near = []
     for path in evdev.list_devices():
         if want and _hid_of_event(path) != want:
+            # A kernel that attaches the gamepad differently: accept one on the same USB
+            # device, but only if nothing matches exactly.
+            if usb and os.path.realpath(
+                    f"/sys/class/input/{os.path.basename(path)}/device").startswith(usb):
+                near.append(path)
             continue
+        try:
+            dev = evdev.InputDevice(path)
+        except OSError:
+            continue
+        if is_scuf_gamepad(dev):
+            return dev
+        dev.close()
+    for path in near:
         try:
             dev = evdev.InputDevice(path)
         except OSError:

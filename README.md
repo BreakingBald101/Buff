@@ -207,6 +207,25 @@ reappeared pad leaves Steam holding a stuck "ghost" controller).
 The running Steam game is found from Steam's launcher, whose command line carries
 `SteamLaunch AppId=<id>` for native and Proton games alike.
 
+## System updates
+
+Buff is built to ride through updates:
+
+- **Kernel updates:** Buff only uses Linux interfaces that are promised never to break
+  for programs (uinput, evdev and hidraw). If a future kernel attaches the controller
+  differently, Buff still finds the gamepad to hide on the same USB device.
+- **Python updates:** the driver uses only Python's own library. If a big update leaves
+  the app's downloaded PySide6 behind, the app falls back to the system's PySide6, or
+  says to run `./install.sh` again (settings are kept).
+- **Your settings, profiles and the permission rule** live outside the system's own
+  files, so updates leave them alone.
+- **Buff's automatic tests** run every week against the newest Python and PySide6, so a
+  change that breaks Buff shows up before you do.
+
+One thing to watch for: if Steam ever starts supporting this controller itself, a game
+might see both Steam's version and Buff's. Turning Steam Input off for the controller
+fixes that.
+
 ## Other projects
 
 Buff isn't the only Linux software for this controller. [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
