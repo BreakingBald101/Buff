@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.12.0
+Version:        0.13.0
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -10,6 +10,9 @@ BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.10
 Requires:       systemd
 Recommends:     python3-pyside6
+Suggests:       ladspa-swh-plugins
+Suggests:       ladspa-noise-suppression-for-voice
+Suggests:       layer-shell-qt
 
 %description
 Makes the SCUF Envision Pro V2 work properly on Linux: games see a standard Xbox pad
@@ -44,6 +47,11 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.0-1
+- Headset and mic page, mic boost, sidetone, equalizer, virtual surround, night mode,
+  mic noise filter; quick menu overlay with sections; news over the game; per-game
+  volume; find my controller; settings search, pop-up help, changed markers; backup
+  and restore; welcome guide; restart/quit buttons; one copy of each part runs
 * Sun Dec 13 2026 Buff contributors - 0.12.0-1
 - Starter setups and presets, tap and hold, anti-dead zone, keyboard and mouse mode,
   per-axis speed, motor strengths, adjustable sleep timer; switching wired/wireless

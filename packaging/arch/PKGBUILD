@@ -8,7 +8,10 @@ url="https://github.com/BreakingBald101/Buff"
 license=('MIT')
 depends=('python>=3.10' 'systemd' 'hicolor-icon-theme')
 optdepends=('pyside6: the settings app and tray icon'
-            'wireplumber: the full headset volume option')
+            'wireplumber: the full headset volume option'
+            'swh-plugins: night mode'
+            'noise-suppression-for-voice: the mic noise filter'
+            'layer-shell-qt: the quick menu over fullscreen games on KDE, Sway and Hyprland')
 install=buff.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('7a937793628d0160ee934c277b6b6cd1e25360e3e8910efe3cc4ac6b25eb8fc8')
