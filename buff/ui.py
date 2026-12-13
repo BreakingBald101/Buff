@@ -834,6 +834,177 @@ class AudioLive(QGroupBox):
         self.meter.setValue(0)
 
 
+WELCOMED = tuning.CONFIG_PATH.parent / "welcomed"
+
+
+def needs_welcome() -> bool:
+    """First time ever: no settings saved yet, and the guide not seen."""
+    return not WELCOMED.exists() and not tuning.CONFIG_PATH.exists()
+
+
+class WelcomeGuide(QDialog):
+    """A few steps for someone new: check the controller, pick a starter setup, choose a
+    quick menu button, set up the headset. Every step can be skipped."""
+
+    STEPS = 5
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Welcome to Buff")
+        self.setMinimumSize(round(560 * T.scale), round(420 * T.scale))
+        self.pages = QStackedWidget()
+        self.step = 0
+
+        def page(title: str, text: str) -> QVBoxLayout:
+            w = QWidget()
+            col = QVBoxLayout(w)
+            head = QLabel(f"<h2>{title}</h2>")
+            col.addWidget(head)
+            body = QLabel(text)
+            body.setWordWrap(True)
+            col.addWidget(body)
+            self.pages.addWidget(w)
+            return col
+
+        col = page("Welcome to Buff",
+                   "Buff makes your SCUF work properly in games on Linux: the right buttons, "
+                   "rumble, the paddles and G-keys, and settings for each game. This takes "
+                   "about a minute, and you can skip any step.")
+        self.controller = QLabel()
+        self.controller.setWordWrap(True)
+        col.addWidget(self.controller)
+        col.addStretch(1)
+
+        col = page("Pick a starting point",
+                   "A starter setup fills in the sticks, triggers, rumble and paddles for a "
+                   "kind of game. You can change any of it later, and make different "
+                   "settings for each game.")
+        self.starter = QListWidget()
+        item = QListWidgetItem("Keep Buff's defaults (the controller as it is)")
+        item.setData(Qt.ItemDataRole.UserRole, None)
+        self.starter.addItem(item)
+        for name, info in presets.STARTERS.items():
+            item = QListWidgetItem(info["title"])
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(tip_text(info["about"]))
+            self.starter.addItem(item)
+        self.starter.setCurrentRow(0)
+        col.addWidget(self.starter, 1)
+
+        col = page("A button for the quick menu",
+                   "In a game, this button opens a menu over the game for volume, mic, "
+                   "presets, sticks, buttons and more, without leaving the game. The d-pad "
+                   "moves, A picks, B goes back.")
+        self.menu_button = QComboBox()
+        for b in tuning.MENU_BUTTONS:
+            self.menu_button.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+        self.menu_button.setCurrentIndex(max(0, self.menu_button.findData("G1")))
+        col.addWidget(self.menu_button)
+        col.addStretch(1)
+
+        col = page("Headset",
+                   "If you plug headphones into the controller, Buff can look after them.")
+        self.headset = QCheckBox("Use the controller's headset and mic while the controller is "
+                                 "on, and switch back when it turns off")
+        self.popups = QCheckBox("Show news over the game: low battery, settings switching, "
+                                "controller connected")
+        self.popups.setChecked(True)
+        col.addWidget(self.headset)
+        col.addWidget(self.popups)
+        col.addStretch(1)
+
+        col = page("All set",
+                   "A few things worth knowing:<ul>"
+                   "<li><b>Test</b> shows every press, to check the buttons.</li>"
+                   "<li><b>Settings</b> has a search box, and hovering a <b>(?)</b> explains "
+                   "a setting.</li>"
+                   "<li><b>New game profile</b> gives one game its own settings; Buff switches "
+                   "to them when the game starts.</li>"
+                   "<li>Buff's icon in the panel can restart or quit it.</li></ul>"
+                   "Press Finish to save these choices.")
+        col.addStretch(1)
+
+        self.back = QPushButton("Back")
+        self.skip = QPushButton("Skip the guide")
+        self.next = QPushButton("Next")
+        self.next.setObjectName("primary")
+        self.back.clicked.connect(lambda: self.move(-1))
+        self.next.clicked.connect(lambda: self.move(1))
+        self.skip.clicked.connect(self.skip_all)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.skip)
+        buttons.addStretch(1)
+        buttons.addWidget(self.back)
+        buttons.addWidget(self.next)
+        self.progress = theme.muted(QLabel())
+        outer = QVBoxLayout(self)
+        outer.addWidget(self.pages, 1)
+        outer.addWidget(self.progress)
+        outer.addLayout(buttons)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.show_controller)
+        self.timer.start(1500)
+        self.show_controller()
+        self.move(0)
+
+    def show_controller(self) -> None:
+        if not driver_active():
+            text = f"{theme.dot(T.warn)} Buff's driver isn't running. Run install.sh, then open Buff again."
+        else:
+            note = status.read()
+            c = (note.get("controllers") or [{}])[0]
+            if note.get("connected") or c:
+                bits = [c.get("connection") or "connected"]
+                if c.get("battery") is not None:
+                    bits.append(f"battery {c['battery']}%")
+                text = f"{theme.dot(T.good)} Controller found ({', '.join(bits)})."
+            else:
+                text = (f"{theme.dot(T.muted)} Switch the controller on (wireless with the "
+                        "receiver plugged in, or by cable) and it shows up here.")
+        self.controller.setText(text)
+
+    def move(self, d: int) -> None:
+        if d > 0 and self.step == self.STEPS - 1:
+            self.finish()
+            return
+        self.step = max(0, min(self.STEPS - 1, self.step + d))
+        self.pages.setCurrentIndex(self.step)
+        self.back.setEnabled(self.step > 0)
+        self.next.setText("Finish" if self.step == self.STEPS - 1 else "Next")
+        self.progress.setText(f"Step {self.step + 1} of {self.STEPS}")
+
+    def mark_seen(self) -> None:
+        try:
+            WELCOMED.parent.mkdir(parents=True, exist_ok=True)
+            WELCOMED.write_text("1\n")
+        except OSError:
+            pass
+
+    def skip_all(self) -> None:
+        self.mark_seen()
+        self.reject()
+
+    def chosen(self) -> tuning.Config:
+        c = tuning.load(tuning.CONFIG_PATH)
+        pick = self.starter.currentItem().data(Qt.ItemDataRole.UserRole) \
+            if self.starter.currentItem() else None
+        if pick:
+            c = presets.starter(c, pick)
+        c.menu_button = self.menu_button.currentData()
+        c.switch_audio = self.headset.isChecked()
+        c.popups = self.popups.isChecked()
+        return c
+
+    def finish(self) -> None:
+        try:
+            tuning.save(self.chosen(), tuning.CONFIG_PATH)
+        except OSError as e:
+            QMessageBox.warning(self, "Buff", f"Couldn't save the settings: {e}")
+            return
+        self.mark_seen()
+        self.accept()
+
+
 class StarterDialog(QDialog):
     """Pick a starter setup for a kind of game."""
 
@@ -2532,7 +2703,11 @@ class AdvancedPage(QWidget):
         if not possible:
             a.addWidget(theme.muted(QLabel(why)))
         a.addWidget(main.sponsor_label)
-        self.help = scrolling(self.record_box(), self.report_box(), about_box)
+        guide = QPushButton("Show the welcome guide")
+        guide.clicked.connect(lambda: guide.window().welcome())
+        guide_box = QGroupBox("New to Buff?")
+        QVBoxLayout(guide_box).addWidget(guide)
+        self.help = scrolling(guide_box, self.record_box(), self.report_box(), about_box)
 
     def report_box(self) -> QGroupBox:
         box = QGroupBox("Report a problem or a new controller")
@@ -2765,6 +2940,13 @@ class MainWindow(QMainWindow):
         threading.Thread(target=look, daemon=True).start()
         QTimer.singleShot(8000, self.show_update)
 
+    def welcome(self) -> None:
+        if WelcomeGuide(self).exec():
+            path = self.settings.profile.currentData() if hasattr(self.settings, "profile") else None
+            if path in (None, str(tuning.CONFIG_PATH), tuning.CONFIG_PATH):
+                self.settings.show_config(tuning.load(tuning.CONFIG_PATH))
+            self.settings.say("Welcome! Your choices are saved.", T.good)
+
     def show_update(self) -> None:
         page = self.sponsor[0] if self.sponsor else ""
         if page:
@@ -2888,6 +3070,8 @@ def main() -> int:
     server.listen(name)
 
     w = MainWindow()
+    if needs_welcome():
+        QTimer.singleShot(400, w.welcome)
 
     def show_again() -> None:
         conn = server.nextPendingConnection()

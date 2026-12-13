@@ -160,3 +160,21 @@ def test_changed_pages_get_a_dot_and_reset():
     page.go("Sticks and triggers")
     page.reset_page()
     assert page.gather().deadzone == 0.0 and page.gather().buttons.get("G2") == "A"
+
+
+def test_welcome_guide_saves_the_choices(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    monkeypatch.setattr(ui.tuning, "CONFIG_PATH", path)
+    monkeypatch.setattr(ui, "WELCOMED", tmp_path / "welcomed")
+    monkeypatch.setattr(ui, "driver_active", lambda: False)
+    assert ui.needs_welcome()
+    g = ui.WelcomeGuide()
+    for row in range(g.starter.count()):
+        if g.starter.item(row).data(ui.Qt.ItemDataRole.UserRole) == "shooter":
+            g.starter.setCurrentRow(row)
+    g.headset.setChecked(True)
+    for _ in range(g.STEPS):
+        g.move(1)
+    c = ui.tuning.load(path)
+    assert c.menu_button == "G1" and c.switch_audio and c.hair  # shooter: hair triggers
+    assert not ui.needs_welcome()
