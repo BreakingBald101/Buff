@@ -36,6 +36,7 @@ LAYER_LIB = "libLayerShellQtInterface.so.6"
 ANCHOR_TOP, ANCHOR_BOTTOM, ANCHOR_LEFT, ANCHOR_RIGHT = 1, 2, 4, 8
 LAYER_OVERLAY = 3
 KEYBOARD_NONE = 0
+SCREEN_FROM_COMPOSITOR = 1
 
 
 class _Margins(ctypes.Structure):
@@ -76,6 +77,16 @@ def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> 
         f = getattr(lib, name)
         f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_int]
         f(win, value)
+    # On the monitor the compositor calls active (where the focused game is), not the
+    # first one; looked at each time it's shown
+    if hasattr(lib, "_ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE"):
+        f = lib._ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE
+        f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_int]
+        f(win, SCREEN_FROM_COMPOSITOR)
+    elif hasattr(lib, "_ZN12LayerShellQt6Window26setWantsToBeOnActiveScreenEb"):
+        f = lib._ZN12LayerShellQt6Window26setWantsToBeOnActiveScreenEb
+        f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.c_bool]
+        f(win, True)
     f = lib._ZN12LayerShellQt6Window10setMarginsERK8QMargins
     f.restype, f.argtypes = None, [ctypes.c_void_p, ctypes.POINTER(_Margins)]
     f(win, ctypes.byref(_Margins(*margins)))
