@@ -1,4 +1,4 @@
-# Maintainer: the Buff contributors
+# Maintainer: BreakingBald101 <https://github.com/BreakingBald101>
 pkgname=buff
 pkgver=0.11.1
 pkgrel=1
@@ -6,12 +6,12 @@ pkgdesc="Linux driver and app for SCUF Envision Pro controllers: correct layout,
 arch=('any')
 url="https://github.com/BreakingBald101/Buff"
 license=('MIT')
-depends=('python>=3.10' 'systemd')
+depends=('python>=3.10' 'systemd' 'hicolor-icon-theme')
 optdepends=('pyside6: the settings app and tray icon'
             'wireplumber: the full headset volume option')
 install=buff.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')  # set with updpkgsums once the release exists
+sha256sums=('363c23bfdc3ab03becdd47b9d1e90c75d7c4b95abf9f9aa3431c734200368fe6')
 
 package() {
     cd "Buff-$pkgver"
