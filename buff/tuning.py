@@ -96,7 +96,7 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
 # What the controller does by itself with an extra button Buff leaves alone ("none")
-OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "mic mute",
+OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "headset mute",
             "G5": "eco mode"}
 
 
