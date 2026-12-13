@@ -33,8 +33,9 @@ the **rumble motors work** in games.
 - **Shift**: hold a chosen button (a paddle works well) for a second layout, so every
   button can do two things.
 - **Sniper mode**: hold a button to slow the aiming stick down for precise shots.
-- Stick dead zone, outer edge and response curve, the same for both sticks or set
-  separately (say, a finer curve for aiming); trigger start and end points.
+- Stick dead zone, outer edge, response curve, and separate left/right and up/down
+  speed, the same for both sticks or set separately (say, slower up/down aiming than
+  turning); trigger start and end points.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
   To save battery they can dim when idle and when the battery is low.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.

@@ -404,12 +404,19 @@ def pct(v: float) -> str:
     return f"{v * 100:.0f}%"
 
 
+SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top speed in that "
+             "direction; above 100% reaches full speed with a smaller push. Handy for slower "
+             "up/down aiming than left/right turning.")
+
+
 class SettingsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.deadzone = Slider(0.0, 0.5, pct)
         self.outer = Slider(0.5, 1.0, pct)
         self.curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        self.x_speed = Slider(0.25, 2.0, pct)
+        self.y_speed = Slider(0.25, 2.0, pct)
         self.t_start = Slider(0.0, 0.9, pct)
         self.t_end = Slider(0.1, 1.0, pct)
         self.rumble = Slider(0.0, 5.0, lambda v: "off" if v == 0 else pct(v))
@@ -423,6 +430,8 @@ class SettingsPage(QWidget):
                              "to push all the way to the edge."),
                 (self.curve, "Above 1: small movements are finer, for precise aiming. "
                              "Below 1: the stick responds faster near the centre."),
+                (self.x_speed, SPEED_TIP.format("left and right")),
+                (self.y_speed, SPEED_TIP.format("up and down")),
                 (self.t_start, "How far you pull before the game sees anything. Removes a "
                                "trigger's slack at the start."),
                 (self.t_end, "How far you pull to reach full. Lower it for shorter pulls."),
@@ -436,14 +445,22 @@ class SettingsPage(QWidget):
         f.addRow("Dead zone (ignore movement near the centre)", self.deadzone)
         f.addRow("Full tilt reached at", self.outer)
         f.addRow("Response curve (above 1 = finer near the centre)", self.curve)
+        f.addRow("Left/right speed", self.x_speed)
+        f.addRow("Up/down speed", self.y_speed)
         self.right_same = QCheckBox("Right stick uses the same settings")
         self.r_deadzone = Slider(0.0, 0.5, pct)
         self.r_outer = Slider(0.5, 1.0, pct)
         self.r_curve = Slider(0.3, 3.0, lambda v: "straight" if abs(v - 1) < 0.02 else f"{v:.2f}")
+        self.r_x_speed = Slider(0.25, 2.0, pct)
+        self.r_y_speed = Slider(0.25, 2.0, pct)
+        self.r_x_speed.setToolTip(SPEED_TIP.format("left and right"))
+        self.r_y_speed.setToolTip(SPEED_TIP.format("up and down"))
         f.addRow(self.right_same)
         self.right_rows = [("Right stick dead zone", self.r_deadzone),
                            ("Right stick full tilt at", self.r_outer),
-                           ("Right stick response curve", self.r_curve)]
+                           ("Right stick response curve", self.r_curve),
+                           ("Right stick left/right speed", self.r_x_speed),
+                           ("Right stick up/down speed", self.r_y_speed)]
         for label, w in self.right_rows:
             f.addRow(label, w)
         self.sticks_form = f
@@ -864,6 +881,8 @@ class SettingsPage(QWidget):
         self.deadzone.set(c.deadzone)
         self.outer.set(c.outer)
         self.curve.set(c.curve)
+        self.x_speed.set(c.x_speed)
+        self.y_speed.set(c.y_speed)
         self.t_start.set(c.t_start)
         self.t_end.set(c.t_end)
         self.rumble.set(c.rumble)
@@ -890,6 +909,8 @@ class SettingsPage(QWidget):
         self.r_deadzone.set(c.r_deadzone)
         self.r_outer.set(c.r_outer)
         self.r_curve.set(c.r_curve)
+        self.r_x_speed.set(c.r_x_speed)
+        self.r_y_speed.set(c.r_y_speed)
         self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
         self.show_macros()
         self.mouse_speed.set(c.mouse_speed)
@@ -1036,6 +1057,8 @@ class SettingsPage(QWidget):
                           right_same=self.right_same.isChecked(),
                           r_deadzone=self.r_deadzone.value(), r_outer=self.r_outer.value(),
                           r_curve=self.r_curve.value(),
+                          x_speed=self.x_speed.value(), y_speed=self.y_speed.value(),
+                          r_x_speed=self.r_x_speed.value(), r_y_speed=self.r_y_speed.value(),
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}

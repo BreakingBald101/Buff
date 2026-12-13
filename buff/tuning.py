@@ -72,6 +72,8 @@ DEFAULT_TEXT = """\
 deadzone = 0.0       # 0-0.5: ignore this much movement around the centre
 outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
 curve = 1.0          # 1 = straight; above 1 = finer control near the centre
+x_speed = 1.0        # 0.25-2: left/right sensitivity. Below 1 caps the speed; above 1 reaches full speed sooner
+y_speed = 1.0        # 0.25-2: up/down sensitivity, the same way
 swap = false         # true = the sticks swap places (left stick moves, right stick aims)
 
 [right_stick]
@@ -79,6 +81,8 @@ same = true          # true = the right stick uses the [sticks] values above
 deadzone = 0.0       # used when same = false
 outer = 1.0
 curve = 1.0
+x_speed = 1.0
+y_speed = 1.0
 
 [triggers]
 start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
@@ -182,6 +186,10 @@ class Config:
     r_deadzone: float = 0.0
     r_outer: float = 1.0
     r_curve: float = 1.0
+    x_speed: float = 1.0
+    y_speed: float = 1.0
+    r_x_speed: float = 1.0
+    r_y_speed: float = 1.0
     macros: dict[str, str] = field(default_factory=dict)
     mouse_speed: float = 1.0
     light_mode: str = "controller"
@@ -214,6 +222,8 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c = Config()
     s, t, b = raw.get("sticks", {}), raw.get("triggers", {}), raw.get("buttons", {})
     c.deadzone = _num(s, "deadzone", 0.0, 0.0, 0.5, c.problems)
+    c.x_speed = _num(s, "x_speed", 1.0, 0.25, 2.0, c.problems)
+    c.y_speed = _num(s, "y_speed", 1.0, 0.25, 2.0, c.problems)
     c.outer = _num(s, "outer", 1.0, 0.5, 1.0, c.problems)
     c.curve = _num(s, "curve", 1.0, 0.3, 3.0, c.problems)
     c.t_start = _num(t, "start", 0.0, 0.0, 0.9, c.problems)
@@ -262,6 +272,8 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.r_deadzone = _num(rs, "deadzone", 0.0, 0.0, 0.5, c.problems)
     c.r_outer = _num(rs, "outer", 1.0, 0.5, 1.0, c.problems)
     c.r_curve = _num(rs, "curve", 1.0, 0.3, 3.0, c.problems)
+    c.r_x_speed = _num(rs, "x_speed", 1.0, 0.25, 2.0, c.problems)
+    c.r_y_speed = _num(rs, "y_speed", 1.0, 0.25, 2.0, c.problems)
     mc = raw.get("macros", {})
     for m in MACROS:
         text = mc.get(m, "")
@@ -304,13 +316,18 @@ def load(path: Path = CONFIG_PATH) -> Config:
 
 
 def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
-    """Radial dead zone, outer edge and curve, on raw -32768..32767 values."""
+    """Radial dead zone, outer edge and curve, then left/right and up/down speed, on raw
+    -32768..32767 values."""
     if right and not c.right_same:
         dz, outer, curve = c.r_deadzone, c.r_outer, c.r_curve
+        xs, ys = c.r_x_speed, c.r_y_speed
     else:
         dz, outer, curve = c.deadzone, c.outer, c.curve
+        xs, ys = c.x_speed, c.y_speed
     if dz == 0 and outer == 1 and curve == 1:
-        return x, y  # untouched: keeps the stick's own square corners
+        if xs == 1 and ys == 1:
+            return x, y  # untouched: keeps the stick's own square corners
+        return _clamp16(x * xs), _clamp16(y * ys)
     fx, fy = x / 32767, y / 32767
     mag = math.hypot(fx, fy)
     if mag == 0:
@@ -320,7 +337,7 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     scaled = (min(mag, outer) - dz) / (outer - dz)
     scaled = min(1.0, scaled) ** curve
     k = scaled / mag
-    return _clamp16(fx * k * 32767), _clamp16(fy * k * 32767)
+    return _clamp16(fx * k * xs * 32767), _clamp16(fy * k * ys * 32767)
 
 
 def _clamp16(v: float) -> int:
@@ -433,7 +450,8 @@ def dim_light(c: Config, idle_s: float, battery: int | None, on_power: bool) -> 
 def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     """Write the settings back, in the same commented layout as the default file."""
     text = DEFAULT_TEXT
-    for key, value in (("deadzone", c.deadzone), ("outer", c.outer), ("curve", c.curve)):
+    for key, value in (("deadzone", c.deadzone), ("outer", c.outer), ("curve", c.curve),
+                       ("x_speed", c.x_speed), ("y_speed", c.y_speed)):
         text = _swap(text, "[sticks]", key, f"{value:g}")
     for key, value in (("start", c.t_start), ("end", c.t_end)):
         text = _swap(text, "[triggers]", key, f"{value:g}")
@@ -445,7 +463,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[turbo]", "rate", f"{c.turbo_rate:g}")
     text = _swap(text, "[toggle]", "buttons", "[" + ", ".join(f'"{b}"' for b in c.toggle) + "]")
     text = _swap(text, "[right_stick]", "same", "true" if c.right_same else "false")
-    for key, value in (("deadzone", c.r_deadzone), ("outer", c.r_outer), ("curve", c.r_curve)):
+    for key, value in (("deadzone", c.r_deadzone), ("outer", c.r_outer), ("curve", c.r_curve),
+                       ("x_speed", c.r_x_speed), ("y_speed", c.r_y_speed)):
         text = _swap(text, "[right_stick]", key, f"{value:g}")
     for m in MACROS:
         text = _swap(text, "[macros]", m, '"' + c.macros.get(m, "").replace('"', "") + '"')

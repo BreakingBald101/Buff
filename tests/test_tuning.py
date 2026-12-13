@@ -35,3 +35,30 @@ def test_battery_saving_lights():
     assert tuning.dim_light(c, 121, 80, False)  # idle over 2 minutes
     assert tuning.dim_light(c, 0, 15, False)  # low battery
     assert not tuning.dim_light(c, 0, 15, True)  # ...but charging
+
+
+def test_separate_left_right_and_up_down_speed():
+    c = tuning.Config(x_speed=0.5, y_speed=2.0)
+    assert tuning.stick(20000, 10000, c) == (10000, 20000)
+    assert tuning.stick(32767, 32767, c) == (16384, 32767)  # above 100% tops out at full
+    assert tuning.stick(0, 0, c) == (0, 0)
+    # with a dead zone and curve, speed is applied after the shaping
+    shaped = tuning.stick(30000, 0, tuning.Config(deadzone=0.1))
+    slowed = tuning.stick(30000, 0, tuning.Config(deadzone=0.1, x_speed=0.5))
+    assert abs(slowed[0] - shaped[0] / 2) <= 1
+
+
+def test_right_stick_speed_only_when_separate():
+    c = tuning.Config(right_same=False, r_x_speed=1.0, r_y_speed=0.5, x_speed=0.25)
+    assert tuning.stick(0, 20000, c, right=True) == (0, 10000)
+    assert tuning.stick(20000, 0, c) == (5000, 0)
+    c.right_same = True
+    assert tuning.stick(20000, 0, c, right=True) == (5000, 0)
+
+
+def test_speeds_save_and_load(tmp_path):
+    p = tmp_path / "config.toml"
+    tuning.save(tuning.Config(x_speed=1.5, y_speed=0.75, right_same=False, r_y_speed=0.5), p)
+    c = tuning.load(p)
+    assert (c.x_speed, c.y_speed, c.r_x_speed, c.r_y_speed) == (1.5, 0.75, 1.0, 0.5)
+    assert not c.problems
