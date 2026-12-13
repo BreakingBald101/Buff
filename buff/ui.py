@@ -1136,7 +1136,8 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
                         "mic_level"),
     "Equalizer and effects": ("eq", "eq_bands", "surround", "night"),
     "Rumble": ("rumble", "min_ms", "rumble_heavy", "rumble_light", "keep_eco_off"),
-    "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery"),
+    "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery",
+               "indicators"),
     "Sleep": ("sleep",),
     "Keyboard and mouse games": ("kbm", "look_speed"),
     "Desktop mode": ("mouse_speed",),
@@ -2007,6 +2008,12 @@ class SettingsPage(QWidget):
         self.dim_low = QCheckBox("Dim when the battery is low (20% or less, not charging)")
         f.addRow("Dim when idle", self.dim_idle)
         f.addRow(self.dim_low)
+        self.indicators = QCheckBox("Use single lights as signals")
+        self.indicators.setToolTip(tip_text(
+            "The rightmost light turns red while your mic is muted, and green while you hold "
+            "push to talk; the leftmost blinks red while you record a macro. Works with any "
+            "light setting."))
+        f.addRow(self.indicators)
         note = QLabel("Buff's colours put the controller in software mode while it's in use; "
                       "after 10 idle minutes it gets its own lighting back so it can sleep.")
         note.setWordWrap(True)
@@ -2205,6 +2212,7 @@ class SettingsPage(QWidget):
             i = self.dim_idle.count() - 1
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
+        self.indicators.setChecked(c.indicators)
         self.switch_audio.setChecked(c.switch_audio)
         self.kept_levels = (c.volume, c.mic_level)
         self.keep_levels.blockSignals(True)
@@ -2400,6 +2408,7 @@ class SettingsPage(QWidget):
                           light_brightness=self.light_bright.value(),
                           dim_idle=self.dim_idle.currentData(),
                           dim_low_battery=self.dim_low.isChecked(),
+                          indicators=self.indicators.isChecked(),
                           sleep=self.sleep.currentData(),
                           menu_button=tuning.load(tuning.CONFIG_PATH).menu_button,  # Tools' own
                           popups=tuning.load(tuning.CONFIG_PATH).popups,

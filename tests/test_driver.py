@@ -836,3 +836,12 @@ def test_soundboard_targets(tmp_path, monkeypatch):
     (tmp_path / "notes.txt").write_text("x")
     assert driver.micfilter.sounds() == ["laugh.ogg"]
     assert not driver.micfilter.play("../laugh.ogg", None)
+
+
+def test_indicator_frames():
+    order = list(range(9))
+    assert tuning.light_frame(None, set(), True, order) is None  # the controller's own
+    f = tuning.light_frame((10, 10, 10), {"muted"}, True, order)
+    assert f[8] == (255, 0, 0) and f[0] == (10, 10, 10)
+    f = tuning.light_frame(None, {"talking", "muted", "recording"}, False, order)
+    assert f[8] == (0, 255, 60) and f[0] == (0, 0, 0) and f[4] == (0, 0, 0)

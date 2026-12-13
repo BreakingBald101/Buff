@@ -138,6 +138,7 @@ colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
 dim_low_battery = true  # dim the light when the battery is low (20% or less, not charging)
+indicators = true    # single lights show mic muted (red) or talking (green), and recording a macro
 
 [audio]
 # The headset plugged into the controller.
@@ -290,6 +291,7 @@ class Config:
     light_brightness: float = 1.0
     dim_idle: float = 0.0
     dim_low_battery: bool = True
+    indicators: bool = True
     sleep: int = -1
     menu_button: str = "none"
     popups: bool = True
@@ -445,6 +447,8 @@ def load(path: Path = CONFIG_PATH) -> Config:
         c.problems.append(f"[audio] sidetone_via: {via!r} isn't \"controller\" or \"buff\"")
     dl = lt.get("dim_low_battery", True)
     c.dim_low_battery = dl if isinstance(dl, bool) else True
+    ind = lt.get("indicators", True)
+    c.indicators = ind if isinstance(ind, bool) else True
     eco = r.get("keep_eco_off", True)
     if isinstance(eco, bool):
         c.keep_eco_off = eco
@@ -624,6 +628,27 @@ def keyboard_use(c: Config) -> list[str]:
 DIM = 0.15  # how bright a dimmed light is, as a share of its set brightness
 
 
+INDICATOR_COLOURS = {"muted": (255, 0, 0), "talking": (0, 255, 60), "recording": (255, 0, 0)}
+
+
+def light_frame(base: tuple[int, int, int] | None, flags: set[str], blink: bool,
+                order: list[int]) -> list[tuple[int, int, int]] | None:
+    """All the lights: the base colour, with indicators on single lights (order: the
+    lights from left to right). None = no indicators and no base (the controller's own)."""
+    if not flags and base is None:
+        return None
+    frame = [base or (0, 0, 0)] * len(order)
+    frame = list(frame)
+    right, left = order[-1], order[0]
+    if "talking" in flags:
+        frame[right] = INDICATOR_COLOURS["talking"]
+    elif "muted" in flags:
+        frame[right] = INDICATOR_COLOURS["muted"]
+    if "recording" in flags:
+        frame[left] = INDICATOR_COLOURS["recording"] if blink else (0, 0, 0)
+    return frame
+
+
 def light_rgb(c: Config, player: int = 1, dim: bool = False,
               react: float = 0.0, battery: int | None = None) -> tuple[int, int, int] | None:
     """The colour to show, or None to leave the controller's own lighting alone. dim: the
@@ -691,6 +716,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "brightness", f"{c.light_brightness:g}")
     text = _swap(text, "[lights]", "dim_idle", f"{c.dim_idle:g}")
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
+    text = _swap(text, "[lights]", "indicators", "true" if c.indicators else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
     text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
     for key in ("popups", "menu_light"):

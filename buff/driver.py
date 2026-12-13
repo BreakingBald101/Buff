@@ -325,10 +325,13 @@ class Session:
                                                            getattr(self, "battery", None))
         if getattr(self, "menu_open", False) and _global("light"):
             want = MENU_LIGHT  # inputs are going to the menu, not the game
+        flags = self.indicator_flags() if self.cfg.indicators and not self.resting else set()
+        frame = tuple(tuning.light_frame(want, flags, int(time.monotonic() * 2) % 2 == 0,
+                                         control.LED_ORDER) or ()) or None
         if not self.commands:
             return
         try:
-            if want is None:
+            if frame is None:
                 if self.soft:
                     self.commands.hardware_mode()
                     self.soft, self.shown_light = False, None
@@ -337,11 +340,22 @@ class Session:
                 self.commands.software_mode()
                 self.commands.open_lights()
                 self.soft = True
-            if want != self.shown_light:
-                self.commands.write_lights([want] * control.LEDS)
-                self.shown_light = want
+            if frame != self.shown_light:
+                self.commands.write_lights(list(frame))
+                self.shown_light = frame
         except (OSError, control.CommandError) as e:
             log.warning("couldn't set the lights: %s", e)
+
+    def indicator_flags(self) -> set[str]:
+        flags = set()
+        if getattr(self, "recording", None) is not None:
+            flags.add("recording")
+        if getattr(self, "player_no", 1) == 1:
+            if _PTT["talking"]:
+                flags.add("talking")
+            elif _MIC["muted"]:
+                flags.add("muted")
+        return flags
 
     @property
     def dimmed(self) -> bool:
@@ -355,8 +369,14 @@ class Session:
         if self.soft and not self.resting and now - self.last_input > IDLE_HANDBACK:
             self.resting = True
             self.apply_lights()
-        elif self.soft and not self.resting:
-            self.apply_lights()  # only writes if the colour changed (dimming)
+        elif not self.resting and (self.soft or (self.cfg.indicators and self.indicator_flags())):
+            self.apply_lights()  # only writes if the colour changed (dimming, indicators)
+        if self.cfg.indicators and getattr(self, "player_no", 1) == 1 \
+                and now - _MIC["checked"] > 3:
+            _MIC["checked"] = now
+            def look() -> None:
+                _MIC["muted"] = bool(audio.muted("source", audio.source()))
+            audio.background(look)
 
     def handle(self, data: bytes) -> None:
         st = self.decoder.parse(data)
@@ -602,12 +622,14 @@ class Session:
             cfg = tuning.load(ACTIVE["path"])
             slot = next((m for m in tuning.MACROS if not cfg.macros.get(m)), tuning.MACROS[-1])
             self.recording = {"slot": slot, "since": now, "held": frozenset(), "steps": []}
+            self.apply_lights()
             self.buzz_until = now + 0.15
             log.info("recording macro %s", slot)
             popup(f"Recording macro {slot}: press the buttons, then Player + View to stop")
             return
         self.recording = None
         self.buzz_until = now + 0.3
+        self.apply_lights()
         text = recorded_text(rec["steps"])
         if not text:
             popup("Nothing recorded")
@@ -640,6 +662,7 @@ class Session:
             if action == "audio:mic":
                 now = audio.toggle_mic()
                 if now is not None:
+                    _MIC["muted"] = now
                     log.info("mic %s", "muted" if now else "on")
                     self.buzz_until = time.monotonic() + 0.15
                     if not quickmenu.send({"osd": "mic", "muted": now}):
@@ -864,11 +887,13 @@ def play_sound(name: str) -> None:
     audio.background(run)
 
 
-_PTT = {"on": False}  # Buff is holding the mic muted for push to talk
+_PTT = {"on": False, "talking": False}  # Buff holds the mic muted for push to talk
+_MIC = {"muted": False, "checked": 0.0}  # the mic's mute, looked at every few seconds
 
 
 def push_to_talk(talking: bool) -> None:
     """The push-to-talk button went down (talking) or up."""
+    _PTT["talking"] = talking
     def run() -> None:
         audio.set_muted("source", audio.source(), not talking)
     audio.background(run)
