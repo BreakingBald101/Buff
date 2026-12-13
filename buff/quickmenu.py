@@ -127,6 +127,8 @@ def target_name(target: str) -> str:
         return names[target]
     if target.startswith(tuning.KEY_PREFIX):
         return "Key " + target[len(tuning.KEY_PREFIX):].title()
+    if tuning.is_sound(target):
+        return "Sound: " + Path(target[len(tuning.SOUND_PREFIX):]).stem
     return target
 
 
@@ -403,7 +405,8 @@ class Menu:
             b = row[4:]
             if self.value(row) == "opens this menu":
                 return
-            choices = [t for t, _ in tuning.TARGET_NAMES]
+            choices = [t for t, _ in tuning.TARGET_NAMES] + [tuning.SOUND_PREFIX + s
+                                                              for s in micfilter.sounds()]
             now = c.buttons.get(b, "none")
             i = choices.index(now) if now in choices else 0
             c.buttons[b] = choices[(i + d) % len(choices)]

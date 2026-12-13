@@ -53,9 +53,21 @@ TURBO_ABLE = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
               "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 
 
+SOUND_PREFIX = "sound:"  # the soundboard: "sound:airhorn.wav" plays that file from the sounds folder
+
+
 def is_target(target: str) -> bool:
     return (target in TARGETS or target in AUDIO_TARGETS or key_code(target) is not None
-            or target in {f"macro:{m}" for m in MACROS})
+            or target in {f"macro:{m}" for m in MACROS} or is_sound(target))
+
+
+def is_sound(target: str) -> bool:
+    name = target[len(SOUND_PREFIX):]
+    return target.startswith(SOUND_PREFIX) and bool(name) and "/" not in name and name[0] != "."
+
+
+def uses_sounds(c: "Config") -> bool:
+    return any(is_sound(t) for t in set(c.buttons.values()) | set(c.hold.values()))
 
 
 def uses_ptt(c: "Config") -> bool:

@@ -1675,9 +1675,44 @@ class SettingsPage(QWidget):
             self.voice.setEnabled(False)
             f.addRow(self.plugin_note("The voice changer needs a sound plugin that isn't "
                                       "installed.", self.voice))
+        sounds = QHBoxLayout()
+        add = QPushButton("Add sounds…")
+        add.clicked.connect(self.add_sounds)
+        folder = QPushButton("Open the sounds folder")
+        folder.clicked.connect(lambda: subprocess.Popen(
+            ["xdg-open", str(self.sounds_folder())], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL))
+        sounds.addWidget(add)
+        sounds.addWidget(folder)
+        sounds.addStretch(1)
+        f.addRow(explain("Soundboard", "Short sound files (wav, ogg, flac, mp3) that a button "
+                         "can play into your mic, so others hear them, and in your headset. Add "
+                         "some, then pick \"Sound: …\" for a button in Extra buttons or the "
+                         "quick menu's Buttons."), sounds)
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
+
+    def sounds_folder(self) -> Path:
+        from buff import micfilter
+        folder = micfilter.sounds_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def add_sounds(self) -> None:
+        from buff import micfilter
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Add sounds to the soundboard", str(Path.home()),
+            "Sounds (" + " ".join(f"*{t}" for t in micfilter.SOUND_TYPES) + ")")
+        added = 0
+        for path in paths:
+            src = Path(path)
+            if src.suffix.lower() in micfilter.SOUND_TYPES and src.stat().st_size < 20_000_000:
+                shutil.copy2(src, self.sounds_folder() / src.name.replace("/", "_"))
+                added += 1
+        if added:
+            self.say(f"Added {added} sound{'s' if added > 1 else ''}. Reopen Buff to see them "
+                     "in the button menus.", T.good)
 
     def plugin_note(self, text: str, enable: QWidget) -> QWidget:
         """Says a plugin is missing, with a button that installs it (asking for the
@@ -2195,6 +2230,9 @@ class SettingsPage(QWidget):
         """Show a target in a button's menu, adding a "Key: …" entry if it's a key."""
         if target.startswith(tuning.KEY_PREFIX) and combo.findData(target) < 0:
             combo.insertItem(combo.count() - 1, key_label(target), target)
+        elif tuning.is_sound(target) and combo.findData(target) < 0:  # its file has gone
+            combo.insertItem(combo.count() - 1,
+                             f"Sound: {target[len(tuning.SOUND_PREFIX):]} (missing)", target)
         combo.setCurrentIndex(max(0, combo.findData(target)))
         combo.setProperty("previous", combo.currentData())
 
@@ -2208,6 +2246,9 @@ class SettingsPage(QWidget):
             combo.addItem("Same as normal", SAME)
         for key, text in TARGET_NAMES:
             combo.addItem(text, key)
+        from buff import micfilter
+        for name in micfilter.sounds():
+            combo.addItem(f"Sound: {Path(name).stem}", tuning.SOUND_PREFIX + name)
         combo.insertSeparator(combo.count())
         combo.addItem("Keyboard key…", KEY_PICK)
         combo.activated.connect(lambda _i, c=combo, n=label: self.picked(c, n))

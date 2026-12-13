@@ -824,3 +824,15 @@ def test_reactive_and_battery_lights():
     b = tuning.Config(light_mode="battery", light_brightness=1.0)
     full, half, low = (tuning.light_rgb(b, battery=v) for v in (100, 50, 8))
     assert full[1] > full[0] and half[0] == 255 and half[1] == 220 and low == (255, 0, 40)
+
+
+def test_soundboard_targets(tmp_path, monkeypatch):
+    assert tuning.is_target("sound:airhorn.wav")
+    assert not tuning.is_target("sound:../secret") and not tuning.is_target("sound:")
+    assert not tuning.is_target("sound:.hidden")
+    assert tuning.uses_sounds(tuning.Config(buttons={"G2": "sound:laugh.ogg"}))
+    monkeypatch.setattr(driver.micfilter, "sounds_dir", lambda: tmp_path)
+    (tmp_path / "laugh.ogg").write_bytes(b"x")
+    (tmp_path / "notes.txt").write_text("x")
+    assert driver.micfilter.sounds() == ["laugh.ogg"]
+    assert not driver.micfilter.play("../laugh.ogg", None)

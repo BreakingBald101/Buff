@@ -410,6 +410,11 @@ class Session:
                 self.player.start(steps, now)
         self.macros_down = held_macros
         outs -= held_macros
+        held_sounds = {o for o in outs if tuning.is_sound(o)}
+        for snd in held_sounds - getattr(self, "sounds_down", set()):
+            play_sound(snd[len(tuning.SOUND_PREFIX):])
+        self.sounds_down = held_sounds
+        outs -= held_sounds
         held_audio = {o for o in outs if o in tuning.AUDIO_TARGETS}
         was = getattr(self, "audio_down", set())
         if ("audio:ptt" in held_audio) != ("audio:ptt" in was):
@@ -846,6 +851,19 @@ def recorded_text(steps: list[tuple[frozenset, int]]) -> str:
     return ", ".join(parts)
 
 
+def play_sound(name: str) -> None:
+    """The soundboard: into the mic chain (others hear it) and the headset (so do you)."""
+    def run() -> None:
+        if not micfilter.running():
+            log.info("sound %s not played: the mic chain isn't running", name)
+            return
+        if micfilter.play(name, audio.sink()):
+            log.info("played %s", name)
+        else:
+            log.info("sound %s not found in %s", name, micfilter.sounds_dir())
+    audio.background(run)
+
+
 _PTT = {"on": False}  # Buff is holding the mic muted for push to talk
 
 
@@ -948,14 +966,15 @@ def apply_mic_filter(cfg: tuning.Config) -> None:
     mic = audio.source()
     noise = cfg.noise_filter and micfilter.available()
     voice = cfg.voice if micfilter.voices_available() else "off"
-    if (noise or voice != "off") and mic:
+    if (noise or voice != "off" or tuning.uses_sounds(cfg)) and mic:
         if not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch)):
             micfilter.start(mic, noise, voice, cfg.voice_pitch)
             for _ in range(20):
                 if micfilter.NODE in (audio._run("pactl", "list", "sources", "short") or ""):
                     break
                 time.sleep(0.15)
-            log.info("mic chain on: noise filter %s, voice %s", "on" if noise else "off", voice)
+            log.info("mic chain on: noise filter %s, voice %s%s", "on" if noise else "off", voice,
+                     ", soundboard" if tuning.uses_sounds(cfg) else "")
         audio.move_streams(mic, micfilter.NODE, "source")
         if audio.defaults()[1] == mic:
             audio.set_defaults(None, micfilter.NODE)

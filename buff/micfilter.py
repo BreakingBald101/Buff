@@ -9,13 +9,17 @@ the noise-suppression-for-voice plugin (eq.install_hint() says how to get it).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from buff import eq
 
 UNIT = "buff-mic"
 NODE = "buff_mic"
 DESCRIPTION = "Buff clean mic"
 CONF = eq.CONF.with_name("buff-mic.conf")
-MARK = "# buff-mic layout 2"
+MARK = "# buff-mic layout 3"
+MIX = "buff_mic_mix"  # a hidden mixer: the filtered mic and the soundboard play into it,
+                      # and "Buff clean mic" (NODE) records from it
 THRESHOLD = 50.0  # percent sure it's a voice before letting sound through
 
 PITCH = "pitch_scale_1194"   # all from the swh plugins
@@ -126,10 +130,11 @@ context.modules = [
                 node.dont-fallback = true
             }}
             playback.props = {{
-                node.name   = "{NODE}"
-                media.class = Audio/Source
+                node.name   = "{NODE}_out"
                 audio.channels = 1
                 audio.position = [ MONO ]
+                target.object = "{MIX}"
+                node.dont-reconnect = true
             }}
         }}
     }}
@@ -148,8 +153,20 @@ def current(noise: bool = True, voice: str = "off", pitch: float = 1.0) -> bool:
         return False
 
 
+def _modules() -> list[str]:
+    """Buff's mixer and clean-mic modules, by id."""
+    out = eq._run("pactl", "list", "modules", "short") or ""
+    return [line.split()[0] for line in out.splitlines()
+            if f"sink_name={MIX}" in line or f"source_name={NODE} " in line + " "]
+
+
 def start(mic: str, noise: bool = True, voice: str = "off", pitch: float = 1.0) -> bool:
     stop()
+    eq._run("pactl", "load-module", "module-null-sink", f"sink_name={MIX}", "channel_map=mono",
+            "sink_properties=device.description=\"Buff mic mixer\"")
+    eq._run("pactl", "load-module", "module-remap-source", f"master={MIX}.monitor",
+            f"source_name={NODE}", "channel_map=mono",
+            f"source_properties=device.description=\"{DESCRIPTION}\"")
     CONF.write_text(config(mic, noise, voice, pitch))
     return eq._run("systemd-run", "--user", f"--unit={UNIT}", "--collect", "--quiet",
                    "--description=Buff: headset mic filter and voice",
@@ -158,3 +175,41 @@ def start(mic: str, noise: bool = True, voice: str = "off", pitch: float = 1.0) 
 
 def stop() -> None:
     eq._run("systemctl", "--user", "stop", UNIT)
+    for module in reversed(_modules()):
+        eq._run("pactl", "unload-module", module)
+
+
+# ---- soundboard ------------------------------------------------------------------------
+def sounds_dir() -> Path:
+    from buff import tuning
+    return tuning.CONFIG_PATH.parent / "sounds"
+
+
+SOUND_TYPES = (".wav", ".ogg", ".flac", ".oga", ".opus", ".mp3")
+
+
+def sounds() -> list[str]:
+    """The sound files in Buff's sounds folder, by name (without the folder)."""
+    try:
+        return sorted(p.name for p in sounds_dir().iterdir()
+                      if p.suffix.lower() in SOUND_TYPES and p.is_file())
+    except OSError:
+        return []
+
+
+def play(name: str, headset: str | None, volume: float = 1.0) -> bool:
+    """Play a sound into the mic (others hear it) and in the headset (so you do too)."""
+    path = sounds_dir() / name
+    if "/" in name or not path.is_file():
+        return False
+    import subprocess
+    vol = f"{max(0.0, min(2.0, volume)):.2f}"
+    targets = [MIX] + ([headset] if headset else [])
+    for target in targets:
+        try:
+            subprocess.Popen(["pw-play", f"--target={target}", f"--volume={vol}", str(path)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            return False
+    return True
