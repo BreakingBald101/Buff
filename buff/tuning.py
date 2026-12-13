@@ -106,6 +106,10 @@ brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
 dim_low_battery = true  # dim the light when the battery is low (20% or less, not charging)
 
+[power]
+# The controller's own sleep timer: wireless, it switches itself off after this long unused.
+sleep = -1           # -1 = leave it as the controller has it; 0 = never; 1-60 minutes
+
 [turbo]
 # Pad buttons that repeat while you hold them, e.g. ["RT", "A"].
 buttons = []
@@ -231,6 +235,7 @@ class Config:
     light_brightness: float = 1.0
     dim_idle: float = 0.0
     dim_low_battery: bool = True
+    sleep: int = -1
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -331,6 +336,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
         c.problems.append(f"lights: colour = {colour!r} isn't like \"#ff8800\"; ignoring it")
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
+    c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
     dl = lt.get("dim_low_battery", True)
     c.dim_low_battery = dl if isinstance(dl, bool) else True
     eco = r.get("keep_eco_off", True)
@@ -563,6 +569,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "brightness", f"{c.light_brightness:g}")
     text = _swap(text, "[lights]", "dim_idle", f"{c.dim_idle:g}")
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
+    text = _swap(text, "[power]", "sleep", str(c.sleep))
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
         text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')

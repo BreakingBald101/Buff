@@ -471,6 +471,10 @@ AIM_PRESETS = [
 
 KBM_KEYS = presets.KBM_KEYS
 
+SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes", 5),
+                 ("10 minutes", 10), ("15 minutes", 15), ("30 minutes", 30), ("1 hour", 60),
+                 ("Never", 0)]
+
 
 class StarterDialog(QDialog):
     """Pick a starter setup for a kind of game."""
@@ -728,6 +732,7 @@ class SettingsPage(QWidget):
             ("Shift and sniper", [shift_box, sniper_box]),
             ("Rumble", [rum]),
             ("Lights", [self.lights_box()]),
+            ("Sleep", [self.sleep_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ("Keyboard and mouse games", [self.kbm_box()]),
             ("Desktop mode", [self.desktop_box()]),
@@ -920,6 +925,36 @@ class SettingsPage(QWidget):
                 if key not in values:
                     getattr(self, "r_" + key).set(AIM_PRESETS[0][1]["values"][key])
         self.say(preset["done"], T.muted)
+
+    def sleep_box(self) -> QGroupBox:
+        box = QGroupBox("Sleep: when the controller switches itself off")
+        f = QFormLayout(box)
+        note = QLabel("When it's wireless and not used for a while, the controller switches "
+                      "itself off to save battery. Press the SCUF button to wake it.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self.sleep = QComboBox()
+        for text, minutes in SLEEP_CHOICES:
+            self.sleep.addItem(text, minutes)
+        f.addRow(explain("Switch off after", "Shorter saves battery; longer is handy for "
+                                              "cutscenes and menus. This setting is stored in "
+                                              "the controller, for all games."), self.sleep)
+        self.sleep_now = theme.muted(QLabel())
+        f.addRow(self.sleep_now)
+        self.sleep.currentIndexChanged.connect(lambda _i: self.show_sleep_note())
+        return box
+
+    def show_sleep_note(self) -> None:
+        players = status.read().get("controllers") or []
+        now = players[0].get("sleep", "unknown") if players else "unknown"
+        if now == "unknown":
+            text = "Switch the controller on wirelessly to see its current setting."
+        else:
+            text = ("Right now it never switches itself off." if now is None
+                    else f"Right now it switches itself off after {now} minute{'s' * (now != 1)}.")
+        if self.sleep.currentData() == 0:
+            text += " With Never, it only switches off when you hold the SCUF button or the battery runs out."
+        self.sleep_now.setText(text)
 
     def desktop_box(self) -> QGroupBox:
         box = QGroupBox("Shortcuts and desktop mode")
@@ -1161,6 +1196,12 @@ class SettingsPage(QWidget):
             i = self.dim_idle.count() - 1
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
+        i = self.sleep.findData(c.sleep)
+        if i < 0:  # a value set by hand in the file: show it too
+            self.sleep.addItem(f"{c.sleep} minutes", c.sleep)
+            i = self.sleep.count() - 1
+        self.sleep.setCurrentIndex(i)
+        self.show_sleep_note()
         self.hair.setChecked(c.hair)
         for name, box in self.turbo_checks.items():
             box.setChecked(name in c.turbo)
@@ -1323,6 +1364,7 @@ class SettingsPage(QWidget):
                           light_brightness=self.light_bright.value(),
                           dim_idle=self.dim_idle.currentData(),
                           dim_low_battery=self.dim_low.isChecked(),
+                          sleep=self.sleep.currentData(),
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),

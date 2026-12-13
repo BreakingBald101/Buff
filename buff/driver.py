@@ -283,6 +283,24 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't check eco mode: %s", e)
 
+    def apply_sleep(self) -> None:
+        """Set the controller's sleep timer to the settings' choice. Wireless only (it's
+        about the battery); never raises."""
+        if not self.commands or getattr(self, "kind", "") != "wireless":
+            return
+        try:
+            now = self.commands.sleep_minutes()
+            self.sleep_now = now
+            if self.cfg.sleep < 0:
+                return
+            want = None if self.cfg.sleep == 0 else self.cfg.sleep
+            if want != now:
+                self.commands.set_sleep(want, soft=self.soft)
+                self.sleep_now = want
+                log.info("sleep timer set to %s", "never" if want is None else f"{want} min")
+        except (OSError, control.CommandError) as e:
+            log.warning("couldn't set the sleep timer: %s", e)
+
     def apply_lights(self) -> None:
         """Show the settings' light colour (software mode), or give the controller its own
         lighting back (hardware mode). Never raises."""
@@ -602,6 +620,7 @@ def main() -> int:
                     for se in sessions():
                         se.cfg = cfg
                         se.check_eco()
+                        se.apply_sleep()
                         se.apply_lights()
                     log.info("settings reloaded")
             if now >= next_look:  # a controller switched on or plugged in?
@@ -663,6 +682,7 @@ def main() -> int:
                                                    if getattr(se, "private", False)
                                                    else " - its own gamepad is NOT hidden"))
                     se.check_eco()
+                    se.apply_sleep()
                     se.apply_lights()
                     if n in desktop_players() and se.mouse:  # kept across a driver restart
                         se.desktop = extras.Desktop(se.mouse)
@@ -697,6 +717,7 @@ def main() -> int:
                     "connection": sl.session.kind,
                     "battery": sl.session.battery,
                     "charging": sl.session.charge,
+                    "sleep": getattr(sl.session, "sleep_now", "unknown"),
                 } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                 first = players[0] if players else {}
                 lead = sessions()[0] if sessions() else None

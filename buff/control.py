@@ -26,6 +26,7 @@ OPEN, WRITE = 0x0D, 0x06
 LEDS = 9  # the controller's lights, written as 9 reds, then 9 greens, then 9 blues
 PROP_MODE, PROP_ECO = 0x03, 0x0B
 PROP_FIRMWARE = 0x13
+PROP_SLEEP_ON, PROP_SLEEP_MS = 0x0D, 0x0E  # the controller's own sleep timer
 PROP_BATTERY, PROP_CHARGE = 0x0F, 0x10  # battery in tenths of a percent; charging state
 HARDWARE, SOFTWARE = 1, 2
 LINK = {"wired": 0x08, "wireless": 0x09}
@@ -120,6 +121,30 @@ class Commands:
 
     def eco_on(self) -> bool:
         return self.get(PROP_ECO) != 0
+
+    def sleep_minutes(self) -> int | None:
+        """The controller's sleep timer in minutes, or None if it never sleeps."""
+        if self.get(PROP_SLEEP_ON) == 0:
+            return None
+        r = self.request([GET, PROP_SLEEP_MS, 0x00])
+        if r[3] != 0:
+            raise CommandError(f"get sleep timer refused (status {r[3]:#04x})")
+        return round(int.from_bytes(r[4:8], "little") / 60000)
+
+    def set_sleep(self, minutes: int | None, soft: bool = False) -> None:
+        """Set the sleep timer (None = never sleep). The controller only takes it in
+        software mode, so unless it's there already, switch for a moment and back."""
+        if not soft:
+            self.set(PROP_MODE, SOFTWARE)
+        try:
+            self.set(PROP_SLEEP_ON, 0 if minutes is None else 1)
+            if minutes is not None:
+                r = self.request([SET, PROP_SLEEP_MS, 0x00, *(minutes * 60000).to_bytes(4, "little")])
+                if r[3] != 0:
+                    raise CommandError(f"set sleep timer refused (status {r[3]:#04x})")
+        finally:
+            if not soft:
+                self.set(PROP_MODE, HARDWARE)
 
     def turn_eco_off(self) -> None:
         """Software mode for a moment, eco off, then hardware mode again whatever happens."""

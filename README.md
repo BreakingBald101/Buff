@@ -50,6 +50,8 @@ the **rumble motors work** in games.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
   To save battery they can dim when idle and when the battery is low.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
+- **Sleep timer**: choose when the controller switches itself off (1 minute to 1 hour, or
+  never), instead of its fixed 10 minutes.
 - **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
   (a series of presses, built step by step or recorded from the controller) for any

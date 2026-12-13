@@ -500,6 +500,7 @@ def test_players_come_and_go(monkeypatch):
             made[node] = self
 
         def check_eco(self): pass
+        def apply_sleep(self): pass
         def apply_lights(self): pass
         def poll_battery(self, now): pass
         def idle_check(self, now): pass
@@ -622,3 +623,42 @@ def test_each_motor_has_its_own_strength():
     m.playing[1] = None
     m.heavy_gain, m.light_gain = 0.5, 0.0
     assert m.level() == (128, 0)
+
+
+class FakeSleepCommands:
+    def __init__(self, minutes):
+        self.minutes, self.writes = minutes, []
+
+    def sleep_minutes(self):
+        return self.minutes
+
+    def set_sleep(self, minutes, soft=False):
+        self.writes.append((minutes, soft))
+        self.minutes = minutes
+
+
+def sleep_session(setting, minutes, kind="wireless"):
+    se = driver.Session.__new__(driver.Session)
+    se.commands, se.kind, se.soft = FakeSleepCommands(minutes), kind, False
+    se.cfg = tuning.Config(sleep=setting)
+    se.apply_sleep()
+    return se
+
+
+def test_sleep_timer_left_alone_by_default():
+    se = sleep_session(-1, 10)
+    assert se.commands.writes == [] and se.sleep_now == 10
+
+
+def test_sleep_timer_set_only_when_it_differs():
+    assert sleep_session(30, 10).commands.writes == [(30, False)]
+    assert sleep_session(10, 10).commands.writes == []
+    assert sleep_session(0, 10).commands.writes == [(None, False)]  # never sleep
+    assert sleep_session(5, 10, kind="wired").commands.writes == []
+
+
+def test_sleep_setting_round_trips(tmp_path):
+    path = tmp_path / "c.toml"
+    tuning.save(tuning.Config(sleep=30), path)
+    assert tuning.load(path).sleep == 30
+    assert tuning.load(tmp_path / "missing.toml").sleep == -1
