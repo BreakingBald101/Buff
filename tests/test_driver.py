@@ -845,3 +845,17 @@ def test_indicator_frames():
     assert f[8] == (255, 0, 0) and f[0] == (10, 10, 10)
     f = tuning.light_frame(None, {"talking", "muted", "recording"}, False, order)
     assert f[8] == (0, 255, 60) and f[0] == (0, 0, 0) and f[4] == (0, 0, 0)
+
+
+def test_history_labels():
+    st = report.State(lx=30000, ly=30000, lt=900, pressed={"A", "DUP", "PROFILE", "PADDLE_L1"})
+    assert driver.ordered(driver.input_labels(st)) == ["L↘", "↑", "A", "LT", "P1"]
+    assert driver.input_labels(report.State(lx=5000)) == frozenset()
+    assert driver.input_labels(report.State(ly=-30000)) == {"L↑"}
+
+
+def test_history_button_saved(tmp_path):
+    path = tmp_path / "c.toml"
+    c = tuning.Config(history_button="G5")
+    tuning.save(c, path)
+    assert tuning.load(path).history_button == "G5"

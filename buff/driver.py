@@ -397,7 +397,9 @@ class Session:
         st = self.decopier.apply(st)
         now = time.monotonic()
         self.take_menu_button(st, now)
+        self.take_history_button(st)
         self.player_shortcuts(st)
+        self.show_history(st)
         self.record_step(st, now)
         self.state = st
         self.render(now)
@@ -553,6 +555,29 @@ class Session:
             elif getattr(self, "player_no", 1) == 1 or not self.many:
                 self.menu_try_open(st, now)
         self.menu_btn_down = down
+
+    def take_history_button(self, st: report.State) -> None:
+        """The button history's button shows or hides it, and never reaches the game."""
+        b = _global("history")
+        down = b != "none" and b in st.pressed
+        st.pressed.discard(b)
+        if down and not getattr(self, "history_btn_down", False) \
+                and getattr(self, "player_no", 1) == 1:
+            self.history_on = not getattr(self, "history_on", False)
+            self.history_prev = frozenset()
+            if not quickmenu.send({"history": "on" if self.history_on else "off"}):
+                self.history_on = False
+                self.say("The button history needs Buff's tray program running")
+        self.history_btn_down = down
+
+    def show_history(self, st: report.State) -> None:
+        if not getattr(self, "history_on", False):
+            return
+        now = input_labels(st)
+        fresh = now - self.history_prev
+        if fresh or now != self.history_prev:
+            quickmenu.send({"history": "input", "new": ordered(fresh), "held": ordered(now)})
+        self.history_prev = now
 
     def menu_try_open(self, st: report.State, now: float) -> None:
         if not quickmenu.send({"menu": "open"}):
@@ -847,7 +872,8 @@ def _global(key: str):
         if stamp != _MENU["stamp"]:
             _MENU["stamp"] = stamp
             c = tuning.load(tuning.CONFIG_PATH)
-            _MENU.update(button=c.menu_button, popups=c.popups, light=c.menu_light)
+            _MENU.update(button=c.menu_button, popups=c.popups, light=c.menu_light,
+                         history=c.history_button)
     return _MENU[key]
 
 
@@ -858,6 +884,38 @@ def menu_button() -> str:
 ACTIVE = {"path": tuning.CONFIG_PATH}  # the settings in use, where a recorded macro goes
 RECORDABLE = {"A", "B", "X", "Y", "LB", "RB", "MENU", "LS", "RS", "DUP", "DDOWN", "DLEFT",
               "DRIGHT"}
+
+
+HISTORY_ORDER = ["L↑", "L↗", "L→", "L↘", "L↓", "L↙", "L←", "L↖", "↑", "↓", "←", "→",
+                 "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "View", "Menu",
+                 "P1", "P2", "P3", "P4", "S1", "S2", "G1", "G2", "G3", "G4", "G5"]
+HISTORY_NAMES = {"DUP": "↑", "DDOWN": "↓", "DLEFT": "←", "DRIGHT": "→", "VIEW": "View",
+                 "MENU": "Menu", "PADDLE_L1": "P1", "PADDLE_L2": "P2", "PADDLE_R1": "P3",
+                 "PADDLE_R2": "P4", "SAX_L": "S1", "SAX_R": "S2"}
+STICK_ARROWS = {(0, -1): "L↑", (1, -1): "L↗", (1, 0): "L→", (1, 1): "L↘", (0, 1): "L↓",
+                (-1, 1): "L↙", (-1, 0): "L←", (-1, -1): "L↖"}
+
+
+def input_labels(st: report.State) -> frozenset[str]:
+    """What the player is pressing, as short names: buttons, triggers pulled past half way,
+    and the left stick's direction (8 ways, past 60%)."""
+    out = {HISTORY_NAMES.get(b, b) for b in st.pressed if b != "PROFILE"}
+    if st.lt > 512:
+        out.add("LT")
+    if st.rt > 512:
+        out.add("RT")
+    x, y = st.lx / 32768, st.ly / 32768
+    if x * x + y * y > 0.36:
+        import math
+        a = math.atan2(y, x)
+        step = round(a / (math.pi / 4)) % 8  # 0 = right, then clockwise (y is down)
+        dx, dy = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)][step]
+        out.add(STICK_ARROWS[(dx, dy)])
+    return frozenset(o for o in out if o in HISTORY_ORDER)
+
+
+def ordered(labels) -> list[str]:
+    return sorted(labels, key=HISTORY_ORDER.index)
 
 
 def recorded_text(steps: list[tuple[frozenset, int]]) -> str:

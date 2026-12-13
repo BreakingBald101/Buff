@@ -159,6 +159,7 @@ mic_level = -1       # mic level for these settings: -1 = leave it; 0-300 (over 
 # A button that opens Buff's quick menu over the game, in every game. Only the
 # all-games settings file's choice counts. "none", "G1"-"G5" or a paddle or side button.
 button = "none"
+history_button = "none"  # a button that shows the buttons you press over the game (for practising combos)
 popups = true        # show battery, profile and connection news over the game
 menu_light = true    # the controller's light turns amber while the quick menu is open
 
@@ -294,6 +295,7 @@ class Config:
     indicators: bool = True
     sleep: int = -1
     menu_button: str = "none"
+    history_button: str = "none"
     popups: bool = True
     menu_light: bool = True
     volume: int = -1
@@ -409,6 +411,9 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
+    hb = raw.get("quick_menu", {}).get("history_button", "none")
+    if hb in MENU_BUTTONS:
+        c.history_button = hb
     mb = raw.get("quick_menu", {}).get("button", "none")
     if mb in MENU_BUTTONS:
         c.menu_button = mb
@@ -719,6 +724,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "indicators", "true" if c.indicators else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
     text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
+    text = _swap(text, "[quick_menu]", "history_button", f'"{c.history_button}"')
     for key in ("popups", "menu_light"):
         text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
     text = _swap(text, "[audio]", "voice", f'"{c.voice}"')

@@ -398,13 +398,124 @@ class Badge(QWidget):
         p.end()
 
 
+CHIP_COLOURS = {"A": QColor(96, 200, 96), "B": QColor(235, 87, 87), "X": QColor(76, 154, 255),
+                "Y": QColor(245, 200, 60)}
+
+
+class History(QWidget):
+    """The buttons you press, newest at the bottom, older ones rising and fading away,
+    with the time between presses, for practising combos and timing."""
+    ROW, ROWS, LIFE, FADE = 34, 12, 6.0, 2.5  # seconds shown, then seconds fading
+
+    def __init__(self) -> None:
+        super().__init__()
+        _floating(self)
+        self.setWindowTitle("Buff button history")
+        self.setFixedSize(300, 76 + self.ROW * self.ROWS)
+        self.rows: list[dict] = []  # {"keys": [...], "t": when, "gap": ms or None}
+        self.held: list[str] = []
+        self.layered = False
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    def on(self) -> None:
+        self.rows, self.held = [], []
+        if not self.layered:
+            self.layered = make_layer(self, ANCHOR_LEFT, (32, 0, 0, 0))
+        _place(self, "top_left")
+        self.show()
+        self.timer.start(33)
+
+    def off(self) -> None:
+        self.timer.stop()
+        self.hide()
+
+    def add(self, new: list[str], held: list[str]) -> None:
+        now = time.monotonic()
+        self.held = held
+        if new:
+            last = self.rows[-1] if self.rows else None
+            if last and now - last["t"] < 0.05:  # pressed together: one row
+                last["keys"] += [k for k in new if k not in last["keys"]]
+            else:
+                gap = round((now - last["t"]) * 1000) if last and now - last["t"] < 3 else None
+                self.rows.append({"keys": list(new), "t": now, "gap": gap})
+                self.rows = self.rows[-self.ROWS:]
+        self.update()
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        self.rows = [r for r in self.rows if now - r["t"] < self.LIFE + self.FADE]
+        self.update()
+
+    def chips(self, p: QPainter, keys: list[str], x: float, y: float, alpha: float) -> None:
+        fm = QFontMetrics(p.font())
+        for i, k in enumerate(keys):
+            if i:
+                p.setPen(QColor(150, 156, 170, round(200 * alpha)))
+                p.drawText(QRectF(x, y, 14, 24), Qt.AlignmentFlag.AlignCenter, "+")
+                x += 14
+            w = max(26, fm.horizontalAdvance(k) + 16)
+            c = QColor(CHIP_COLOURS.get(k, QColor(70, 78, 96)))
+            c.setAlpha(round(230 * alpha))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(x, y, w, 24), 7, 7)
+            p.setPen(QColor(255, 255, 255, round(255 * alpha)))
+            p.drawText(QRectF(x, y, w, 24), Qt.AlignmentFlag.AlignCenter, k)
+            x += w + 2
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        g = QLinearGradient(0, 0, 0, r.height())
+        g.setColorAt(0, QColor(26, 29, 38, 170))
+        g.setColorAt(1, QColor(16, 18, 24, 215))
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        p.setBrush(g)
+        p.drawRoundedRect(r, 14, 14)
+        f = QFont(self.font())
+        f.setPointSizeF(10.5)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(FG)
+        p.drawText(QRectF(16, 10, 270, 24), Qt.AlignmentFlag.AlignVCenter, "Button history")
+        f.setBold(False)
+        f.setPointSizeF(9)
+        p.setFont(f)
+        now = time.monotonic()
+        bottom = self.height() - 44
+        for i, row in enumerate(reversed(self.rows)):
+            y = bottom - (i + 1) * self.ROW
+            if y < 40:
+                break
+            age = now - row["t"]
+            alpha = 1.0 if age < self.LIFE else max(0.0, 1 - (age - self.LIFE) / self.FADE)
+            alpha *= 1.0 if i == 0 else 0.85
+            self.chips(p, row["keys"], 16, y + 5, alpha)
+            if row["gap"] is not None:
+                p.setPen(QColor(150, 156, 170, round(230 * alpha)))
+                p.drawText(QRectF(200, y + 5, 84, 24),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                           f"+{row['gap']} ms")
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        p.drawLine(16, self.height() - 40, self.width() - 16, self.height() - 40)
+        p.setPen(QColor(150, 156, 170))
+        p.drawText(QRectF(16, self.height() - 36, 60, 28), Qt.AlignmentFlag.AlignVCenter, "Held")
+        if self.held:
+            self.chips(p, self.held[:6], 60, self.height() - 34, 1.0)
+        p.end()
+
+
 class Overlay:
-    """The socket the driver talks to, and the two kinds of window."""
+    """The socket the driver talks to, and the kinds of window."""
 
     def __init__(self) -> None:
         self.panel = Panel()
         self.popup = Popup()
         self.badge = Badge()
+        self.history = History()
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         path = str(quickmenu.SOCKET)
         try:
@@ -429,7 +540,15 @@ class Overlay:
                 continue
 
     def handle(self, m: dict) -> None:
-        if m.get("menu") == "open":
+        if m.get("history") == "on":
+            self.history.on()
+        elif m.get("history") == "off":
+            self.history.off()
+        elif m.get("history") == "input":
+            new, held = m.get("new"), m.get("held")
+            if isinstance(new, list) and isinstance(held, list):
+                self.history.add([str(k)[:8] for k in new][:12], [str(k)[:8] for k in held][:12])
+        elif m.get("menu") == "open":
             self.panel.open()
         elif m.get("menu") == "close":
             self.panel.close_menu()

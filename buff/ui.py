@@ -628,6 +628,30 @@ def quick_menu_box() -> QGroupBox:
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
 
+    history = QComboBox()
+    for b in tuning.MENU_BUTTONS:
+        history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+    history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
+
+    def history_picked(_i: int) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        c.history_button = history.currentData()
+        if c.history_button == c.menu_button and c.history_button != "none":
+            note.setText("That button already opens the quick menu.")
+            history.setCurrentIndex(max(0, history.findData("none")))
+            return
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+            note.setText("Saved.")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+    history.currentIndexChanged.connect(history_picked)
+    f.addRow(explain("Button history", "Press this button to show, over the game, the buttons "
+                     "you press: newest at the bottom, older ones rising and fading, with the "
+                     "time between presses and what's held now. Good for practising combos. "
+                     "Press it again to hide. (G5 also switches the controller's eco mode; "
+                     "Buff switches that back off if you keep rumble on.)"), history)
+
     def switch(attr: str, label: str, hint: str) -> None:
         check = QCheckBox(label)
         check.setToolTip(tip_text(hint))
