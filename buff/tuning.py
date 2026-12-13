@@ -95,7 +95,8 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE"]
-MENU_POSITIONS = ("right", "left", "center")
+MENU_POSITIONS = ("top_left", "top", "top_right", "left", "center", "right",
+                  "bottom_left", "bottom", "bottom_right", "custom")
 MENU_SIZES = {"small": 0.85, "normal": 1.0, "large": 1.25}
 MENU_PAGES = ("main", "sound", "sticks", "controller")
 MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
@@ -165,7 +166,10 @@ button = "none"
 history_button = "none"  # a button that shows the buttons you press over the game (for practising combos)
 popups = true        # show battery, profile and connection news over the game
 menu_light = true    # the controller's light turns amber while the quick menu is open
-position = "right"   # where the quick menu shows: "right", "left" or "center"
+position = "top_right" # where the quick menu shows: "top_left", "top", "top_right", "left",
+                     # "center", "right", "bottom_left", "bottom", "bottom_right" or "custom"
+x = 1.0              # for "custom": 0 = left edge, 1 = right edge
+y = 0.0              # for "custom": 0 = top, 1 = bottom
 size = "normal"      # "small", "normal" or "large"
 opacity = 0.94       # how solid its background is: 0.5 (see-through) to 1 (solid)
 accent = "#4c9aff"   # its highlight colour
@@ -311,7 +315,9 @@ class Config:
     history_button: str = "none"
     popups: bool = True
     menu_light: bool = True
-    menu_position: str = "right"
+    menu_position: str = "top_right"
+    menu_x: float = 1.0
+    menu_y: float = 0.0
     menu_size: str = "normal"
     menu_opacity: float = 0.94
     menu_accent: str = "#4c9aff"
@@ -445,6 +451,8 @@ def load(path: Path = CONFIG_PATH) -> Config:
     qm = raw.get("quick_menu", {})
     if qm.get("position") in MENU_POSITIONS:
         c.menu_position = qm["position"]
+    c.menu_x = _num(qm, "x", 1.0, 0.0, 1.0, c.problems)
+    c.menu_y = _num(qm, "y", 0.0, 0.0, 1.0, c.problems)
     if qm.get("size") in MENU_SIZES:
         c.menu_size = qm["size"]
     c.menu_opacity = _num(qm, "opacity", 0.94, 0.5, 1.0, c.problems)
@@ -761,6 +769,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     for key in ("popups", "menu_light"):
         text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
     text = _swap(text, "[quick_menu]", "position", f'"{c.menu_position}"')
+    text = _swap(text, "[quick_menu]", "x", f"{c.menu_x:.4g}")
+    text = _swap(text, "[quick_menu]", "y", f"{c.menu_y:.4g}")
     text = _swap(text, "[quick_menu]", "size", f'"{c.menu_size}"')
     text = _swap(text, "[quick_menu]", "opacity", f"{c.menu_opacity:g}")
     text = _swap(text, "[quick_menu]", "accent", f'"{c.menu_accent}"')

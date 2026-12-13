@@ -696,9 +696,32 @@ def quick_menu_box() -> QGroupBox:
         combo.currentIndexChanged.connect(lambda _i: setting(attr, combo.currentData()))
         f.addRow(explain(label, hint), combo)
         return combo
-    choice("menu_position", "Where it shows", "Which side of the screen the menu sits on, "
-           "on the monitor with your game.",
-           [("Right", "right"), ("Left", "left"), ("Top middle", "center")])
+    where = choice("menu_position", "Where it shows", "Where on the screen the menu sits, "
+                   "on the monitor with your game. \"Your own spot\" is where you dragged it.",
+                   [("Top left", "top_left"), ("Top middle", "top"), ("Top right", "top_right"),
+                    ("Middle left", "left"), ("Centre", "center"), ("Middle right", "right"),
+                    ("Bottom left", "bottom_left"), ("Bottom middle", "bottom"),
+                    ("Bottom right", "bottom_right"), ("Your own spot", "custom")])
+
+    def drag_to_place() -> None:
+        d = PlaceMenu(box.window())
+        if d.exec() == QDialog.DialogCode.Accepted:
+            c = tuning.load(tuning.CONFIG_PATH)
+            c.menu_position, c.menu_x, c.menu_y = "custom", d.x_frac, d.y_frac
+            try:
+                tuning.save(c, tuning.CONFIG_PATH)
+                note.setText("Saved. It shows there next time you open the menu.")
+            except OSError as e:
+                note.setText(f"Couldn't save it: {e}")
+                return
+            where.blockSignals(True)
+            where.setCurrentIndex(where.findData("custom"))
+            where.blockSignals(False)
+    place = QPushButton("Drag to place…")
+    place.setToolTip("Opens a see-through screen with the menu on it: drag it exactly where "
+                     "you want it.")
+    place.clicked.connect(drag_to_place)
+    f.addRow("", place)
     choice("menu_size", "Size", "Bigger is easier to read from the couch.",
            [("Small", "small"), ("Normal", "normal"), ("Large", "large")])
     choice("menu_close", "Close by itself after", "How long the menu waits for a press "
@@ -749,6 +772,122 @@ def quick_menu_box() -> QGroupBox:
     f.addRow(arrange)
     f.addRow(note)
     return box
+
+
+class PlaceMenu(QDialog):
+    """A see-through full-screen window with a stand-in for the menu, to drag where you
+    want it. Enter or Save keeps it; Esc cancels."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from buff import overlay, quickmenu
+        self.setWindowTitle("Place the Quick Menu Overlay")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        c = tuning.load(tuning.CONFIG_PATH)
+        scale = tuning.MENU_SIZES.get(c.menu_size, 1.0)
+        rows = len(quickmenu.page_rows("main", c.menu_order, c.menu_hidden))
+        self.box_w = round(overlay.WIDTH * scale)
+        self.box_h = round((72 + overlay.ROW * rows + 70) * scale)
+        self.accent = QColor(c.menu_accent)
+        screen = (parent.screen() if parent else None) or QApplication.primaryScreen()
+        self.setGeometry(screen.geometry())
+        self.room = screen.availableGeometry().translated(-screen.geometry().topLeft())
+        _, _, (px, py) = overlay.menu_spot(c.menu_position, c.menu_x, c.menu_y,
+                                           (self.room.width(), self.room.height()),
+                                           (self.box_w, self.box_h))
+        self.pos_x, self.pos_y = px, py
+        self.grab_at = None
+        self.x_frac, self.y_frac = c.menu_x, c.menu_y
+        lay = QVBoxLayout(self)
+        lay.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        for text, slot in (("Save", self.accept), ("Cancel", self.reject)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addSpacing(40)
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.showFullScreen()
+
+    def box(self):
+        from PySide6.QtCore import QRect
+        return QRect(self.room.left() + self.pos_x, self.room.top() + self.pos_y,
+                     self.box_w, self.box_h)
+
+    def mousePressEvent(self, e) -> None:
+        if self.box().contains(e.position().toPoint()):
+            self.grab_at = e.position().toPoint() - self.box().topLeft()
+
+    def mouseMoveEvent(self, e) -> None:
+        if self.grab_at is None:
+            return
+        at = e.position().toPoint() - self.grab_at - self.room.topLeft()
+        self.pos_x = max(0, min(self.room.width() - self.box_w, at.x()))
+        self.pos_y = max(0, min(self.room.height() - self.box_h, at.y()))
+        self.update()
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self.grab_at = None
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        if self.box().contains(e.position().toPoint()):
+            self.accept()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.accept()
+            return
+        step = 10 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        moves = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
+                 Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}
+        if e.key() in moves:  # arrow keys nudge it one pixel (ten with Shift)
+            dx, dy = moves[e.key()]
+            self.pos_x = max(0, min(self.room.width() - self.box_w, self.pos_x + dx))
+            self.pos_y = max(0, min(self.room.height() - self.box_h, self.pos_y + dy))
+            self.update()
+            return
+        super().keyPressEvent(e)
+
+    def accept(self) -> None:
+        free_w, free_h = self.room.width() - self.box_w, self.room.height() - self.box_h
+        self.x_frac = self.pos_x / free_w if free_w > 0 else 0.0
+        self.y_frac = self.pos_y / free_h if free_h > 0 else 0.0
+        super().accept()
+
+    def paintEvent(self, _e) -> None:
+        from PySide6.QtGui import QPainter, QPen
+        from PySide6.QtCore import QRectF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 110))
+        p.setPen(QColor(240, 242, 245))
+        f = p.font()
+        f.setPointSizeF(13)
+        p.setFont(f)
+        p.drawText(QRectF(self.rect()).adjusted(0, 40, 0, 0),
+                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                   "Drag the menu where you want it.\nArrow keys nudge it (Shift: faster). "
+                   "Enter or Save keeps it, Esc cancels.")
+        r = QRectF(self.box())
+        p.setBrush(QColor(22, 24, 31, 235))
+        p.setPen(QPen(self.accent, 2))
+        p.drawRoundedRect(r, 18, 18)
+        p.setPen(QColor(240, 242, 245))
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(r.adjusted(24, 20, -24, 0), Qt.AlignmentFlag.AlignTop, "Buff")
+        f.setBold(False)
+        f.setPointSizeF(10.5)
+        p.setFont(f)
+        p.setPen(QColor(150, 158, 175))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Quick Menu Overlay\n(drag me)")
+        p.end()
 
 
 def colour_swatch(hexa: str) -> QIcon:

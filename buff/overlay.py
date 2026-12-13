@@ -104,9 +104,44 @@ def _floating(w: QWidget) -> None:
     w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
-MENU_ANCHORS = {"right": (ANCHOR_TOP | ANCHOR_RIGHT, (0, 80, 40, 0)),
-                "left": (ANCHOR_TOP | ANCHOR_LEFT, (40, 80, 0, 0)),
-                "center": (ANCHOR_TOP, (0, 80, 0, 0))}
+EDGE, TOP_GAP = 40, 60  # how far the menu keeps from the screen's edges
+
+
+def menu_spot(position: str, x: float, y: float, screen: tuple[int, int],
+              size: tuple[int, int]) -> tuple[int, tuple[int, int, int, int], tuple[int, int]]:
+    """Where the menu goes: (layer-shell anchors, margins (left, top, right, bottom), and
+    the top-left point for desktops without layer shell). x, y: for "custom", 0-1 across
+    the room the screen leaves around the menu."""
+    sw, sh = screen
+    w, h = size
+    if position == "custom":
+        left = round(max(0.0, min(1.0, x)) * max(0, sw - w))
+        top = round(max(0.0, min(1.0, y)) * max(0, sh - h))
+        return ANCHOR_TOP | ANCHOR_LEFT, (left, top, 0, 0), (left, top)
+    col = "left" if "left" in position else "right" if "right" in position else "middle"
+    row = "top" if "top" in position else "bottom" if "bottom" in position else "middle"
+    anchors, margins = 0, [0, 0, 0, 0]
+    if col == "left":
+        anchors |= ANCHOR_LEFT
+        margins[0] = EDGE
+        px = EDGE
+    elif col == "right":
+        anchors |= ANCHOR_RIGHT
+        margins[2] = EDGE
+        px = sw - w - EDGE
+    else:
+        px = (sw - w) // 2
+    if row == "top":
+        anchors |= ANCHOR_TOP
+        margins[1] = TOP_GAP
+        py = TOP_GAP
+    elif row == "bottom":
+        anchors |= ANCHOR_BOTTOM
+        margins[3] = TOP_GAP
+        py = sh - h - TOP_GAP
+    else:
+        py = (sh - h) // 2
+    return anchors, tuple(margins), (px, py)
 
 
 def set_accent(colour: str) -> None:
@@ -163,10 +198,15 @@ class Panel(QWidget):
         self.scale = quickmenu.tuning.MENU_SIZES.get(look.menu_size, 1.0)
         self.first = 0
         self.fit()
-        anchors, margins = MENU_ANCHORS.get(look.menu_position, MENU_ANCHORS["right"])
+        screen = QApplication.primaryScreen()
+        g = screen.availableGeometry() if screen else None
+        anchors, margins, point = menu_spot(look.menu_position, look.menu_x, look.menu_y,
+                                            (g.width(), g.height()) if g else (1920, 1080),
+                                            (self.width(), self.height()))
         # (each time, while it's hidden: the position may have changed)
         self.layered = make_layer(self, anchors, margins)
-        _place(self, look.menu_position)
+        if not self.layered and g:
+            self.move(g.left() + point[0], g.top() + point[1])
         self.show()
         self.raise_()
         self.ticker.start(3000)

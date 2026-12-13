@@ -71,7 +71,8 @@ the **rumble motors work** in games.
   starter setups, and sections for sound, sticks and triggers (presets, sliders and
   sniper speed), and buttons, rumble and light. It can also make a profile for the game
   you're in. Arrange its rows in your own order, hide the ones you don't use, and choose
-  where it sits, its size, highlight colour, how see-through it is and when it closes. The d-pad moves, A opens or uses, B goes back and
+  where it sits (any corner, the middle of any side, the centre, or drag it to your own
+  spot), its size, highlight colour, how see-through it is and when it closes. The d-pad moves, A opens or uses, B goes back and
   closes; the game doesn't see the controller meanwhile, and the controller's light
   turns amber. On KDE, Sway and Hyprland it's a true overlay (layer shell) on the
   monitor you're playing on.

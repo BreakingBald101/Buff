@@ -217,14 +217,32 @@ def test_menu_layout_order_and_hidden_rows():
 
 def test_menu_layout_saved(tmp_path):
     path = tmp_path / "c.toml"
-    c = tuning.Config(menu_position="left", menu_size="large", menu_opacity=0.7,
+    c = tuning.Config(menu_position="custom", menu_x=0.25, menu_y=0.75, menu_size="large", menu_opacity=0.7,
                       menu_accent="#ff8800", menu_close=0, menu_hidden=["restart"],
                       menu_order={"main": ["volume", "profile"]})
     tuning.save(c, path)
     back = tuning.load(path)
-    assert (back.menu_position, back.menu_size, back.menu_opacity, back.menu_accent,
-            back.menu_close) == ("left", "large", 0.7, "#ff8800", 0)
+    assert (back.menu_position, back.menu_x, back.menu_y, back.menu_size, back.menu_opacity, back.menu_accent,
+            back.menu_close) == ("custom", 0.25, 0.75, "large", 0.7, "#ff8800", 0)
     assert back.menu_hidden == ["restart"] and back.menu_order == {"main": ["volume", "profile"]}
     tuning.save(back, path)  # a colour value isn't mistaken for a comment
     assert tuning.load(path).menu_accent == "#ff8800"
     assert path.read_text().count('accent = "#ff8800"') == 1
+
+
+def test_menu_spots():
+    from buff import overlay as o
+    screen, size = (1920, 1080), (460, 500)
+    a, m, pt = o.menu_spot("top_right", 0, 0, screen, size)
+    assert a == o.ANCHOR_TOP | o.ANCHOR_RIGHT and pt == (1920 - 460 - o.EDGE, o.TOP_GAP)
+    a, m, pt = o.menu_spot("bottom_left", 0, 0, screen, size)
+    assert a == o.ANCHOR_BOTTOM | o.ANCHOR_LEFT and pt == (o.EDGE, 1080 - 500 - o.TOP_GAP)
+    a, m, pt = o.menu_spot("center", 0, 0, screen, size)
+    assert a == 0 and pt == (730, 290)
+    a, m, pt = o.menu_spot("right", 0, 0, screen, size)
+    assert a == o.ANCHOR_RIGHT and pt[1] == 290  # middle of the right side
+    a, m, pt = o.menu_spot("custom", 0.5, 1.0, screen, size)
+    assert a == o.ANCHOR_TOP | o.ANCHOR_LEFT and m == (730, 580, 0, 0) and pt == (730, 580)
+    for where in tuning.MENU_POSITIONS:  # always fully on screen
+        _, _, (x, y) = o.menu_spot(where, 1.0, 1.0, screen, size)
+        assert 0 <= x <= 1920 - 460 and 0 <= y <= 1080 - 500
