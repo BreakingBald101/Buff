@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.0
+Version:        0.13.1
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -47,6 +47,12 @@ echo "Start Buff's driver, as your normal user:  systemctl --user enable --now b
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.1-1
+- Voice changer, soundboard, push to talk, mic check; button history overlay;
+  lights that pulse with rumble, show the battery or act as signals; battery time
+  left; record a macro from the controller; Restart in the quick menu; installer
+  fixes for new users.
+
 * Sun Dec 13 2026 Buff contributors - 0.13.0-1
 - Headset and mic page, mic boost, sidetone, equalizer, virtual surround, night mode,
   mic noise filter; quick menu overlay with sections; news over the game; per-game

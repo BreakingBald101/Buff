@@ -1,6 +1,6 @@
 [project]
 name = "buff"
-version = "0.13.0"
+version = "0.13.1"
 description = "Linux driver and setup app for the SCUF Envision Pro V2 wireless controller"
 readme = "README.md"
 license = "MIT"
