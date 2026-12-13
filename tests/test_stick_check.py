@@ -143,5 +143,5 @@ def test_descriptions_become_pop_ups_and_stay_searchable():
     assert "More detail" in long.toolTip()
     assert short.text() == "Short and kept."
     page = ui.SettingsPage()
-    page.find_setting("hum")  # only in the noise filter's pop-up
+    page.find_setting("sidetone")  # only in the pop-up of "Hear your own voice"
     assert page.nav.currentItem().text().strip() == "Headset and mic"
