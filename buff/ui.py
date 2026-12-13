@@ -581,7 +581,7 @@ def backup_box() -> QGroupBox:
 def find_box() -> QGroupBox:
     box = QGroupBox("Find my controller")
     row = QHBoxLayout(box)
-    text = QLabel("Lost in the couch? It buzzes and flashes its light for a few seconds. "
+    text = QLabel("Lost in the couch? It buzzes hard and flashes its light for 10 seconds. "
                   "It has to be switched on.")
     text.setWordWrap(True)
     button = QPushButton("Buzz and flash")
@@ -598,8 +598,8 @@ def find_box() -> QGroupBox:
 
 
 def quick_menu_box() -> QGroupBox:
-    """The quick menu's button: one choice for every game, saved straight away."""
-    box = QGroupBox("Quick menu")
+    """The Quick Menu Overlay's button: one choice for every game, saved straight away."""
+    box = QGroupBox("Quick Menu Overlay")
     f = QFormLayout(box)
     combo = QComboBox()
     for b in tuning.MENU_BUTTONS:
@@ -623,7 +623,8 @@ def quick_menu_box() -> QGroupBox:
                   "does with rumble and light, and making a profile for the game you're in. While "
                   "it's open the game doesn't see the controller; the d-pad chooses and "
                   "changes, A opens or uses, B goes back and closes. The button does only this, "
-                  "in every game. (G5 also switches the controller's eco mode.)")
+                  "in every game. (G5 also switches the controller's eco mode.) Everything "
+                  "here saves straight away and applies to every game.")
     text.setWordWrap(True)
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
@@ -637,7 +638,7 @@ def quick_menu_box() -> QGroupBox:
         c = tuning.load(tuning.CONFIG_PATH)
         c.history_button = history.currentData()
         if c.history_button == c.menu_button and c.history_button != "none":
-            note.setText("That button already opens the quick menu.")
+            note.setText("That button already opens the Quick Menu Overlay.")
             history.setCurrentIndex(max(0, history.findData("none")))
             return
         try:
@@ -728,7 +729,7 @@ def quick_menu_box() -> QGroupBox:
         value = accent.currentData()
         if value == "pick":
             c = QColorDialog.getColor(QColor(tuning.load(tuning.CONFIG_PATH).menu_accent),
-                                      box, "Quick menu colour")
+                                      box, "Quick Menu Overlay colour")
             if not c.isValid():
                 return
             value = c.name()
@@ -758,14 +759,14 @@ def colour_swatch(hexa: str) -> QIcon:
 
 
 class MenuLayoutDialog(QDialog):
-    """Each quick menu page's rows: drag them (or use Up and Down) into order, and untick
+    """Each Quick Menu Overlay page's rows: drag them (or use Up and Down) into order, and untick
     the ones to hide."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         from buff import quickmenu
         self.qm = quickmenu
-        self.setWindowTitle("Arrange the quick menu")
+        self.setWindowTitle("Arrange the Quick Menu Overlay")
         self.resize(420, 520)
         c = tuning.load(tuning.CONFIG_PATH)
         self.order = {page: list(v) for page, v in c.menu_order.items()}
@@ -1124,7 +1125,7 @@ def code_stamp() -> tuple:
 
 class WelcomeGuide(QDialog):
     """A few steps for someone new: check the controller, pick a starter setup, choose a
-    quick menu button, set up the headset. Every step can be skipped."""
+    Quick Menu Overlay button, set up the headset. Every step can be skipped."""
 
     STEPS = 5
 
@@ -1171,7 +1172,7 @@ class WelcomeGuide(QDialog):
         self.starter.setCurrentRow(0)
         col.addWidget(self.starter, 1)
 
-        col = page("A button for the quick menu",
+        col = page("A button for the Quick Menu Overlay",
                    "In a game, this button opens a menu over the game for volume, mic, "
                    "presets, sticks, buttons and more, without leaving the game. The d-pad "
                    "moves, A picks, B goes back.")
@@ -1617,6 +1618,9 @@ class SettingsPage(QWidget):
                 ("Keyboard and mouse games", [self.kbm_box()]),
                 ("Desktop mode", [self.desktop_box()]),
             ]),
+            ("Overlay", [
+                ("Quick Menu Overlay", [quick_menu_box()]),
+            ]),
         ]
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
@@ -1904,7 +1908,7 @@ class SettingsPage(QWidget):
         self.keep_levels.setToolTip(tip_text(
             "Remembers the volume and mic level as they are now, and sets them whenever these "
             "settings come into use. In a game's profile, that game always starts at its own "
-            "volume. Changes from the controller or quick menu are kept too."))
+            "volume. Changes from the controller or Quick Menu Overlay are kept too."))
         self.kept_levels = (-1, -1)
 
         def keep(on: bool) -> None:
@@ -1929,7 +1933,7 @@ class SettingsPage(QWidget):
         f.addRow(explain("Voice changer", "Changes how you sound to others: Discord, games and "
                          "anything else using \"Buff clean mic\". Fun effects, not a different "
                          "person. To hear it yourself, set Hear your own voice to through Buff. "
-                         "The quick menu can switch it mid-game."), self.voice)
+                         "The Quick Menu Overlay can switch it mid-game."), self.voice)
         self.voice_pitch = Slider(0.5, 2.0, lambda v: f"{v:.2f}×")
         f.addRow(explain("Your own pitch", "For the \"Your own pitch\" voice: below 1 is "
                          "deeper, above 1 is higher."), self.voice_pitch)
@@ -1952,7 +1956,7 @@ class SettingsPage(QWidget):
         f.addRow(explain("Soundboard", "Short sound files (wav, ogg, flac, mp3) that a button "
                          "can play into your mic, so others hear them, and in your headset. Add "
                          "some, then pick \"Sound: …\" for a button in Extra buttons or the "
-                         "quick menu's Buttons."), sounds)
+                         "Quick Menu Overlay's 'Buttons, rumble and light' page."), sounds)
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
@@ -3018,7 +3022,7 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, find_box(), quick_menu_box(), backup_box(), self.rumble_box(), DriftCheck(main))
+        self.tools = scrolling(checks, find_box(), backup_box(), self.rumble_box(), DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
@@ -3246,13 +3250,13 @@ class MainWindow(QMainWindow):
         top.addWidget(self.driver_button)
         self.restart_button = QPushButton("Restart Buff")
         self.restart_button.setToolTip(tip_text(
-            "Restarts the driver, the tray icon and the quick menu, for when something is "
+            "Restarts the driver, the tray icon and the Quick Menu Overlay, for when something is "
             "stuck. Input pauses for a second, so not mid-fight."))
         self.restart_button.clicked.connect(self.restart_buff)
         top.addWidget(self.restart_button)
         self.quit_button = QPushButton("Quit Buff")
         self.quit_button.setToolTip(tip_text(
-            "Stops the driver, the tray icon and the quick menu until you start them again "
+            "Stops the driver, the tray icon and the Quick Menu Overlay until you start them again "
             "(Start driver, the Buff app, or your next login). Games then see the controller "
             "as Linux does."))
         self.quit_button.clicked.connect(self.quit_buff)
@@ -3387,7 +3391,7 @@ class MainWindow(QMainWindow):
         from buff import programs
         if QMessageBox.question(
                 self, "Quit Buff",
-                "Stop the driver, the tray icon and the quick menu? Games will see the "
+                "Stop the driver, the tray icon and the Quick Menu Overlay? Games will see the "
                 "controller as Linux does until you start Buff again.") \
                 != QMessageBox.StandardButton.Yes:
             return

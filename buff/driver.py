@@ -580,7 +580,7 @@ class Session:
 
     def menu_try_open(self, st: report.State, now: float) -> None:
         if not quickmenu.send({"menu": "open"}):
-            self.say("The quick menu needs Buff's tray program running: open Buff once, "
+            self.say("The Quick Menu Overlay needs Buff's tray program running: open Buff once, "
                      "or log out and back in")
             return
         self.menu_open = True
@@ -669,7 +669,7 @@ class Session:
             return
         log.info("macro %s recorded: %s", rec["slot"], text)
         popup(f"Saved as macro {rec['slot']}. Put it on a button in Settings → Extra buttons, "
-              "or the quick menu's Buttons")
+              "or the Quick Menu Overlay's 'Buttons, rumble and light' page")
 
     def record_step(self, st: report.State, now: float) -> None:
         """While recording: note each change in the buttons held, and how long it lasted."""
@@ -759,7 +759,7 @@ class Session:
                 self.last = data
                 self.handle(data)
 
-    FIND_FOR = 4.0  # seconds of buzzing and flashing
+    FIND_FOR = 10.0  # seconds of buzzing and flashing
 
     def find(self, now: float) -> None:
         """Help someone find the controller: pulse the motors and flash the light."""
@@ -804,8 +804,8 @@ class Session:
 
     def rumble(self, level: tuple[int, int]) -> None:
         now = time.monotonic()
-        if now < getattr(self, "finding_until", 0.0):  # pulses, to be heard under a cushion
-            level = (255, 255) if int(now / 0.25) % 2 == 0 else (0, 0)
+        if now < getattr(self, "finding_until", 0.0):  # full power, with short gaps so
+            level = (255, 255) if now % 1.0 < 0.8 else (0, 0)  # it rattles under a cushion
         elif now < self.buzz_until:  # a short buzz confirms a shortcut
             level = (max(level[0], 150), max(level[1], 150))
         if self.cfg.light_mode == "rumble":

@@ -741,13 +741,13 @@ def test_finding_pulses_the_motors_and_flashes_then_stops():
     import buff.driver as d
     real = d.time.monotonic
     try:
-        for t in (100.0, 100.3, 100.5, 100.8):
+        for t in (100.0, 100.3, 100.5, 100.9):
             d.time.monotonic = lambda t=t: t
             s.rumble((0, 0))
             s.find_tick(t)
         assert {0, 255} == {a for a, _ in sent}  # on and off
-        d.time.monotonic = lambda: 105.0
-        s.find_tick(105.0)
+        d.time.monotonic = lambda: 111.0
+        s.find_tick(111.0)
         assert s.finding_until == 0.0
         sent.clear()
         s.rumble((0, 0))

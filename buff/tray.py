@@ -127,16 +127,16 @@ class Tray:
                         lambda: systemctl("stop", SERVICE))
         else:
             m.addAction("Start the driver", lambda: systemctl("start", SERVICE))
-        m.addAction("Restart Buff (driver, icon and quick menu)", self.restart_all)
-        m.addAction("Close the quick menu if it's stuck", self.close_menu)
+        m.addAction("Restart Buff (driver, icon and Quick Menu Overlay)", self.restart_all)
+        m.addAction("Close the Quick Menu Overlay if it's stuck", self.close_menu)
         m.addSeparator()
-        m.addAction("Hide this icon (the quick menu stops too)", self.app.quit)
-        m.addAction("Quit Buff (driver, icon and quick menu)", self.quit_all)
+        m.addAction("Hide this icon (the Quick Menu Overlay stops too)", self.app.quit)
+        m.addAction("Quit Buff (driver, icon and Quick Menu Overlay)", self.quit_all)
 
     def restart_all(self) -> None:
         from buff import programs
         systemctl("restart", SERVICE)
-        programs.start_tray(delay=1.5)  # a fresh icon and quick menu, after this one quits
+        programs.start_tray(delay=1.5)  # a fresh icon and Quick Menu Overlay, after this one quits
         self.app.quit()
 
     def quit_all(self) -> None:
@@ -166,7 +166,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Buff")
     app.setQuitOnLastWindowClosed(False)
-    # the quick menu and pop-ups: their own program, so they can be overlay windows
+    # the Quick Menu Overlay and pop-ups: their own program, so they can be overlay windows
     # without turning the tray's own menus into overlays too
     app.overlay = subprocess.Popen([sys.executable, "-m", "buff.overlay"], env=os.environ.copy())
     app.aboutToQuit.connect(app.overlay.terminate)
