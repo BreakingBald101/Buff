@@ -523,31 +523,84 @@ CHIP_COLOURS = {"A": QColor(96, 200, 96), "B": QColor(235, 87, 87), "X": QColor(
 
 class History(QWidget):
     """The buttons you press, newest at the bottom, older ones rising and fading away,
-    with the time between presses, for practising combos and timing."""
-    ROW, ROWS, LIFE, FADE = 34, 12, 6.0, 2.5  # seconds shown, then seconds fading
+    with the time between presses, for practising combos and timing. How many rows, how
+    long they stay, where, how big and how solid: the settings' [quick_menu] history_*."""
+    ROW, WIDE, FADE = 34, 300, 2.5  # row height and width at normal size; seconds fading
+    SAMPLE = [(["L↓"], None), (["L↘"], 48), (["L→", "X"], 52), (["LB"], 410), (["A", "B"], 230)]
 
     def __init__(self) -> None:
         super().__init__()
         _floating(self)
         self.setWindowTitle("Buff button history")
-        self.setFixedSize(300, 76 + self.ROW * self.ROWS)
+        self.look = quickmenu.tuning.Config()
+        self.scale = 1.0
         self.rows: list[dict] = []  # {"keys": [...], "t": when, "gap": ms or None}
         self.held: list[str] = []
         self.layered = False
+        self.live = False  # turned on with its button (not just a preview)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.preview_end = QTimer(self)
+        self.preview_end.setSingleShot(True)
+        self.preview_end.setInterval(PREVIEW_FOR)
+        self.preview_end.timeout.connect(self.end_preview)
+        self.shown_look: dict = {}
 
-    def on(self) -> None:
-        self.rows, self.held = [], []
-        if not self.layered:
-            self.layered = make_layer(self, ANCHOR_LEFT, (32, 0, 0, 0))
-        _place(self, "top_left")
+    def show_with(self, over: dict | None = None) -> None:
+        """Size and place it by the settings (and any unsaved ones from the app), and show."""
+        self.look = quickmenu.tuning.load(quickmenu.tuning.CONFIG_PATH)
+        for key, value in (over or {}).items():
+            attr = "history_" + key
+            if hasattr(self.look, attr) and value is not None:
+                setattr(self.look, attr, value)
+        self.scale = quickmenu.tuning.MENU_SIZES.get(self.look.history_size, 1.0)
+        rows = max(4, min(30, int(self.look.history_rows)))
+        screen = QApplication.primaryScreen()
+        g = screen.availableGeometry() if screen else None
+        sh = g.height() if g else 1080
+        rows = min(rows, int((sh / self.scale - 120 - 76) // self.ROW))  # always fits
+        self.rows = self.rows[-rows:]
+        self.setFixedSize(round(self.WIDE * self.scale), round((76 + self.ROW * rows) * self.scale))
+        anchors, margins, point = menu_spot(self.look.history_position, self.look.history_x,
+                                            self.look.history_y,
+                                            (g.width(), sh) if g else (1920, 1080),
+                                            (self.width(), self.height()))
+        self.hide()
+        self.layered = make_layer(self, anchors, margins)
+        if not self.layered and g:
+            self.move(g.left() + point[0], g.top() + point[1])
         self.show()
         self.timer.start(33)
 
+    def on(self) -> None:
+        self.live = True
+        self.preview_end.stop()
+        self.rows, self.held = [], []
+        self.show_with()
+
     def off(self) -> None:
+        self.live = False
         self.timer.stop()
         self.hide()
+
+    def preview(self, over: dict) -> None:
+        """Show it with a few sample presses, as it will look, for a few seconds."""
+        if self.live:  # already on for real: just take the new look
+            self.show_with(over)
+            return
+        if over != self.shown_look or not self.isVisible():
+            now = time.monotonic()
+            self.rows = [{"keys": k, "t": now - 0.4 * (len(self.SAMPLE) - i), "gap": gap}
+                         for i, (k, gap) in enumerate(self.SAMPLE)]
+            self.held = ["RT"]
+            self.show_with(over)
+        self.shown_look = dict(over)
+        self.preview_end.start()
+
+    def end_preview(self) -> None:
+        if not self.live:
+            self.timer.stop()
+            self.hide()
 
     def add(self, new: list[str], held: list[str]) -> None:
         now = time.monotonic()
@@ -559,12 +612,18 @@ class History(QWidget):
             else:
                 gap = round((now - last["t"]) * 1000) if last and now - last["t"] < 3 else None
                 self.rows.append({"keys": list(new), "t": now, "gap": gap})
-                self.rows = self.rows[-self.ROWS:]
+                self.rows = self.rows[-self.max_rows():]
         self.update()
+
+    def max_rows(self) -> int:
+        return max(1, round((self.height() / self.scale - 76) / self.ROW))
+
+    def life(self) -> float:
+        return self.look.history_seconds if not self.preview_end.isActive() else 3600.0
 
     def tick(self) -> None:
         now = time.monotonic()
-        self.rows = [r for r in self.rows if now - r["t"] < self.LIFE + self.FADE]
+        self.rows = [r for r in self.rows if now - r["t"] < self.life() + self.FADE]
         self.update()
 
     def chips(self, p: QPainter, keys: list[str], x: float, y: float, alpha: float) -> None:
@@ -587,10 +646,13 @@ class History(QWidget):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.scale(self.scale, self.scale)
+        W, H = self.WIDE, self.height() / self.scale  # sizes at the normal scale
+        r = QRectF(0, 0, W, H).adjusted(1, 1, -1, -1)
         g = QLinearGradient(0, 0, 0, r.height())
-        g.setColorAt(0, QColor(26, 29, 38, 170))
-        g.setColorAt(1, QColor(16, 18, 24, 215))
+        solid = max(0.3, min(1.0, self.look.history_opacity))
+        g.setColorAt(0, QColor(26, 29, 38, round(200 * solid)))
+        g.setColorAt(1, QColor(16, 18, 24, round(255 * solid)))
         p.setPen(QPen(QColor(255, 255, 255, 28), 1))
         p.setBrush(g)
         p.drawRoundedRect(r, 14, 14)
@@ -599,31 +661,33 @@ class History(QWidget):
         f.setBold(True)
         p.setFont(f)
         p.setPen(FG)
-        p.drawText(QRectF(16, 10, 270, 24), Qt.AlignmentFlag.AlignVCenter, "Button history")
+        title = "Button history" + ("  (preview)" if not self.live else "")
+        p.drawText(QRectF(16, 10, W - 30, 24), Qt.AlignmentFlag.AlignVCenter, title)
         f.setBold(False)
         f.setPointSizeF(9)
         p.setFont(f)
         now = time.monotonic()
-        bottom = self.height() - 44
+        bottom = H - 44
+        life = self.life()
         for i, row in enumerate(reversed(self.rows)):
             y = bottom - (i + 1) * self.ROW
             if y < 40:
                 break
             age = now - row["t"]
-            alpha = 1.0 if age < self.LIFE else max(0.0, 1 - (age - self.LIFE) / self.FADE)
+            alpha = 1.0 if age < life else max(0.0, 1 - (age - life) / self.FADE)
             alpha *= 1.0 if i == 0 else 0.85
             self.chips(p, row["keys"], 16, y + 5, alpha)
-            if row["gap"] is not None:
+            if row["gap"] is not None and self.look.history_timing:
                 p.setPen(QColor(150, 156, 170, round(230 * alpha)))
-                p.drawText(QRectF(200, y + 5, 84, 24),
+                p.drawText(QRectF(W - 100, y + 5, 84, 24),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                            f"+{row['gap']} ms")
         p.setPen(QPen(QColor(255, 255, 255, 30), 1))
-        p.drawLine(16, self.height() - 40, self.width() - 16, self.height() - 40)
+        p.drawLine(16, H - 40, W - 16, H - 40)
         p.setPen(QColor(150, 156, 170))
-        p.drawText(QRectF(16, self.height() - 36, 60, 28), Qt.AlignmentFlag.AlignVCenter, "Held")
+        p.drawText(QRectF(16, H - 36, 60, 28), Qt.AlignmentFlag.AlignVCenter, "Held")
         if self.held:
-            self.chips(p, self.held[:6], 60, self.height() - 34, 1.0)
+            self.chips(p, self.held[:6], 60, H - 34, 1.0)
         p.end()
 
 
@@ -672,6 +736,8 @@ class Overlay:
             self.panel.open()
         elif m.get("menu") == "preview" and isinstance(m.get("look"), dict):
             self.panel.preview(m["look"])
+        elif m.get("history") == "preview" and isinstance(m.get("look"), dict):
+            self.history.preview(m["look"])
         elif m.get("menu") == "close":
             self.panel.close_menu()
         elif m.get("menu") == "nav":

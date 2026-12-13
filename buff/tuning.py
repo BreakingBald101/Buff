@@ -103,7 +103,9 @@ MENU_PAGES = ("main", "sound", "sticks", "controller")
 # Overlay page: saving a page of settings keeps them as they are on disk
 GLOBAL_FIELDS = ("menu_button", "history_button", "popups", "menu_light", "menu_position",
                  "menu_x", "menu_y", "menu_size", "menu_opacity", "menu_accent", "menu_close",
-                 "menu_hidden", "menu_order")
+                 "menu_hidden", "menu_order", "history_rows", "history_seconds",
+                 "history_position", "history_x", "history_y", "history_size",
+                 "history_opacity", "history_right_stick", "history_timing")
 MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
 
 DEFAULT_TEXT = """\
@@ -184,6 +186,15 @@ order_main = []      # the rows of each page in your order ([] = Buff's order)
 order_sound = []
 order_sticks = []
 order_controller = []
+history_rows = 12    # button history: how many rows it keeps (4-30)
+history_seconds = 6  # how long each row stays before fading (2-60)
+history_position = "left" # where it shows (the same choices as position)
+history_x = 0.0      # for "custom"
+history_y = 0.5
+history_size = "normal"
+history_opacity = 0.8
+history_right_stick = false # show the right stick's direction too
+history_timing = true # show the time between presses
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -329,6 +340,15 @@ class Config:
     menu_close: int = 30
     menu_hidden: list = field(default_factory=list)
     menu_order: dict = field(default_factory=dict)
+    history_rows: int = 12
+    history_seconds: float = 6.0
+    history_position: str = "left"
+    history_x: float = 0.0
+    history_y: float = 0.5
+    history_size: str = "normal"
+    history_opacity: float = 0.8
+    history_right_stick: bool = False
+    history_timing: bool = True
     volume: int = -1
     mic_level: int = -1
     switch_audio: bool = False
@@ -468,6 +488,18 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.menu_hidden = names(qm.get("hidden"))
     c.menu_order = {page: names(qm.get("order_" + page)) for page in MENU_PAGES
                     if names(qm.get("order_" + page))}
+    c.history_rows = int(_num(qm, "history_rows", 12, 4, 30, c.problems))
+    c.history_seconds = _num(qm, "history_seconds", 6, 2, 60, c.problems)
+    if qm.get("history_position") in MENU_POSITIONS:
+        c.history_position = qm["history_position"]
+    c.history_x = _num(qm, "history_x", 0.0, 0.0, 1.0, c.problems)
+    c.history_y = _num(qm, "history_y", 0.5, 0.0, 1.0, c.problems)
+    if qm.get("history_size") in MENU_SIZES:
+        c.history_size = qm["history_size"]
+    c.history_opacity = _num(qm, "history_opacity", 0.8, 0.3, 1.0, c.problems)
+    for key in ("history_right_stick", "history_timing"):
+        v = qm.get(key, key == "history_timing")
+        setattr(c, key, v if isinstance(v, bool) else key == "history_timing")
     au = raw.get("audio", {})
     v = au.get("voice", "off")
     if v in VOICES:
@@ -783,6 +815,15 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[quick_menu]", "hidden", _list(c.menu_hidden))
     for page in MENU_PAGES:
         text = _swap(text, "[quick_menu]", "order_" + page, _list(c.menu_order.get(page, [])))
+    text = _swap(text, "[quick_menu]", "history_rows", str(c.history_rows))
+    text = _swap(text, "[quick_menu]", "history_seconds", f"{c.history_seconds:g}")
+    text = _swap(text, "[quick_menu]", "history_position", f'"{c.history_position}"')
+    text = _swap(text, "[quick_menu]", "history_x", f"{c.history_x:.4g}")
+    text = _swap(text, "[quick_menu]", "history_y", f"{c.history_y:.4g}")
+    text = _swap(text, "[quick_menu]", "history_size", f'"{c.history_size}"')
+    text = _swap(text, "[quick_menu]", "history_opacity", f"{c.history_opacity:g}")
+    for key in ("history_right_stick", "history_timing"):
+        text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
     text = _swap(text, "[audio]", "voice", f'"{c.voice}"')
     text = _swap(text, "[audio]", "voice_pitch", f"{c.voice_pitch:g}")
     text = _swap(text, "[audio]", "volume", str(c.volume))

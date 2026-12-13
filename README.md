@@ -65,7 +65,7 @@ the **rumble motors work** in games.
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer and a soundboard; push to talk; use the headset and its mic as the computer's default while the
   controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
-- **Button history** over the game (for practising combos), **the light as a signal** (mic muted, push to talk, recording)
+- **Button History Overlay** (for practising combos: choose how many rows, how long they stay, where it sits or drag it, size, see-through, timing and the right stick, with a live preview), **the light as a signal** (mic muted, push to talk, recording)
 - **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): pick a button, such as G1, and pressing it in a game
   opens a menu over the game without minimizing it: the settings in use, volume, mic,
   starter setups, and sections for sound, sticks and triggers (presets, sliders and

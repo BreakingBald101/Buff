@@ -572,7 +572,7 @@ class Session:
     def show_history(self, st: report.State) -> None:
         if not getattr(self, "history_on", False):
             return
-        now = input_labels(st)
+        now = input_labels(st, _global("history_rstick"))
         fresh = now - self.history_prev
         if fresh or now != self.history_prev:
             quickmenu.send({"history": "input", "new": ordered(fresh), "held": ordered(now)})
@@ -860,7 +860,7 @@ class Session:
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
 
 _MENU = {"checked": 0.0, "stamp": None, "button": "none", "popups": True, "light": True,
-         "history": "none", "close_after": quickmenu.IDLE_CLOSE}
+         "history": "none", "close_after": quickmenu.IDLE_CLOSE, "history_rstick": False}
 
 
 def _global(key: str):
@@ -874,7 +874,8 @@ def _global(key: str):
             _MENU["stamp"] = stamp
             c = tuning.load(tuning.CONFIG_PATH)
             _MENU.update(button=c.menu_button, popups=c.popups, light=c.menu_light,
-                         history=c.history_button, close_after=c.menu_close)
+                         history=c.history_button, close_after=c.menu_close,
+                         history_rstick=c.history_right_stick)
     return _MENU[key]
 
 
@@ -887,7 +888,8 @@ RECORDABLE = {"A", "B", "X", "Y", "LB", "RB", "MENU", "LS", "RS", "DUP", "DDOWN"
               "DRIGHT"}
 
 
-HISTORY_ORDER = ["L↑", "L↗", "L→", "L↘", "L↓", "L↙", "L←", "L↖", "↑", "↓", "←", "→",
+HISTORY_ORDER = ["L↑", "L↗", "L→", "L↘", "L↓", "L↙", "L←", "L↖",
+                 "R↑", "R↗", "R→", "R↘", "R↓", "R↙", "R←", "R↖", "↑", "↓", "←", "→",
                  "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "View", "Menu",
                  "P1", "P2", "P3", "P4", "S1", "S2", "G1", "G2", "G3", "G4", "G5"]
 HISTORY_NAMES = {"DUP": "↑", "DDOWN": "↓", "DLEFT": "←", "DRIGHT": "→", "VIEW": "View",
@@ -897,21 +899,31 @@ STICK_ARROWS = {(0, -1): "L↑", (1, -1): "L↗", (1, 0): "L→", (1, 1): "L↘"
                 (-1, 1): "L↙", (-1, 0): "L←", (-1, -1): "L↖"}
 
 
-def input_labels(st: report.State) -> frozenset[str]:
+def stick_arrow(x: int, y: int) -> str | None:
+    """A stick's direction, 8 ways, once pushed past 60%; None nearer the middle."""
+    fx, fy = x / 32768, y / 32768
+    if fx * fx + fy * fy <= 0.36:
+        return None
+    import math
+    step = round(math.atan2(fy, fx) / (math.pi / 4)) % 8  # 0 = right, then clockwise (y is down)
+    return STICK_ARROWS[[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1),
+                         (1, -1)][step]]
+
+
+def input_labels(st: report.State, right_stick: bool = False) -> frozenset[str]:
     """What the player is pressing, as short names: buttons, triggers pulled past half way,
-    and the left stick's direction (8 ways, past 60%)."""
+    and the left stick's direction (8 ways, past 60%); the right stick's too if asked."""
     out = {HISTORY_NAMES.get(b, b) for b in st.pressed if b != "PROFILE"}
     if st.lt > 512:
         out.add("LT")
     if st.rt > 512:
         out.add("RT")
-    x, y = st.lx / 32768, st.ly / 32768
-    if x * x + y * y > 0.36:
-        import math
-        a = math.atan2(y, x)
-        step = round(a / (math.pi / 4)) % 8  # 0 = right, then clockwise (y is down)
-        dx, dy = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)][step]
-        out.add(STICK_ARROWS[(dx, dy)])
+    left = stick_arrow(st.lx, st.ly)
+    if left:
+        out.add(left)
+    right = stick_arrow(st.rx, st.ry) if right_stick else None
+    if right:
+        out.add("R" + right[1:])
     return frozenset(o for o in out if o in HISTORY_ORDER)
 
 

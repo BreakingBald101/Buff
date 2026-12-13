@@ -630,30 +630,6 @@ def quick_menu_box() -> QGroupBox:
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
 
-    history = QComboBox()
-    for b in tuning.MENU_BUTTONS:
-        history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
-    history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
-
-    def history_picked(_i: int) -> None:
-        c = tuning.load(tuning.CONFIG_PATH)
-        c.history_button = history.currentData()
-        if c.history_button == c.menu_button and c.history_button != "none":
-            note.setText("That button already opens the Quick Menu Overlay.")
-            history.setCurrentIndex(max(0, history.findData("none")))
-            return
-        try:
-            tuning.save(c, tuning.CONFIG_PATH)
-            note.setText("Saved.")
-        except OSError as e:
-            note.setText(f"Couldn't save it: {e}")
-    history.currentIndexChanged.connect(history_picked)
-    f.addRow(explain("Button history", "Press this button to show, over the game, the buttons "
-                     "you press: newest at the bottom, older ones rising and fading, with the "
-                     "time between presses and what's held now. Good for practising combos. "
-                     "Press it again to hide. (G5 also switches the controller's eco mode; "
-                     "Buff switches that back off if you keep rumble on.)"), history)
-
     def switch(attr: str, label: str, hint: str) -> None:
         check = QCheckBox(label)
         check.setToolTip(tip_text(hint))
@@ -811,23 +787,33 @@ class PlaceMenu(QDialog):
     """A see-through full-screen window with a stand-in for the menu, to drag where you
     want it. Enter or Save keeps it; Esc cancels."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, kind: str = "menu") -> None:
         super().__init__(parent)
         from buff import overlay, quickmenu
-        self.setWindowTitle("Place the Quick Menu Overlay")
+        self.kind = kind
+        self.setWindowTitle("Place the overlay")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         c = tuning.load(tuning.CONFIG_PATH)
-        scale = tuning.MENU_SIZES.get(c.menu_size, 1.0)
-        rows = len(quickmenu.page_rows("main", c.menu_order, c.menu_hidden))
-        self.box_w = round(overlay.WIDTH * scale)
-        self.box_h = round((72 + overlay.ROW * rows + 70) * scale)
+        if kind == "history":
+            scale = tuning.MENU_SIZES.get(c.history_size, 1.0)
+            self.box_w = round(overlay.History.WIDE * scale)
+            self.box_h = round((76 + overlay.History.ROW * c.history_rows) * scale)
+            self.label = "Button History Overlay"
+            spot = (c.history_position, c.history_x, c.history_y)
+        else:
+            scale = tuning.MENU_SIZES.get(c.menu_size, 1.0)
+            rows = len(quickmenu.page_rows("main", c.menu_order, c.menu_hidden))
+            self.box_w = round(overlay.WIDTH * scale)
+            self.box_h = round((72 + overlay.ROW * rows + 70) * scale)
+            self.label = "Quick Menu Overlay"
+            spot = (c.menu_position, c.menu_x, c.menu_y)
         self.accent = QColor(c.menu_accent)
         screen = (parent.screen() if parent else None) or QApplication.primaryScreen()
         self.setGeometry(screen.geometry())
         self.room = screen.availableGeometry().translated(-screen.geometry().topLeft())
-        _, _, (px, py) = overlay.menu_spot(c.menu_position, c.menu_x, c.menu_y,
-                                           (self.room.width(), self.room.height()),
+        self.box_h = min(self.box_h, self.room.height())
+        _, _, (px, py) = overlay.menu_spot(*spot, (self.room.width(), self.room.height()),
                                            (self.box_w, self.box_h))
         self.pos_x, self.pos_y = px, py
         self.grab_at = None
@@ -905,7 +891,7 @@ class PlaceMenu(QDialog):
         p.setFont(f)
         p.drawText(QRectF(self.rect()).adjusted(0, 40, 0, 0),
                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                   "Drag the menu where you want it.\nArrow keys nudge it (Shift: faster). "
+                   "Drag it where you want it.\nArrow keys nudge it (Shift: faster). "
                    "Enter or Save keeps it, Esc cancels.")
         r = QRectF(self.box())
         p.setBrush(QColor(22, 24, 31, 235))
@@ -919,8 +905,149 @@ class PlaceMenu(QDialog):
         f.setPointSizeF(10.5)
         p.setFont(f)
         p.setPen(QColor(150, 158, 175))
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Quick Menu Overlay\n(drag me)")
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.label + "\n(drag me)")
         p.end()
+
+
+def history_box() -> QGroupBox:
+    """The button history overlay: its button and how it looks. Saved straight away."""
+    box = QGroupBox("Button History Overlay")
+    f = QFormLayout(box)
+    note = QLabel()
+    text = QLabel("Changes here save straight away and apply to every game. It shows the "
+                  "buttons you press over the game, newest at the bottom, with the time "
+                  "between presses: for practising combos.")
+    text.setWordWrap(True)
+    f.addRow(text)
+    history = QComboBox()
+    for b in tuning.MENU_BUTTONS:
+        history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+    history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
+
+    def history_picked(_i: int) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        c.history_button = history.currentData()
+        if c.history_button == c.menu_button and c.history_button != "none":
+            note.setText("That button already opens the Quick Menu Overlay.")
+            history.setCurrentIndex(max(0, history.findData("none")))
+            return
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+            note.setText("Saved.")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+    history.currentIndexChanged.connect(history_picked)
+    f.addRow(explain("Button", "Press this button to show, over the game, the buttons "
+                     "you press: newest at the bottom, older ones rising and fading, with the "
+                     "time between presses and what's held now. Good for practising combos. "
+                     "Press it again to hide. (G5 also switches the controller's eco mode; "
+                     "Buff switches that back off if you keep rumble on.)"), history)
+
+
+    LOOK = {"history_rows": "rows", "history_seconds": "seconds",
+            "history_position": "position", "history_x": "x", "history_y": "y",
+            "history_size": "size", "history_opacity": "opacity", "history_timing": "timing"}
+
+    def preview(**unsaved) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        look_now = {short: getattr(c, attr) for attr, short in LOOK.items()} | unsaved
+        from buff import quickmenu
+        if not quickmenu.send({"history": "preview", "look": look_now}):
+            note.setText("To see a preview, Buff's tray program needs to be running "
+                         "(Restart Buff starts it).")
+
+    def setting(attr: str, value) -> None:
+        c = tuning.load(tuning.CONFIG_PATH)
+        setattr(c, attr, value)
+        try:
+            tuning.save(c, tuning.CONFIG_PATH)
+            note.setText("Saved.")
+        except OSError as e:
+            note.setText(f"Couldn't save it: {e}")
+            return
+        if attr in LOOK:
+            preview()
+    look = tuning.load(tuning.CONFIG_PATH)
+
+    def choice(attr: str, label: str, hint: str, items: list) -> QComboBox:
+        combo = QComboBox()
+        for name, value in items:
+            combo.addItem(name, value)
+        at = combo.findData(getattr(look, attr))
+        if at < 0:
+            combo.addItem(f"Your own ({getattr(look, attr):g})" if isinstance(
+                getattr(look, attr), (int, float)) else "Your own", getattr(look, attr))
+            at = combo.count() - 1
+        combo.setCurrentIndex(at)
+        combo.currentIndexChanged.connect(lambda _i: setting(attr, combo.currentData()))
+        f.addRow(explain(label, hint), combo)
+        return combo
+    choice("history_rows", "How many rows", "How many presses it keeps on screen at once; "
+           "older ones drop off the top.",
+           [(str(n), n) for n in (4, 6, 8, 12, 16, 20, 25, 30)])
+    choice("history_seconds", "Each row stays", "How long a press stays before it fades "
+           "away. Longer is handy for checking a long combo afterwards.",
+           [("2 seconds", 2.0), ("4 seconds", 4.0), ("6 seconds", 6.0), ("10 seconds", 10.0),
+            ("20 seconds", 20.0), ("30 seconds", 30.0), ("1 minute", 60.0)])
+    where = choice("history_position", "Where it shows", "Where on the screen it sits, on "
+                   "the monitor with your game.",
+                   [("Top left", "top_left"), ("Top middle", "top"), ("Top right", "top_right"),
+                    ("Middle left", "left"), ("Centre", "center"), ("Middle right", "right"),
+                    ("Bottom left", "bottom_left"), ("Bottom middle", "bottom"),
+                    ("Bottom right", "bottom_right"), ("Your own spot", "custom")])
+
+    def drag_to_place() -> None:
+        d = PlaceMenu(box.window(), kind="history")
+        if d.exec() == QDialog.DialogCode.Accepted:
+            c = tuning.load(tuning.CONFIG_PATH)
+            c.history_position, c.history_x, c.history_y = "custom", d.x_frac, d.y_frac
+            try:
+                tuning.save(c, tuning.CONFIG_PATH)
+                note.setText("Saved.")
+            except OSError as e:
+                note.setText(f"Couldn't save it: {e}")
+                return
+            where.blockSignals(True)
+            where.setCurrentIndex(where.findData("custom"))
+            where.blockSignals(False)
+            preview()
+    place = QPushButton("Drag to place…")
+    place.clicked.connect(drag_to_place)
+    f.addRow("", place)
+    choice("history_size", "Size", "Bigger is easier to read from the couch.",
+           [("Small", "small"), ("Normal", "normal"), ("Large", "large")])
+    solid = QSlider(Qt.Orientation.Horizontal)
+    solid.setRange(30, 100)
+    solid.setValue(round(look.history_opacity * 100))
+    solid.sliderReleased.connect(lambda: setting("history_opacity", solid.value() / 100))
+    live = QTimer(solid)
+    live.setSingleShot(True)
+    live.setInterval(120)
+    live.timeout.connect(lambda: preview(opacity=solid.value() / 100))
+    solid.valueChanged.connect(lambda _v: live.isActive() or live.start())
+    ends = QHBoxLayout()
+    ends.addWidget(theme.muted(QLabel("See-through")))
+    ends.addWidget(solid, 1)
+    ends.addWidget(theme.muted(QLabel("Solid")))
+    f.addRow(explain("Background", "How much of the game shows through it."), ends)
+    for attr, label, hint in (
+            ("history_timing", "Show the time between presses",
+             "The milliseconds since the press before, beside each row (under 3 seconds)."),
+            ("history_right_stick", "Show the right stick's direction too",
+             "Like the left stick: 8 directions, once pushed past 60%. Off by default, "
+             "since aiming would fill the list.")):
+        check = QCheckBox(label)
+        check.setToolTip(tip_text(hint))
+        check.setChecked(getattr(look, attr))
+        check.toggled.connect(lambda on, a=attr: setting(a, on))
+        f.addRow(check)
+    show = QPushButton("Show it now")
+    show.setToolTip("Shows it on screen for a few seconds with some sample presses. It also "
+                    "shows by itself while you change how it looks.")
+    show.clicked.connect(lambda: preview())
+    f.addRow("", show)
+    f.addRow(note)
+    return box
 
 
 def colour_swatch(hexa: str) -> QIcon:
@@ -1795,6 +1922,7 @@ class SettingsPage(QWidget):
             ]),
             ("Overlay", [
                 ("Quick Menu Overlay", [quick_menu_box()]),
+                ("Button History Overlay", [history_box()]),
             ]),
         ]
         self.nav = QListWidget()

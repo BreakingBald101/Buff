@@ -248,3 +248,19 @@ def test_menu_spots():
     for where in tuning.MENU_POSITIONS:  # always fully on screen
         _, _, (x, y) = o.menu_spot(where, 1.0, 1.0, screen, size)
         assert 0 <= x <= 1920 - 460 and 0 <= y <= 1080 - 500
+
+
+def test_history_settings_and_right_stick(tmp_path):
+    path = tmp_path / "c.toml"
+    c = tuning.Config(history_rows=20, history_seconds=30.0, history_position="custom",
+                      history_x=0.1, history_y=0.9, history_size="small",
+                      history_opacity=0.5, history_right_stick=True, history_timing=False)
+    tuning.save(c, path)
+    back = tuning.load(path)
+    assert (back.history_rows, back.history_seconds, back.history_position, back.history_x,
+            back.history_y, back.history_size, back.history_opacity, back.history_right_stick,
+            back.history_timing) == (20, 30.0, "custom", 0.1, 0.9, "small", 0.5, True, False)
+    assert back.problems == []
+    st = driver.report.State(lx=0, ly=-30000, rx=30000, ry=0)
+    assert driver.input_labels(st) == {"L↑"}  # the right stick only when asked
+    assert driver.input_labels(st, right_stick=True) == {"L↑", "R→"}
