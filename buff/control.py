@@ -24,7 +24,7 @@ import time
 SET, GET, KEEPALIVE = 0x01, 0x02, 0x12
 OPEN, WRITE = 0x0D, 0x06
 LEDS = 9  # the controller's lights, written as 9 reds, then 9 greens, then 9 blues
-LED_ORDER = list(range(LEDS))  # the lights from left to right
+# All the lights show one colour: the controller only uses the first slot of each.
 PROP_MODE, PROP_ECO = 0x03, 0x0B
 PROP_FIRMWARE = 0x13
 PROP_SLEEP_ON, PROP_SLEEP_MS = 0x0D, 0x0E  # the controller's own sleep timer

@@ -138,7 +138,7 @@ colour = "#4fc3f7"   # for mode = "colour"
 brightness = 1.0     # 0-1
 dim_idle = 0         # minutes without input before the light dims to a glow (0 = never)
 dim_low_battery = true  # dim the light when the battery is low (20% or less, not charging)
-indicators = true    # single lights show mic muted (red) or talking (green), and recording a macro
+indicators = true    # the light flashes red while the mic is muted, glows green while push to talk is held, blinks red while recording a macro
 
 [audio]
 # The headset plugged into the controller.
@@ -636,22 +636,22 @@ DIM = 0.15  # how bright a dimmed light is, as a share of its set brightness
 INDICATOR_COLOURS = {"muted": (255, 0, 0), "talking": (0, 255, 60), "recording": (255, 0, 0)}
 
 
-def light_frame(base: tuple[int, int, int] | None, flags: set[str], blink: bool,
-                order: list[int]) -> list[tuple[int, int, int]] | None:
-    """All the lights: the base colour, with indicators on single lights (order: the
-    lights from left to right). None = no indicators and no base (the controller's own)."""
+def light_frame(base: tuple[int, int, int] | None, flags: set[str], now: float,
+                leds: int = 9) -> list[tuple[int, int, int]] | None:
+    """All the lights. The controller shows one colour on all of them (only the first
+    slot counts), so signals take over the whole light: green while push to talk is held,
+    blinking red while recording a macro, and a short red flash every 3 seconds while the
+    mic is muted. None = no signals and no base (the controller's own lighting)."""
     if not flags and base is None:
         return None
-    frame = [base or (0, 0, 0)] * len(order)
-    frame = list(frame)
-    right, left = order[-1], order[0]
-    if "talking" in flags:
-        frame[right] = INDICATOR_COLOURS["talking"]
-    elif "muted" in flags:
-        frame[right] = INDICATOR_COLOURS["muted"]
+    colour = base or (0, 0, 0)
     if "recording" in flags:
-        frame[left] = INDICATOR_COLOURS["recording"] if blink else (0, 0, 0)
-    return frame
+        colour = INDICATOR_COLOURS["recording"] if int(now * 2) % 2 == 0 else (0, 0, 0)
+    elif "talking" in flags:
+        colour = INDICATOR_COLOURS["talking"]
+    elif "muted" in flags and now % 3 < 0.4:
+        colour = INDICATOR_COLOURS["muted"]
+    return [colour] * leds
 
 
 def light_rgb(c: Config, player: int = 1, dim: bool = False,

@@ -839,12 +839,13 @@ def test_soundboard_targets(tmp_path, monkeypatch):
 
 
 def test_indicator_frames():
-    order = list(range(9))
-    assert tuning.light_frame(None, set(), True, order) is None  # the controller's own
-    f = tuning.light_frame((10, 10, 10), {"muted"}, True, order)
-    assert f[8] == (255, 0, 0) and f[0] == (10, 10, 10)
-    f = tuning.light_frame(None, {"talking", "muted", "recording"}, False, order)
-    assert f[8] == (0, 255, 60) and f[0] == (0, 0, 0) and f[4] == (0, 0, 0)
+    assert tuning.light_frame(None, set(), 0.0) is None  # the controller's own
+    base = (10, 10, 10)
+    assert tuning.light_frame(base, {"muted"}, 3.1) == [(255, 0, 0)] * 9  # the flash
+    assert tuning.light_frame(base, {"muted"}, 4.5) == [base] * 9  # between flashes
+    assert tuning.light_frame(base, {"talking", "muted"}, 4.5) == [(0, 255, 60)] * 9
+    assert tuning.light_frame(base, {"recording", "talking"}, 1.2) == [(255, 0, 0)] * 9
+    assert tuning.light_frame(base, {"recording"}, 1.7) == [(0, 0, 0)] * 9
 
 
 def test_history_labels():

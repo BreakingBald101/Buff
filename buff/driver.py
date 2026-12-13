@@ -326,8 +326,7 @@ class Session:
         if getattr(self, "menu_open", False) and _global("light"):
             want = MENU_LIGHT  # inputs are going to the menu, not the game
         flags = self.indicator_flags() if self.cfg.indicators and not self.resting else set()
-        frame = tuple(tuning.light_frame(want, flags, int(time.monotonic() * 2) % 2 == 0,
-                                         control.LED_ORDER) or ()) or None
+        frame = tuple(tuning.light_frame(want, flags, time.monotonic(), control.LEDS) or ()) or None
         if not self.commands:
             return
         try:

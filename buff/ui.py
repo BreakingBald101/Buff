@@ -2032,11 +2032,11 @@ class SettingsPage(QWidget):
         self.dim_low = QCheckBox("Dim when the battery is low (20% or less, not charging)")
         f.addRow("Dim when idle", self.dim_idle)
         f.addRow(self.dim_low)
-        self.indicators = QCheckBox("Use single lights as signals")
+        self.indicators = QCheckBox("Use the light as a signal")
         self.indicators.setToolTip(tip_text(
-            "The rightmost light turns red while your mic is muted, and green while you hold "
-            "push to talk; the leftmost blinks red while you record a macro. Works with any "
-            "light setting."))
+            "The light flashes red every few seconds while your mic is muted, glows green "
+            "while you hold push to talk, and blinks red while you record a macro. Works "
+            "with any light setting."))
         f.addRow(self.indicators)
         note = QLabel("Buff's colours put the controller in software mode while it's in use; "
                       "after 10 idle minutes it gets its own lighting back so it can sleep.")
