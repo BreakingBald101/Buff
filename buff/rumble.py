@@ -45,6 +45,8 @@ class Mixer:
         self.effects: dict[int, Effect] = {}
         self.playing: dict[int, float | None] = {}  # effect id -> end time (None = no end)
         self.gain = 1.0
+        self.heavy_gain = 1.0  # each motor on top of gain
+        self.light_gain = 1.0
         self.min_ms = 0  # stretch effects shorter than this
         self.last_length = 0  # length of the most recently started effect, for the log
 
@@ -83,8 +85,8 @@ class Mixer:
                 del self.playing[eid]
         heavy = max((self.effects[e].strong for e in self.playing if e in self.effects), default=0)
         light = max((self.effects[e].weak for e in self.playing if e in self.effects), default=0)
-        return (min(255, round(heavy / 65535 * 255 * self.gain)),
-                min(255, round(light / 65535 * 255 * self.gain)))
+        return (min(255, round(heavy / 65535 * 255 * self.gain * self.heavy_gain)),
+                min(255, round(light / 65535 * 255 * self.gain * self.light_gain)))
 
 
 REFRESH = 0.1  # seconds between repeats while the motors should keep running

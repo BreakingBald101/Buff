@@ -62,3 +62,52 @@ def test_speeds_save_and_load(tmp_path):
     c = tuning.load(p)
     assert (c.x_speed, c.y_speed, c.r_x_speed, c.r_y_speed) == (1.5, 0.75, 1.0, 0.5)
     assert not c.problems
+
+
+def test_anti_deadzone_skips_the_games_own_dead_zone():
+    c = tuning.Config(anti=0.2)
+    x, _ = tuning.stick(3000, 0, c)        # a small push...
+    assert x > 0.2 * 32767 * 0.99          # ...comes out past 20%
+    assert tuning.stick(800, 0, c) == (0, 0)  # resting wobble is never boosted into drift
+    assert tuning.stick(32767, 0, c)[0] == 32767
+    r = tuning.Config(right_same=False, r_anti=0.3)
+    assert tuning.stick(3000, 0, r)[0] == 3000      # left stick untouched
+    assert tuning.stick(3000, 0, r, right=True)[0] > 0.3 * 32767 * 0.99
+
+
+def test_tap_and_hold():
+    c = tuning.Config(buttons={"PADDLE_L1": "X"}, hold={"PADDLE_L1": "Y"})
+    th = tuning.TapHold()
+    press = {"PADDLE_L1"}
+    # a quick tap: nothing while down, then the normal action briefly on release
+    assert tuning.outputs(th.apply(press, c, 0.0)[0], c) == set()
+    eff, held = th.apply(set(), c, 0.1)
+    assert tuning.outputs(eff, c) == {"X"} and held == set()
+    eff, held = th.apply(set(), c, 0.3)
+    assert tuning.outputs(eff, c) == set() and not th.busy
+    # a hold: the hold action from a quarter second, for as long as it's held
+    assert th.apply(press, c, 1.0)[1] == set()
+    eff, held = th.apply(press, c, 1.3)
+    assert held == {"Y"} and tuning.outputs(eff, c) == set()
+    eff, held = th.apply(set(), c, 2.0)
+    assert held == set() and tuning.outputs(eff, c) == set()  # no tap after a hold
+
+
+def test_new_settings_save_and_load(tmp_path):
+    p = tmp_path / "config.toml"
+    tuning.save(tuning.Config(anti=0.15, right_same=False, r_anti=0.25, rumble_heavy=0.5,
+                              rumble_light=1.5, kbm=True, look_speed=2.0,
+                              hold={"PADDLE_R2": "key:G", "G1": "macro:2"},
+                              buttons={"PADDLE_R2": "RB"}), p)
+    c = tuning.load(p)
+    assert (c.anti, c.r_anti, c.rumble_heavy, c.rumble_light) == (0.15, 0.25, 0.5, 1.5)
+    assert c.kbm and c.look_speed == 2.0
+    assert c.hold == {"PADDLE_R2": "key:G", "G1": "macro:2"} and c.buttons["PADDLE_R2"] == "RB"
+    assert not c.problems
+
+
+def test_each_section_is_named_first_by_its_own_heading():
+    # Saving finds a section by its first mention, so a comment mustn't name it earlier.
+    text = tuning.DEFAULT_TEXT
+    for section in ("[buttons]", "[hold]", "[sticks]", "[right_stick]", "[rumble]", "[keyboard_mode]"):
+        assert text.index(section) == text.index("\n" + section + "\n") + 1, section

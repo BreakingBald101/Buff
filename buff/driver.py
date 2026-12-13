@@ -37,6 +37,11 @@ MAX_PLAYERS = 4
 GONE_GRACE = 5.0  # seconds a vanished player 2-4 keeps its pad, in case it's straight back
 
 
+
+def tune_mixer(m: Mixer, cfg: tuning.Config) -> None:
+    m.gain, m.min_ms = cfg.rumble, cfg.min_ms
+    m.heavy_gain, m.light_gain = cfg.rumble_heavy, cfg.rumble_light
+
 def effects_path(player: int) -> str:
     return EFFECTS_PATH if player == 1 else os.path.join(RUNTIME, f"buff-effects-{player}.json")
 
@@ -218,6 +223,8 @@ class Session:
         self.shift_down: set[str] = set()
         self.macros_down: set[str] = set()
         self.player = extras.MacroPlayer()
+        self.taphold = tuning.TapHold()
+        self.kbm_on = False
         self.mouse = mouse
         self.desktop: extras.Desktop | None = None
         self.latched: set[str] = set()
@@ -356,7 +363,8 @@ class Session:
             if self.kbd:
                 self.kbd.show(keys)
             return
-        outs = tuning.outputs(st.pressed, cfg)
+        pressed, held = self.tap_hold().apply(st.pressed, cfg, now)
+        outs = tuning.outputs(pressed, cfg) | held
         held_macros = {o for o in outs if o.startswith("macro:")}
         for m in held_macros - self.macros_down:  # a fresh press plays it from the start
             steps = extras.macro_steps(cfg, m)
@@ -376,12 +384,22 @@ class Session:
             if "RT" in cfg.turbo:
                 rt = 0.0
         lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
+        keys = {c for c in map(tuning.key_code, outs) if c is not None}
+        if cfg.kbm and getattr(self, "mouse", None):
+            self.kbm_on = True
+            keys |= extras.keyboard_mode(self.mouse, lx, ly, rx, ry, lt, rt, cfg.look_speed, now)
+            lx = ly = rx = ry = 0
+            lt = rt = 0.0
+        elif getattr(self, "kbm_on", False):
+            self.kbm_on = False
+            if self.mouse:
+                self.mouse.release()
         self.pad.show(lx, ly, rx, ry, lt, rt, outs)
         if CAPTURE.active:
             CAPTURE.changed("out", self.player_no, pressed=sorted(outs),
                             sticks=[lx, ly, rx, ry], triggers=[round(lt, 3), round(rt, 3)])
         if self.kbd:
-            self.kbd.show({c for c in map(tuning.key_code, outs) if c is not None})
+            self.kbd.show(keys)
 
     def latch(self, outs: set[str], lt: float, rt: float) -> tuple[set[str], float, float]:
         """Toggle buttons: each fresh press flips them on or off."""
@@ -397,6 +415,11 @@ class Session:
             rt = 1.0 if "RT" in self.latched else 0.0
         return outs, lt, rt
 
+    def tap_hold(self) -> tuning.TapHold:
+        if "taphold" not in self.__dict__:  # (test sessions skip __init__)
+            self.taphold = tuning.TapHold()
+        return self.taphold
+
     def busy(self) -> bool:
         """Whether render() must keep running though nothing new arrived."""
         st = self.state
@@ -404,8 +427,11 @@ class Session:
             return False
         if self.desktop:
             return self.desktop.busy(st.lx, st.ly, st.ry)
-        if self.player.busy:
+        if self.player.busy or self.tap_hold().busy:
             return True
+        if getattr(self.cfg, "kbm", False) and any(abs(v) / 32768 >= extras.STICK_DEADZONE
+                                for v in (st.lx, st.ly, st.rx, st.ry)):
+            return True  # the view keeps turning while a stick is held over
         if self.cfg.turbo:
             outs = tuning.outputs(st.pressed, self.cfg)
             held = (outs & set(self.cfg.turbo)
@@ -527,7 +553,7 @@ def main() -> int:
     stamp = config_stamp(path)
     next_game = 0.0
     for sl in slots.values():
-        sl.mixer.gain, sl.mixer.min_ms = cfg.rumble, cfg.min_ms
+        tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_check = 0.0
     waiting_said = False
@@ -572,7 +598,7 @@ def main() -> int:
                     stamp = config_stamp(path)
                     cfg = load_config(path)
                     for sl in slots.values():
-                        sl.mixer.gain, sl.mixer.min_ms = cfg.rumble, cfg.min_ms
+                        tune_mixer(sl.mixer, cfg)
                     for se in sessions():
                         se.cfg = cfg
                         se.check_eco()
@@ -606,7 +632,7 @@ def main() -> int:
                     n = free[0]
                     if n not in slots:
                         m = Mixer()
-                        m.gain, m.min_ms = cfg.rumble, cfg.min_ms
+                        tune_mixer(m, cfg)
                         slots[n] = Slot(n, make_pad(n, m, {}, held), m)
                     sl = slots[n]
                     try:

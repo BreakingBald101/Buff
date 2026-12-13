@@ -136,5 +136,51 @@ class Desktop:
         return {code for name, code in DESKTOP_KEYS.items() if name in pressed}
 
 
+LOOK_PIXELS_PER_SECOND = 1600  # keyboard mode's view turning at full tilt, before look_speed
+WASD_AT = 0.45                 # how far a stick goes before W, A, S or D is pressed
+
+
+def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float, rt: float,
+                  speed: float, now: float) -> set[int]:
+    """Keyboard-and-mouse mode: the right stick looks around with the mouse, RT and LT
+    click; returns the W A S D keys the left stick holds."""
+    dt = 0.0 if m.last is None else min(0.1, now - m.last)
+    m.last = now
+    moves = (_shape(rx / 32768) * LOOK_PIXELS_PER_SECOND * speed * dt,
+             _shape(ry / 32768) * LOOK_PIXELS_PER_SECOND * speed * dt)
+    changed = False
+    for i, (code, amount) in enumerate(zip((E.REL_X, E.REL_Y), moves)):
+        m.carry[i] += amount
+        whole = int(m.carry[i])
+        if whole:
+            m.carry[i] -= whole
+            m.ui.write(E.EV_REL, code, whole)
+            changed = True
+    if not any(moves):
+        m.carry = [0.0, 0.0, 0.0, 0.0]
+    want = set()
+    if rt > 0.5:
+        want.add(E.BTN_LEFT)
+    if lt > 0.5:
+        want.add(E.BTN_RIGHT)
+    for code in want ^ m.down:
+        m.ui.write(E.EV_KEY, code, int(code in want))
+        changed = True
+    m.down = want
+    if changed:
+        m.ui.syn()
+    keys = set()
+    x, y = lx / 32768, ly / 32768
+    if y < -WASD_AT:
+        keys.add(E.KEY_W)
+    elif y > WASD_AT:
+        keys.add(E.KEY_S)
+    if x < -WASD_AT:
+        keys.add(E.KEY_A)
+    elif x > WASD_AT:
+        keys.add(E.KEY_D)
+    return keys
+
+
 def macro_steps(c: tuning.Config, target: str) -> list[tuple[frozenset[str], int]]:
     return tuning.parse_macro(c.macros.get(target.split(":", 1)[1], "")) or []

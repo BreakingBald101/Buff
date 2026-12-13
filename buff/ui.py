@@ -414,7 +414,7 @@ def explain(name: str, hint: str) -> QLabel:
     """A setting's name in bold with a plain sentence under it."""
     label = QLabel()
     label.setWordWrap(True)
-    label.setMaximumWidth(360)
+    label.setFixedWidth(round(320 * T.scale))  # a fixed width lets the form size wrapped text right
     label.setProperty("hint", hint)
     set_explained(label, name)
     return label
@@ -433,9 +433,30 @@ HINTS = {
              "Quicker makes small pushes react more.",
     "x_speed": "How fast left and right goes (on the aiming stick, how fast you turn). Under "
                "100% is slower; over 100% reaches top speed with a smaller push.",
+    "anti": "Pushes past the game's own dead zone, so the slightest movement registers. "
+            "Start around 10-20%; too much makes small movements jumpy.",
     "y_speed": "How fast up and down goes. On the aiming stick, lower it if your aim keeps "
                "ending up in the sky or the floor.",
 }
+
+AIM_PRESETS = [
+    ("Default", {"same": True, "tip": "Everything back to how the controller is.",
+                 "done": "Both sticks are back to default. Press Save to keep it.",
+                 "values": {"deadzone": 0.0, "outer": 1.0, "curve": 1.0, "x_speed": 1.0,
+                            "y_speed": 1.0, "anti": 0.0}}),
+    ("Precise aiming", {"tip": "Right stick: finer small movements, a little slower up and down.",
+                        "done": "Right stick set for precise aiming. Press Save to keep it.",
+                        "values": {"deadzone": 0.05, "outer": 0.95, "curve": 1.6, "x_speed": 1.0,
+                                   "y_speed": 0.8, "anti": 0.1}}),
+    ("Fast turning", {"tip": "Right stick: quick response and faster turning left and right.",
+                      "done": "Right stick set for fast turning. Press Save to keep it.",
+                      "values": {"deadzone": 0.05, "outer": 0.9, "curve": 0.8, "x_speed": 1.3,
+                                 "y_speed": 1.0, "anti": 0.15}}),
+]
+
+KBM_KEYS = {"A": "key:SPACE", "B": "key:LEFTCTRL", "X": "key:R", "Y": "key:Q", "LB": "key:G",
+            "RB": "key:E", "LS": "key:LEFTSHIFT", "RS": "key:V", "MENU": "key:ESC",
+            "VIEW": "key:TAB", "DUP": "key:1", "DRIGHT": "key:2", "DDOWN": "key:3", "DLEFT": "key:4"}
 
 SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top speed in that "
              "direction; above 100% reaches full speed with a smaller push. Handy for slower "
@@ -450,6 +471,7 @@ class SettingsPage(QWidget):
         self.curve = Slider(0.3, 3.0, feel)
         self.x_speed = Slider(0.25, 2.0, pct)
         self.y_speed = Slider(0.25, 2.0, pct)
+        self.anti = Slider(0.0, 0.4, lambda v: "off" if v < 0.005 else pct(v))
         self.t_start = Slider(0.0, 0.9, pct)
         self.t_end = Slider(0.1, 1.0, pct)
         self.rumble = Slider(0.0, 5.0, lambda v: "off" if v == 0 else pct(v))
@@ -475,10 +497,20 @@ class SettingsPage(QWidget):
             w.setToolTip(tip)
         sticks = QGroupBox("Sticks")
         f = QFormLayout(sticks)
+        presets = QHBoxLayout()
+        presets.addWidget(QLabel("Quick aim settings:"))
+        for text, preset in AIM_PRESETS:
+            b = QPushButton(text)
+            b.setToolTip(preset["tip"])
+            b.clicked.connect(lambda _c=False, pr=preset: self.aim_preset(pr))
+            presets.addWidget(b)
+        presets.addStretch(1)
+        f.addRow(presets)
         names = {"deadzone": "Dead zone", "outer": "Full push at", "curve": "Aim feel",
-                 "x_speed": "Left/right speed", "y_speed": "Up/down speed"}
+                 "x_speed": "Left/right speed", "y_speed": "Up/down speed",
+                 "anti": "Skip the game's dead zone"}
         self.left_labels = []
-        for key in ("deadzone", "outer", "curve", "x_speed", "y_speed"):
+        for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti"):
             label = explain(names[key], HINTS[key])
             self.left_labels.append((label, names[key]))
             f.addRow(label, getattr(self, key))
@@ -488,18 +520,19 @@ class SettingsPage(QWidget):
         self.r_curve = Slider(0.3, 3.0, feel)
         self.r_x_speed = Slider(0.25, 2.0, pct)
         self.r_y_speed = Slider(0.25, 2.0, pct)
+        self.r_anti = Slider(0.0, 0.4, lambda v: "off" if v < 0.005 else pct(v))
         self.r_x_speed.setToolTip(SPEED_TIP.format("left and right"))
         self.r_y_speed.setToolTip(SPEED_TIP.format("up and down"))
         f.addRow(self.right_same)
         self.right_rows = [(explain("Right stick: " + names[key].lower(), HINTS[key]), getattr(self, "r_" + key))
-                           for key in ("deadzone", "outer", "curve", "x_speed", "y_speed")]
+                           for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")]
         for label, w in self.right_rows:
             f.addRow(label, w)
         self.sticks_form = f
 
         def same_changed(on: bool) -> None:
             for _, w in self.right_rows:
-                f.setRowVisible(w, not on)
+                self.sticks_form.setRowVisible(w, not on)
             for label, name in self.left_labels:
                 set_explained(label, name if on else "Left stick: " + name.lower())
         self.right_same.toggled.connect(same_changed)
@@ -518,16 +551,35 @@ class SettingsPage(QWidget):
                                      "weak; all the way down turns it off."), self.rumble)
         f.addRow(explain("Shortest rumble", "Stretches very quick rumbles, like gunshots, so "
                                             "they last long enough to feel."), self.min_ms)
+        self.heavy = Slider(0.0, 2.0, lambda v: "off" if v < 0.005 else pct(v))
+        self.light = Slider(0.0, 2.0, lambda v: "off" if v < 0.005 else pct(v))
+        f.addRow(explain("Heavy motor", "The big, slow motor: thuds, explosions, landings. "
+                                        "On top of the strength above."), self.heavy)
+        f.addRow(explain("Light motor", "The small, fast motor: buzzes, engines, gunfire. "
+                                        "On top of the strength above."), self.light)
         f.addRow(self.keep_eco_off)
 
         self.combos: dict[str, QComboBox] = {}
         buttons = QGroupBox("Extra buttons: what each one presses")
-        grid = QGridLayout(buttons)
+        col = QVBoxLayout(buttons)
+        col.addWidget(theme.muted(QLabel(
+            "A button can do two things: one when you tap it, and another when you hold it "
+            "for a quarter of a second. Leave <i>When held</i> on Nothing for a normal button.")))
+        grid = QGridLayout()
+        col.addLayout(grid)
+        self.hold_combos: dict[str, QComboBox] = {}
+        for c_, head in enumerate(("", "When pressed", "When held", "", "When pressed", "When held")):
+            if head:
+                grid.addWidget(theme.muted(QLabel(head)), 0, c_)
         for i, name in enumerate(tuning.EXTRA_BUTTONS):
             combo = self.target_combo(EXTRA_NAMES[name])
+            hold = self.target_combo(EXTRA_NAMES[name] + " (held)")
             self.combos[name] = combo
-            grid.addWidget(QLabel(EXTRA_NAMES[name]), i // 2, (i % 2) * 2)
-            grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
+            self.hold_combos[name] = hold
+            row, base = 1 + i // 2, (i % 2) * 3
+            grid.addWidget(QLabel(EXTRA_NAMES[name]), row, base)
+            grid.addWidget(combo, row, base + 1)
+            grid.addWidget(hold, row, base + 2)
         main_box = self.main_buttons_box()
         shift_box = self.shift_box()
         sniper_box = self.sniper_box()
@@ -594,6 +646,7 @@ class SettingsPage(QWidget):
             ("Rumble", [rum]),
             ("Lights", [self.lights_box()]),
             ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
+            ("Keyboard and mouse games", [self.kbm_box()]),
             ("Desktop mode", [self.desktop_box()]),
         ]
         self.nav = QListWidget()
@@ -742,6 +795,46 @@ class SettingsPage(QWidget):
             label.setProperty("role", "muted" if text == "Not set" else "")
             label.style().unpolish(label)
             label.style().polish(label)
+
+    def kbm_box(self) -> QGroupBox:
+        box = QGroupBox("Keyboard and mouse mode: for games without controller support")
+        f = QFormLayout(box)
+        note = QLabel(
+            "Some games only work with a keyboard and mouse. With this on, the <b>left stick</b> "
+            "presses W A S D to walk, the <b>right stick</b> moves the mouse to look around, "
+            "<b>RT</b> clicks and <b>LT</b> right-clicks. Games get no controller sticks or "
+            "triggers while it's on.<br>Best used in a game's own profile, so other games keep "
+            "the normal controller.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self.kbm = QCheckBox("Turn on keyboard and mouse mode")
+        f.addRow(self.kbm)
+        self.look_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
+        f.addRow(explain("Look speed", "How fast the right stick turns the view."), self.look_speed)
+        keys_btn = QPushButton("Set the main buttons to common game keys")
+        keys_btn.setToolTip("A Space (jump) · B Ctrl (crouch) · X R (reload) · Y Q · LB G · RB E (use) "
+                            "· left stick click Shift (run) · right stick click V · Menu Esc · View Tab "
+                            "· d-pad 1 2 3 4")
+        keys_btn.clicked.connect(lambda: self.main_preset(KBM_KEYS))
+        row = QHBoxLayout()
+        row.addWidget(keys_btn)
+        row.addStretch(1)
+        f.addRow(row)
+        f.addRow(theme.muted(QLabel("You can change each one afterwards under Main buttons.")))
+        return box
+
+    def aim_preset(self, preset: dict) -> None:
+        values = preset["values"]
+        self.right_same.setChecked(preset.get("same", False))
+        self.same_changed(self.right_same.isChecked())
+        prefix = "" if self.right_same.isChecked() else "r_"
+        for key, value in values.items():
+            getattr(self, prefix + key).set(value)
+        if not self.right_same.isChecked():
+            for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti"):
+                if key not in values:
+                    getattr(self, "r_" + key).set(AIM_PRESETS[0][1]["values"][key])
+        self.say(preset["done"], T.muted)
 
     def desktop_box(self) -> QGroupBox:
         box = QGroupBox("Shortcuts and desktop mode")
@@ -951,12 +1044,20 @@ class SettingsPage(QWidget):
         self.r_curve.set(c.r_curve)
         self.r_x_speed.set(c.r_x_speed)
         self.r_y_speed.set(c.r_y_speed)
+        self.anti.set(c.anti)
+        self.r_anti.set(c.r_anti)
+        self.heavy.set(c.rumble_heavy)
+        self.light.set(c.rumble_light)
+        self.kbm.setChecked(c.kbm)
+        self.look_speed.set(c.look_speed)
         self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
         self.show_macros()
         self.mouse_speed.set(c.mouse_speed)
         self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
+        for name, combo in self.hold_combos.items():
+            self.select(combo, c.hold.get(name, "none"))
         for name, combo in self.main_combos.items():
             self.select(combo, c.buttons.get(name, name))
         for name, combo in self.shift_combos.items():
@@ -1101,9 +1202,14 @@ class SettingsPage(QWidget):
                           r_curve=self.r_curve.value(),
                           x_speed=self.x_speed.value(), y_speed=self.y_speed.value(),
                           r_x_speed=self.r_x_speed.value(), r_y_speed=self.r_y_speed.value(),
+                          anti=self.anti.value(), r_anti=self.r_anti.value(),
+                          rumble_heavy=self.heavy.value(), rumble_light=self.light.value(),
+                          kbm=self.kbm.isChecked(), look_speed=self.look_speed.value(),
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
+        c.hold = {n: combo.currentData() for n, combo in self.hold_combos.items()
+                  if combo.currentData() not in ("none", None)}
         c.buttons.update({n: combo.currentData() for n, combo in self.main_combos.items()
                           if combo.currentData() != n})
         c.shift_button = self.shift_button.currentData()
@@ -1149,15 +1255,18 @@ class SettingsPage(QWidget):
 
 
 class DriftCheck(QGroupBox):
-    """Measures how far each stick sits from centre when let go, and suggests a dead zone."""
+    """Measures how far each stick sits from centre when let go, and how far it reaches when
+    pushed round its edge, and suggests a dead zone and a full-push point."""
 
-    WAIT, MEASURE = 3.0, 4.0
+    WAIT, MEASURE, EDGE = 3.0, 4.0, 8.0
+    BINS = 16
 
     def __init__(self, main: QWidget) -> None:
         super().__init__("Stick drift check")
         self.main = main
         self.text = QLabel("Drift is a stick that doesn't return exactly to the centre, so a "
-                           "game sees a small push you aren't making. This measures it.")
+                           "game sees a small push you aren't making. Worn sticks can also fall "
+                           "short of the edge. This measures both, in about 15 seconds.")
         self.text.setWordWrap(True)
         self.start_button = QPushButton("Check my sticks")
         self.start_button.clicked.connect(self.start)
@@ -1189,6 +1298,7 @@ class DriftCheck(QGroupBox):
             return
         self.began = time.monotonic()
         self.worst = {"Left": 0.0, "Right": 0.0}
+        self.edge = {"Left": [0.0] * self.BINS, "Right": [0.0] * self.BINS}
         self.samples = 0
         self.start_button.setEnabled(False)
         self.apply_button.setVisible(False)
@@ -1213,30 +1323,64 @@ class DriftCheck(QGroupBox):
                               f"Measuring in {self.WAIT - elapsed:.0f}…")
             return
         st = self.decoder.parse(data) if data else None
+        resting = elapsed < self.WAIT + self.MEASURE
         if st:
-            self.samples += 1
             for side, (x, y) in (("Left", (st.lx, st.ly)), ("Right", (st.rx, st.ry))):
-                self.worst[side] = max(self.worst[side], math.hypot(x, y) / 32768)
-        if elapsed < self.WAIT + self.MEASURE:
+                mag = math.hypot(x, y) / 32768
+                if resting:
+                    self.worst[side] = max(self.worst[side], mag)
+                elif mag > 0.5:
+                    b = int((math.atan2(y, x) + math.pi) / (2 * math.pi) * self.BINS) % self.BINS
+                    self.edge[side][b] = max(self.edge[side][b], mag)
+            if resting:
+                self.samples += 1
+        if resting:
             self.text.setText(f"Measuring… keep your hands off "
                               f"({self.WAIT + self.MEASURE - elapsed:.0f})")
             return
         if self.samples < 20:
             self.finish("The controller sent too little to measure. Is it switched on? Try again.")
             return
+        if elapsed < self.WAIT + self.MEASURE + self.EDGE:
+            self.text.setText(f"<b>Now roll both sticks slowly round their edges</b>, pushed all "
+                              f"the way out, a few times ({self.WAIT + self.MEASURE + self.EDGE - elapsed:.0f})")
+            return
+        self.report()
+
+    def report(self) -> None:
         worst = max(self.worst.values())
-        self.suggested = min(0.5, math.ceil((worst + 0.01) * 100) / 100)
+        self.suggested = 0.0 if worst < 0.01 else min(0.5, math.ceil((worst + 0.01) * 100) / 100)
         result = (f"At rest, the left stick sits up to <b>{self.worst['Left']:.1%}</b> from "
                   f"centre and the right up to <b>{self.worst['Right']:.1%}</b>. ")
         if worst < 0.01:
             result += "That's excellent: no dead zone is needed."
-            self.finish(result)
-            return
-        result += (f"A dead zone of <b>{self.suggested:.0%}</b> hides it (games apply their own "
-                   "too, so you may not need any).")
+        else:
+            result += (f"A dead zone of <b>{self.suggested:.0%}</b> hides it (games apply their "
+                       "own too, so you may not need any).")
+        self.reach: dict[str, float | None] = {}
+        for side, bins in self.edge.items():
+            seen = [b for b in bins if b > 0.5]
+            self.reach[side] = min(seen) if len(seen) >= self.BINS * 3 // 4 else None
+        self.outer = {side: (None if r is None else 1.0 if r >= 0.97
+                             else max(0.5, math.floor((r - 0.03) * 100) / 100))
+                      for side, r in self.reach.items()}
+        if any(r is None for r in self.reach.values()):
+            result += ("<br>The sticks weren't rolled all the way round, so their reach "
+                       "wasn't measured. Check again to include it.")
+        else:
+            result += (f"<br>Pushed to the edge, the left stick reaches at least "
+                       f"<b>{min(self.reach['Left'], 1):.0%}</b> all the way round and the right "
+                       f"<b>{min(self.reach['Right'], 1):.0%}</b>. ")
+            if all(o == 1.0 for o in self.outer.values()):
+                result += "Both reach the edge fine."
+            else:
+                result += (f"Setting <i>Full push at</i> to <b>{self.outer['Left']:.0%}</b> (left) "
+                           f"and <b>{self.outer['Right']:.0%}</b> (right) gives you full speed.")
         self.finish(result)
-        self.apply_button.setText(f"Use a {self.suggested:.0%} dead zone for all games")
-        self.apply_button.setVisible(True)
+        changes = self.suggested > 0 or any(o not in (None, 1.0) for o in self.outer.values())
+        if changes:
+            self.apply_button.setText("Use these for all games")
+            self.apply_button.setVisible(True)
 
     def finish(self, text: str) -> None:
         self.timer.stop()
@@ -1249,15 +1393,22 @@ class DriftCheck(QGroupBox):
 
     def apply(self) -> None:
         c = tuning.load()
-        c.deadzone = self.suggested
-        c.outer = max(c.outer, self.suggested + 0.1)
+        left, right = self.outer.get("Left"), self.outer.get("Right")
+        if self.suggested > 0:
+            c.deadzone = c.r_deadzone = self.suggested
+        if left is not None and right is not None:
+            if c.right_same:
+                c.outer = min(left, right)
+            else:
+                c.outer, c.r_outer = left, right
+        c.outer = max(c.outer, c.deadzone + 0.1)
+        c.r_outer = max(c.r_outer, c.r_deadzone + 0.1)
         tuning.save(c)
         settings = getattr(self.main, "settings", None)
         if settings and settings.profile.currentData() is None:
             settings.show_config(c)
         self.apply_button.setVisible(False)
-        self.text.setText(self.text.text() + f"<br>Saved: the default settings now use a "
-                          f"{self.suggested:.0%} dead zone.")
+        self.text.setText(self.text.text() + "<br>Saved to the default settings.")
 
 
 class Swatch(QPushButton):

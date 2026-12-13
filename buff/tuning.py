@@ -74,6 +74,7 @@ outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
 curve = 1.0          # 1 = straight; above 1 = finer control near the centre
 x_speed = 1.0        # 0.25-2: left/right sensitivity. Below 1 caps the speed; above 1 reaches full speed sooner
 y_speed = 1.0        # 0.25-2: up/down sensitivity, the same way
+anti_deadzone = 0.0  # 0-0.4: push past the game's own dead zone so the slightest movement counts
 swap = false         # true = the sticks swap places (left stick moves, right stick aims)
 
 [right_stick]
@@ -83,6 +84,7 @@ outer = 1.0
 curve = 1.0
 x_speed = 1.0
 y_speed = 1.0
+anti_deadzone = 0.0
 
 [triggers]
 start = 0.0          # 0-0.9: how far you pull before the trigger starts to register
@@ -93,6 +95,8 @@ hair = false         # true = hair triggers: the slightest pull counts as a full
 strength = 1.0       # 0-5: scale games' rumble (0 = off, 2 = twice as strong; full stays full)
 min_ms = 0           # 0-300: stretch shorter rumbles to this many milliseconds (motors need spin-up time)
 keep_eco_off = true  # eco mode silences rumble; G5 toggles it. true = Buff switches it back off
+heavy = 1.0          # 0-2: the big, low motor on top of strength (thuds, explosions)
+light = 1.0          # 0-2: the small, fast motor on top of strength (buzzes, engines)
 
 [lights]
 # The light along the G-key strip.
@@ -135,6 +139,29 @@ button = "none"      # e.g. "PADDLE_L1"
 button = "none"      # e.g. "PADDLE_R1"
 speed = 0.4          # 0.1-0.9: how much of its normal speed the stick keeps
 stick = "right"      # "right", "left" or "both"
+
+[keyboard_mode]
+# For games without controller support: the left stick presses W A S D, the right stick
+# moves the mouse to look around, RT clicks and LT right-clicks. Set buttons to keys
+# in the button settings below (e.g.  A = "key:SPACE").
+enabled = false
+look_speed = 1.0     # 0.2-3: how fast the right stick turns the view
+
+[hold]
+# Extra buttons can do something else when held for a quarter of a second or more: a
+# quick tap does what the button is set to below, a hold does this instead.
+PADDLE_L1 = "none"
+PADDLE_L2 = "none"
+PADDLE_R1 = "none"
+PADDLE_R2 = "none"
+SAX_L = "none"
+SAX_R = "none"
+G1 = "none"
+G2 = "none"
+G3 = "none"
+G4 = "none"
+G5 = "none"
+PROFILE = "none"
 
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
@@ -190,6 +217,13 @@ class Config:
     y_speed: float = 1.0
     r_x_speed: float = 1.0
     r_y_speed: float = 1.0
+    anti: float = 0.0
+    r_anti: float = 0.0
+    rumble_heavy: float = 1.0
+    rumble_light: float = 1.0
+    kbm: bool = False
+    look_speed: float = 1.0
+    hold: dict[str, str] = field(default_factory=dict)
     macros: dict[str, str] = field(default_factory=dict)
     mouse_speed: float = 1.0
     light_mode: str = "controller"
@@ -224,6 +258,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.deadzone = _num(s, "deadzone", 0.0, 0.0, 0.5, c.problems)
     c.x_speed = _num(s, "x_speed", 1.0, 0.25, 2.0, c.problems)
     c.y_speed = _num(s, "y_speed", 1.0, 0.25, 2.0, c.problems)
+    c.anti = _num(s, "anti_deadzone", 0.0, 0.0, 0.4, c.problems)
     c.outer = _num(s, "outer", 1.0, 0.5, 1.0, c.problems)
     c.curve = _num(s, "curve", 1.0, 0.3, 3.0, c.problems)
     c.t_start = _num(t, "start", 0.0, 0.0, 0.9, c.problems)
@@ -274,6 +309,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
     c.r_curve = _num(rs, "curve", 1.0, 0.3, 3.0, c.problems)
     c.r_x_speed = _num(rs, "x_speed", 1.0, 0.25, 2.0, c.problems)
     c.r_y_speed = _num(rs, "y_speed", 1.0, 0.25, 2.0, c.problems)
+    c.r_anti = _num(rs, "anti_deadzone", 0.0, 0.0, 0.4, c.problems)
     mc = raw.get("macros", {})
     for m in MACROS:
         text = mc.get(m, "")
@@ -305,6 +341,19 @@ def load(path: Path = CONFIG_PATH) -> Config:
     if c.t_end <= c.t_start:
         c.problems.append("triggers: end must be above start; using 0 and 1")
         c.t_start, c.t_end = 0.0, 1.0
+    c.rumble_heavy = _num(r, "heavy", 1.0, 0.0, 2.0, c.problems)
+    c.rumble_light = _num(r, "light", 1.0, 0.0, 2.0, c.problems)
+    km = raw.get("keyboard_mode", {})
+    on = km.get("enabled", False)
+    c.kbm = on if isinstance(on, bool) else False
+    c.look_speed = _num(km, "look_speed", 1.0, 0.2, 3.0, c.problems)
+    for name, target in raw.get("hold", {}).items():
+        if name not in EXTRA_BUTTONS:
+            c.problems.append(f"hold: unknown button {name!r}")
+        elif not isinstance(target, str) or not is_target(target):
+            c.problems.append(f"hold: {name} = {target!r} isn't a choice; ignoring it")
+        elif target != "none":
+            c.hold[name] = target
     for name, target in b.items():
         if name not in EXTRA_BUTTONS and name not in STANDARD:
             c.problems.append(f"buttons: unknown button {name!r}")
@@ -315,15 +364,20 @@ def load(path: Path = CONFIG_PATH) -> Config:
     return c
 
 
+ANTI_FLOOR = 0.04  # the least dead zone kept while an anti-dead zone is on
+
+
 def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     """Radial dead zone, outer edge and curve, then left/right and up/down speed, on raw
     -32768..32767 values."""
     if right and not c.right_same:
         dz, outer, curve = c.r_deadzone, c.r_outer, c.r_curve
-        xs, ys = c.r_x_speed, c.r_y_speed
+        xs, ys, anti = c.r_x_speed, c.r_y_speed, c.r_anti
     else:
         dz, outer, curve = c.deadzone, c.outer, c.curve
-        xs, ys = c.x_speed, c.y_speed
+        xs, ys, anti = c.x_speed, c.y_speed, c.anti
+    if anti > 0:
+        dz = max(dz, ANTI_FLOOR)  # or the stick's own resting wobble would be boosted into drift
     if dz == 0 and outer == 1 and curve == 1:
         if xs == 1 and ys == 1:
             return x, y  # untouched: keeps the stick's own square corners
@@ -336,6 +390,7 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
         return 0, 0
     scaled = (min(mag, outer) - dz) / (outer - dz)
     scaled = min(1.0, scaled) ** curve
+    scaled = anti + (1 - anti) * scaled
     k = scaled / mag
     return _clamp16(fx * k * xs * 32767), _clamp16(fy * k * ys * 32767)
 
@@ -352,6 +407,38 @@ def trigger(v: int, c: Config) -> float:
     if share <= c.t_start:
         return 0.0
     return min(1.0, (share - c.t_start) / (c.t_end - c.t_start))
+
+
+HOLD_S = 0.25  # a press this long or longer is a hold
+TAP_S = 0.08   # how long a tap's press lasts
+
+
+class TapHold:
+    """Buttons with a [hold] action: a quick tap does the button's normal job (for a
+    moment, on release), a hold does the hold action for as long as it's held."""
+
+    def __init__(self) -> None:
+        self.since: dict[str, float] = {}
+        self.taps: dict[str, float] = {}
+
+    def apply(self, pressed: set[str], c: Config, now: float) -> tuple[set[str], set[str]]:
+        """-> (buttons to treat as pressed, extra outputs from holds)."""
+        for name in c.hold:
+            if name in pressed:
+                self.since.setdefault(name, now)
+        for name in list(self.since):
+            if name not in pressed or name not in c.hold:
+                if now - self.since[name] < HOLD_S:
+                    self.taps[name] = now + TAP_S
+                del self.since[name]
+        self.taps = {n: t for n, t in self.taps.items() if now < t}
+        effective = (pressed - set(c.hold)) | set(self.taps)
+        held = {c.hold[n] for n, t in self.since.items() if now - t >= HOLD_S}
+        return effective, held
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.since or self.taps)
 
 
 def outputs(pressed: set[str], c: Config) -> set[str]:
@@ -451,7 +538,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     """Write the settings back, in the same commented layout as the default file."""
     text = DEFAULT_TEXT
     for key, value in (("deadzone", c.deadzone), ("outer", c.outer), ("curve", c.curve),
-                       ("x_speed", c.x_speed), ("y_speed", c.y_speed)):
+                       ("x_speed", c.x_speed), ("y_speed", c.y_speed),
+                       ("anti_deadzone", c.anti)):
         text = _swap(text, "[sticks]", key, f"{value:g}")
     for key, value in (("start", c.t_start), ("end", c.t_end)):
         text = _swap(text, "[triggers]", key, f"{value:g}")
@@ -464,7 +552,8 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[toggle]", "buttons", "[" + ", ".join(f'"{b}"' for b in c.toggle) + "]")
     text = _swap(text, "[right_stick]", "same", "true" if c.right_same else "false")
     for key, value in (("deadzone", c.r_deadzone), ("outer", c.r_outer), ("curve", c.r_curve),
-                       ("x_speed", c.r_x_speed), ("y_speed", c.r_y_speed)):
+                       ("x_speed", c.r_x_speed), ("y_speed", c.r_y_speed),
+                       ("anti_deadzone", c.r_anti)):
         text = _swap(text, "[right_stick]", key, f"{value:g}")
     for m in MACROS:
         text = _swap(text, "[macros]", m, '"' + c.macros.get(m, "").replace('"', "") + '"')
@@ -476,6 +565,11 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
+        text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')
+    text = _swap(text, "[rumble]", "heavy", f"{c.rumble_heavy:g}")
+    text = _swap(text, "[rumble]", "light", f"{c.rumble_light:g}")
+    text = _swap(text, "[keyboard_mode]", "enabled", "true" if c.kbm else "false")
+    text = _swap(text, "[keyboard_mode]", "look_speed", f"{c.look_speed:g}")
     text = _swap(text, "[sticks]", "swap", "true" if c.swap_sticks else "false")
     text = _swap(text, "[shift]", "button", f'"{c.shift_button}"')
     text = _swap(text, "[sniper]", "button", f'"{c.sniper_button}"')

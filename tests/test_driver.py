@@ -599,3 +599,26 @@ def test_desktop_mode_is_remembered(tmp_path, monkeypatch):
     driver.set_desktop(1, True)
     driver.set_desktop(2, False)
     assert driver.desktop_players() == {1}
+
+
+def test_keyboard_mode_walks_looks_and_clicks():
+    from buff import extras
+    mouse = extras.VirtualMouse(FakeUI())
+    extras.keyboard_mode(mouse, 0, 0, 0, 0, 0.0, 0.0, 1.0, 0.0)
+    keys = extras.keyboard_mode(mouse, -30000, -30000, 32767, 0, 0.0, 1.0, 1.0, 0.05)
+    assert keys == {E.KEY_W, E.KEY_A}
+    rel = [e for e in mouse.ui.events if e[0] == E.EV_REL]
+    assert rel and rel[0][1] == E.REL_X and rel[0][2] > 0
+    assert (E.EV_KEY, E.BTN_LEFT, 1) in mouse.ui.events
+    keys = extras.keyboard_mode(mouse, 20000, 0, 0, 0, 1.0, 0.0, 1.0, 0.1)
+    assert keys == {E.KEY_D}
+    assert (E.EV_KEY, E.BTN_LEFT, 0) in mouse.ui.events and (E.EV_KEY, E.BTN_RIGHT, 1) in mouse.ui.events
+
+
+def test_each_motor_has_its_own_strength():
+    from buff.rumble import Effect, Mixer
+    m = Mixer(clock=lambda: 0.0)
+    m.effects[1] = Effect(65535, 65535, 0)
+    m.playing[1] = None
+    m.heavy_gain, m.light_gain = 0.5, 0.0
+    assert m.level() == (128, 0)

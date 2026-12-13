@@ -24,7 +24,8 @@ the **rumble motors work** in games.
 - Wireless through the USB receiver (`1b1c:3a08` / `3a09`), and wired over a USB cable (`1b1c:3a05`).
 - Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
 - Back paddles P1-P4, side buttons S1 and S2, G1-G5 and the Player button, each assignable to any
-  pad button **or any keyboard key** (quick-save, map, push-to-talk...).
+  pad button **or any keyboard key** (quick-save, map, push-to-talk...). Each can also do
+  something else when **held**: tap to reload, hold to switch weapons.
 - **Per-game profiles** for any game: Steam games, and games from Heroic, Lutris or an
   emulator (start the game, then pick it under "Running now"). Buff spots the game you
   start and switches to its settings, and back when you quit.
@@ -33,9 +34,13 @@ the **rumble motors work** in games.
 - **Shift**: hold a chosen button (a paddle works well) for a second layout, so every
   button can do two things.
 - **Sniper mode**: hold a button to slow the aiming stick down for precise shots.
-- Stick dead zone, outer edge, response curve, and separate left/right and up/down
-  speed, the same for both sticks or set separately (say, slower up/down aiming than
-  turning); trigger start and end points.
+- Stick dead zone, outer edge, response curve, separate left/right and up/down speed,
+  and an **anti-dead zone** that skips the game's own dead zone so the slightest aim
+  registers. The same for both sticks or set separately, with one-click aim presets
+  (Precise aiming, Fast turning); trigger start and end points.
+- **Keyboard and mouse mode** for games without controller support: the left stick
+  presses W A S D, the right stick looks around with the mouse, the triggers click, and
+  one click sets the buttons to common game keys.
 - **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
   To save battery they can dim when idle and when the battery is low.
 - **Battery** level in the app and a tray icon, with a warning at 15% and 5%.
@@ -54,12 +59,13 @@ the **rumble motors work** in games.
   light strip can show the player number. A cable plugged in while the controller's
   switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
   it stays one player.
-- **Stick drift check** that measures your sticks at rest and suggests a dead zone.
+- **Stick check** that measures drift at rest and how far each stick reaches round its
+  edge, then suggests a dead zone and a full-push point.
 - **Live preview**: the Test tab shows what you do and, next to it, what the game gets
   after your dead zones, curves, trigger points and sniper mode.
 - **Export and import** settings, to share a game's profile.
 - Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
-- **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%) and a minimum length that makes short rumbles like gunshots easier to feel.
+- **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%), a separate strength for each motor (turn down the heavy thud, keep the light buzz), and a minimum length that makes short rumbles like gunshots easier to feel.
 - Copes with the controller sleeping and waking, and keeps the same virtual pad when
   the driver restarts, so games and Steam never lose the controller.
 
