@@ -522,8 +522,7 @@ class Session:
         the settings ask (remembering what was default, to put it back)."""
         cfg, first = self.cfg, getattr(self, "player_no", 1) == 1
         def run() -> None:
-            if cfg.sidetone >= 0:
-                audio.set_sidetone(cfg.sidetone)
+            audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
             if cfg.switch_audio and first and not getattr(self, "audio_before", None):
                 out, mic = audio.sink(), audio.source()
                 if out or mic:
@@ -532,7 +531,7 @@ class Session:
                     log.info("headset and mic are now the default sound devices")
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 time.sleep(3)      # as it picks the headset up: set it again after
-                audio.set_sidetone(cfg.sidetone)
+                audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via)
         audio.background(run)
 
     def restore_audio(self) -> None:
@@ -580,6 +579,8 @@ class Session:
 
     def close(self) -> None:
         self.restore_audio()
+        if getattr(self, "player_no", 1) == 1:
+            audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
         self.pad.neutral()
         if self.desktop:
             self.desktop.mouse.release()
@@ -613,6 +614,7 @@ def main() -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.append(True))
     mixer = Mixer()
+    audio.background(audio.stop_soft_sidetone)  # a leftover from a crash
     try:
         pad, kbd, mouse, held = make_devices(mixer)
     except Exception as e:  # noqa: BLE001 - say what to do instead of a traceback

@@ -713,8 +713,8 @@ def test_player_and_dpad_are_volume_and_mic(monkeypatch):
 
 def test_audio_settings_round_trip(tmp_path):
     path = tmp_path / "c.toml"
-    tuning.save(tuning.Config(switch_audio=True, sidetone=40), path)
+    tuning.save(tuning.Config(switch_audio=True, sidetone=40, sidetone_via="buff"), path)
     c = tuning.load(path)
-    assert (c.switch_audio, c.sidetone, c.problems) == (True, 40, [])
+    assert (c.switch_audio, c.sidetone, c.sidetone_via, c.problems) == (True, 40, "buff", [])
     assert tuning.load(tmp_path / "none.toml").sidetone == -1
     assert tuning.is_target("audio:mic") and not tuning.is_target("audio:nope")

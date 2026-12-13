@@ -154,6 +154,68 @@ def set_sidetone(percent: int) -> bool:
     return done
 
 
+# ---- sidetone through Buff ----------------------------------------------------------
+# For mics too quiet for the controller's own sidetone: PipeWire loops the mic (after
+# any boost) back into the headset. Clearer, at the cost of about 30 ms of delay.
+
+SOFT = "buff-sidetone"
+
+
+def soft_sidetone_ids(text: str | None = None) -> list[str]:
+    if text is None:
+        text = _run("pactl", "list", "modules", "short") or ""
+    return [line.split("\t")[0] for line in text.splitlines()
+            if "module-loopback" in line and SOFT in line]
+
+
+def stop_soft_sidetone() -> None:
+    for module in soft_sidetone_ids():
+        _run("pactl", "unload-module", module)
+
+
+def _soft_input() -> str | None:
+    """The loop's playback stream, to set its volume."""
+    text = _run("pactl", "list", "sink-inputs") or ""
+    current = None
+    for line in text.splitlines():
+        m = re.match(r"Sink Input #(\d+)", line)
+        if m:
+            current = m.group(1)
+        elif f'media.name = "{SOFT}"' in line:
+            return current
+    return None
+
+
+def start_soft_sidetone(percent: int) -> bool:
+    """Play the mic in the headset at `percent` volume. Restarts it if it's running."""
+    stop_soft_sidetone()
+    mic, out = source(), sink()
+    if not (mic and out):
+        return False
+    if _run("pactl", "load-module", "module-loopback", f"source={mic}", f"sink={out}",
+            "latency_msec=30", "source_dont_move=true", "sink_dont_move=true",
+            f"sink_input_properties=media.name={SOFT}",
+            f"source_output_properties=media.name={SOFT}") is None:
+        return False
+    stream = _soft_input()
+    if stream:
+        _run("pactl", "set-sink-input-volume", stream, f"{max(1, min(100, percent))}%")
+    return True
+
+
+def apply_sidetone(percent: int, via: str) -> None:
+    """The [audio] sidetone setting: -1 leaves everything alone; 0 switches both kinds
+    off; above 0 switches on the chosen kind ("controller" or "buff") and the other off."""
+    if percent < 0:
+        return
+    if percent > 0 and via == "buff":
+        set_sidetone(0)
+        start_soft_sidetone(percent)
+    else:
+        stop_soft_sidetone()
+        set_sidetone(percent)
+
+
 # ---- mic level, for the app's meter --------------------------------------------------
 
 def level_meter(name: str | None) -> subprocess.Popen | None:

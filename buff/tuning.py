@@ -112,6 +112,7 @@ dim_low_battery = true  # dim the light when the battery is low (20% or less, no
 # The headset plugged into the controller.
 switch_to_headset = false  # true = headset and mic become the computer's default while the controller is on
 sidetone = -1        # hear your own voice: -1 = leave it as it is; 0 = off; 1-100 = on, this loud
+sidetone_via = "controller"  # "controller" (its own, no delay) or "buff" (louder, for quiet mics)
 
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
@@ -245,6 +246,7 @@ class Config:
     sleep: int = -1
     switch_audio: bool = False
     sidetone: int = -1
+    sidetone_via: str = "controller"
     buttons: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
@@ -350,6 +352,11 @@ def load(path: Path = CONFIG_PATH) -> Config:
     sw = au.get("switch_to_headset", False)
     c.switch_audio = sw if isinstance(sw, bool) else False
     c.sidetone = int(_num(au, "sidetone", -1, -1, 100, c.problems))
+    via = au.get("sidetone_via", "controller")
+    if via in ("controller", "buff"):
+        c.sidetone_via = via
+    else:
+        c.problems.append(f"[audio] sidetone_via: {via!r} isn't \"controller\" or \"buff\"")
     dl = lt.get("dim_low_battery", True)
     c.dim_low_battery = dl if isinstance(dl, bool) else True
     eco = r.get("keep_eco_off", True)
@@ -585,6 +592,7 @@ def save(c: Config, path: Path = CONFIG_PATH) -> Path:
     text = _swap(text, "[power]", "sleep", str(c.sleep))
     text = _swap(text, "[audio]", "switch_to_headset", "true" if c.switch_audio else "false")
     text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
+    text = _swap(text, "[audio]", "sidetone_via", f'"{c.sidetone_via}"')
     for name in EXTRA_BUTTONS:
         text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
         text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')

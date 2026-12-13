@@ -1117,13 +1117,17 @@ class SettingsPage(QWidget):
         box = QGroupBox("Headset settings Buff looks after")
         f = QFormLayout(box)
         self.sidetone = QComboBox()
-        for text, value in (("As it is", -1), ("Off", 0), ("On", 1)):
+        for text, value in (("As it is", -1), ("Off", 0), ("On, from the controller", 1),
+                            ("On, through Buff (for quiet mics)", 2)):
             self.sidetone.addItem(text, value)
         self.sidetone_level = Slider(0.05, 1.0, pct)
         self.sidetone.currentIndexChanged.connect(
-            lambda _i: self.sidetone_level.setEnabled(self.sidetone.currentData() == 1))
+            lambda _i: self.sidetone_level.setEnabled(self.sidetone.currentData() >= 1))
         f.addRow(explain("Hear your own voice", "Plays your mic quietly in the headset "
-                                                 "(sidetone), so you don't shout."), self.sidetone)
+                                                 "(sidetone), so you don't shout. The "
+                                                 "controller's own has no delay but is quiet; "
+                                                 "through Buff is louder and includes the mic "
+                                                 "boost, with a tiny delay."), self.sidetone)
         f.addRow(explain("How loud", "How loud your own voice is in the headset."),
                  self.sidetone_level)
         self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
@@ -1412,7 +1416,8 @@ class SettingsPage(QWidget):
         self.dim_idle.setCurrentIndex(i)
         self.dim_low.setChecked(c.dim_low_battery)
         self.switch_audio.setChecked(c.switch_audio)
-        self.sidetone.setCurrentIndex(0 if c.sidetone < 0 else 1 if c.sidetone == 0 else 2)
+        self.sidetone.setCurrentIndex(0 if c.sidetone < 0 else 1 if c.sidetone == 0
+                                      else 3 if c.sidetone_via == "buff" else 2)
         self.sidetone_level.set(c.sidetone / 100 if c.sidetone > 0 else 0.3)
         self.sidetone_level.setEnabled(c.sidetone > 0)
         i = self.sleep.findData(c.sleep)
@@ -1587,6 +1592,7 @@ class SettingsPage(QWidget):
                           switch_audio=self.switch_audio.isChecked(),
                           sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
                                     else max(1, round(self.sidetone_level.value() * 100))),
+                          sidetone_via="buff" if self.sidetone.currentData() == 2 else "controller",
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),

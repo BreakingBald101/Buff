@@ -63,7 +63,7 @@ the **rumble motors work** in games.
 - **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
   test; mute the mic from any button (a short buzz and a notification say which), or hold
   Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
-  voice (sidetone); use the headset and its mic as the computer's default while the
+  voice (sidetone, from the controller or, for quiet mics, through Buff); use the headset and its mic as the computer's default while the
   controller is on; and full headset volume (Linux's 100% otherwise reaches about half).
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
   virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The

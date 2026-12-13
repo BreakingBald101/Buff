@@ -28,3 +28,23 @@ def test_mic_can_be_boosted_but_headphones_stop_at_100(monkeypatch):
     audio.set_volume("source", "mic", 900)
     audio.set_volume("sink", "out", 150)
     assert [a[-1] for a in sent] == ["250%", "300%", "100%"]
+
+
+def test_finds_only_buffs_own_loop():
+    text = ("12\tmodule-loopback\tsource=a sink=b sink_input_properties=media.name=buff-sidetone\n"
+            "13\tmodule-loopback\tsource=c sink=d\n14\tmodule-null-sink\tbuff-sidetone\n")
+    assert audio.soft_sidetone_ids(text) == ["12"]
+
+
+def test_sidetone_setting_picks_one_kind(monkeypatch):
+    calls = []
+    monkeypatch.setattr(audio, "set_sidetone", lambda p: calls.append(("controller", p)))
+    monkeypatch.setattr(audio, "start_soft_sidetone", lambda p: calls.append(("buff", p)))
+    monkeypatch.setattr(audio, "stop_soft_sidetone", lambda: calls.append(("buff", 0)))
+    audio.apply_sidetone(-1, "buff")
+    assert calls == []
+    audio.apply_sidetone(40, "buff")
+    assert calls == [("controller", 0), ("buff", 40)]
+    calls.clear()
+    audio.apply_sidetone(40, "controller")
+    assert calls == [("buff", 0), ("controller", 40)]

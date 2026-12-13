@@ -109,3 +109,6 @@ def test_audio_settings_on_the_page():
     assert (c.sidetone, c.switch_audio) == (40, True)
     page.sidetone.setCurrentIndex(1)
     assert page.gather().sidetone == 0
+    page.show_config(ui.tuning.Config(sidetone=55, sidetone_via="buff"))
+    c = page.gather()
+    assert (c.sidetone, c.sidetone_via, page.sidetone.currentIndex()) == (55, "buff", 3)
