@@ -264,3 +264,16 @@ def test_history_settings_and_right_stick(tmp_path):
     st = driver.report.State(lx=0, ly=-30000, rx=30000, ry=0)
     assert driver.input_labels(st) == {"L↑"}  # the right stick only when asked
     assert driver.input_labels(st, right_stick=True) == {"L↑", "R→"}
+
+
+def test_history_button_shows_and_hides_it(monkeypatch):
+    sent = []
+    monkeypatch.setattr(driver, "_global", lambda key: "G5" if key == "history" else False)
+    monkeypatch.setattr(driver.quickmenu, "send", lambda m: sent.append(m) or True)
+    s = _session_with(tuning.Config())
+    for buttons in ({"G5"}, set(), {"G5"}, set()):
+        st = report.State(pressed=set(buttons))
+        s.take_history_button(st)
+        assert "G5" not in st.pressed  # the game never sees it
+    assert sent == [{"history": "on"}, {"history": "off"}]
+    assert quickmenu  # (the menu's own button closing it: test_menu_closes_by_itself...)

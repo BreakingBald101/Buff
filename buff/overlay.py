@@ -124,6 +124,12 @@ def apply_look(look, over: dict) -> None:
             setattr(look, attr, v)
 
 
+def short_button(name: str) -> str:
+    """G1, P3, S2: an extra button's name as printed on the controller ('' for none)."""
+    return {"PADDLE_L1": "P1", "PADDLE_L2": "P2", "PADDLE_R1": "P3", "PADDLE_R2": "P4",
+            "SAX_L": "S1", "SAX_R": "S2"}.get(name, "" if name == "none" else name)
+
+
 def set_accent(colour: str) -> None:
     """The highlight colour for the menu and pop-ups."""
     global ACCENT
@@ -406,6 +412,9 @@ class Panel(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(22, H - 34, WIDTH - 22, H - 34)
         hints = [("✥", "move"), ("Ⓐ", "open · use"), ("Ⓑ", "back" if m.page != "main" else "close")]
+        own = short_button(m.look.menu_button)
+        if own:  # its own button closes it from any page
+            hints.append((own, "close"))
         x = 22.0
         fm = QFontMetrics(f)
         for glyph, word in hints:
@@ -663,6 +672,15 @@ class History(QWidget):
         p.setPen(FG)
         title = "Button history" + ("  (preview)" if not self.live else "")
         p.drawText(QRectF(16, 10, W - 30, 24), Qt.AlignmentFlag.AlignVCenter, title)
+        own = short_button(self.look.history_button)
+        if own:  # its own button hides it again
+            f.setBold(False)
+            f.setPointSizeF(9)
+            p.setFont(f)
+            p.setPen(QColor(150, 156, 170))
+            p.drawText(QRectF(16, 10, W - 32, 24),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                       f"{own} hides")
         f.setBold(False)
         f.setPointSizeF(9)
         p.setFont(f)
