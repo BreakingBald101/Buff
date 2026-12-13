@@ -560,9 +560,8 @@ class AudioLive(QGroupBox):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.read()
-        self.start_meter()
         self.timer.start(50)
-        self.refresh.start(3000)
+        self.refresh.start(2000)
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
@@ -574,7 +573,12 @@ class AudioLive(QGroupBox):
         if self.volume.s.isSliderDown() or self.mic_level.s.isSliderDown():
             return
         from buff import audio
-        self.sink, self.mic = audio.sink(), audio.source()
+        mic = audio.source()
+        if mic != self.mic or (self.rec and self.rec.poll() is not None):
+            self.stop_meter()  # the mic changed, or its recording ended: start it afresh
+        self.sink, self.mic = audio.sink(), mic
+        if self.isVisible():
+            self.start_meter()
         have = bool(self.sink or self.mic)
         self.missing.setVisible(not have)
         for w in (self.volume, self.mute, self.mic_level, self.mic_mute, self.meter, self.use_now):
