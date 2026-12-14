@@ -36,11 +36,17 @@ BUTTONS = {
     0x220: "DUP", 0x221: "DDOWN", 0x222: "DLEFT", 0x223: "DRIGHT",
     # back paddles (Xbox Elite and others): left upper, right upper, left lower, right lower
     0x224: "PADDLE_L1", 0x225: "PADDLE_R1", 0x226: "PADDLE_L2", 0x227: "PADDLE_R2",
+    167: "SHARE",   # KEY_RECORD: the Share button on Xbox Series pads (xpad)
 }
+CAPTURE = 0x135  # BTN_Z: the Capture button on Switch pads (hid-nintendo)
 DIGITAL_TRIGGERS = {0x138: "LT", 0x139: "RT"}  # pads whose triggers are only on or off
-# Drivers that send BTN_X (0x133) for the X button on the left, as Xbox pads label it.
-LEGACY_XY = {"xpad"}
-OLD_SONY = {"sony"}  # hid-sony (before hid-playstation): right stick on Z/RZ
+# Drivers that send BTN_X (0x133) for the X button on the left, as Xbox pads label it:
+# xpad (USB), hid-microsoft (Bluetooth, matches xpad since Linux 5.19) and xpadneo.
+# Everyone else follows Linux's gamepad rules: by position (BTN_NORTH is the top button).
+LEGACY_XY = {"xpad", "microsoft", "xpadneo"}
+# A PlayStation 4 pad on hid-sony (before Linux 5.12 moved it to hid-playstation) has its
+# right stick on Z/RZ and the triggers on RX/RY. hid-sony's PS3 pads are standard.
+OLD_SONY_PS4 = {0x05C4, 0x09CC, 0x0BA0}
 
 CHOICES = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "buff" / "controllers.json"
 
@@ -67,11 +73,37 @@ def chosen(vendor: int, product: int, path: Path = CHOICES) -> bool | None:
 
 def choose(vendor: int, product: int, use: bool, path: Path = CHOICES) -> None:
     import json
-    now = choices(path)
+    from buff.files import read_json
+    now = read_json(path)  # (pins and all)
     now[ident(vendor, product)] = use
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(now, indent=1))
+    os.replace(tmp, path)
+
+
+def pins(path: Path = CHOICES) -> dict[str, str]:
+    """Controllers given their own settings: ids -> a profile's id, used whatever game runs
+    (say, a friend's pad), while the others follow the game."""
+    from buff.files import read_json
+    raw = read_json(path).get("pins")
+    return {k: v for k, v in raw.items() if isinstance(v, str)} if isinstance(raw, dict) else {}
+
+
+def pin(ids: str, profile: str | None, path: Path = CHOICES) -> None:
+    """Give a controller (any make, SCUF too) its own settings; None: follow the game."""
+    import json
+    from buff.files import read_json
+    data = read_json(path)
+    now = pins(path)
+    if profile:
+        now[ids] = profile
+    else:
+        now.pop(ids, None)
+    data["pins"] = now
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
     os.replace(tmp, path)
 
 
@@ -161,7 +193,7 @@ class Decoder:
 
 
 def decoder_for(keys: set[int], absinfo: dict[int, tuple[int, int]], driver: str,
-                taught: dict | None = None) -> Decoder:
+                taught: dict | None = None, product: int | None = None) -> Decoder:
     """How to read a gamepad, from what it has (`absinfo`: axis -> (min, max)) and its
     Linux driver; `taught`: what the layout check saved for it, if it was taught."""
     ranges = {c: Axis(lo, hi) for c, (lo, hi) in absinfo.items()}
@@ -174,13 +206,16 @@ def decoder_for(keys: set[int], absinfo: dict[int, tuple[int, int]], driver: str
         top, left = BTN_WEST, BTN_NORTH   # xpad: BTN_X (0x133) is X, BTN_Y (0x134) is Y
     else:
         top, left = BTN_NORTH, BTN_WEST   # by position
+    if driver == "nintendo" and CAPTURE in keys:
+        buttons[CAPTURE] = "SHARE"
     if top in keys:
         buttons[top] = "Y"
     if left in keys:
         buttons[left] = "X"
     sticks = {ABS_X: ("LX", 1), ABS_Y: ("LY", 1)}
     triggers: dict[int, str] = {}
-    if driver in OLD_SONY or (ABS_RX not in absinfo and ABS_Z in absinfo and ABS_RZ in absinfo):
+    old_ps4 = driver == "sony" and product in OLD_SONY_PS4
+    if old_ps4 or (ABS_RX not in absinfo and ABS_Z in absinfo and ABS_RZ in absinfo):
         sticks.update({ABS_Z: ("RX", 1), ABS_RZ: ("RY", 1)})
         triggers = {ABS_RX: "LT", ABS_RY: "RT"}
     else:

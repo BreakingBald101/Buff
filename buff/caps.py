@@ -48,6 +48,15 @@ def buttons_of(decoder) -> list[str]:
     return sorted(names)
 
 
+FAMILIES = {0x1B1C: "scuf", 0x2E95: "scuf", 0x045E: "xbox", 0x054C: "playstation",
+            0x057E: "nintendo"}
+
+
+def family_of(match) -> str:
+    """Whose button names to show: 'scuf', 'xbox', 'playstation', 'nintendo' or 'other'."""
+    return FAMILIES.get(getattr(match, "vendor", None), "other")
+
+
 def of_session(decoder, commands=None, motors=None, match=None, sound: bool = False) -> dict:
     """What one connected controller can do, from what its session opened."""
     features = set()
@@ -59,7 +68,8 @@ def of_session(decoder, commands=None, motors=None, match=None, sound: bool = Fa
         features.add("headset")
     if match is not None and (match.vendor, match.product) in OWN_JOBS_MODELS:
         features.add("own_jobs")
-    return {"buttons": buttons_of(decoder), "features": sorted(features)}
+    return {"buttons": buttons_of(decoder), "features": sorted(features),
+            "family": family_of(match) if match is not None else "scuf"}
 
 
 OWN_JOBS_MODELS = {(0x1B1C, 0x3A08), (0x1B1C, 0x3A05)}
@@ -72,8 +82,12 @@ def combined(note: dict) -> dict | None:
              if isinstance(c, dict) and isinstance(c.get("can"), dict)]
     if not known:
         return None
-    return {"buttons": sorted({b for k in known for b in k.get("buttons") or []}),
-            "features": sorted({f for k in known for f in k.get("features") or []})}
+    out = {"buttons": sorted({b for k in known for b in k.get("buttons") or []}),
+           "features": sorted({f for k in known for f in k.get("features") or []})}
+    family = next((k["family"] for k in known if isinstance(k.get("family"), str)), None)
+    if family:  # (the first controller's names, if two makes are on together)
+        out["family"] = family
+    return out
 
 
 def remember(caps: dict, path: Path = LAST) -> None:

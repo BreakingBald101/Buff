@@ -12,7 +12,8 @@ BARE = {"buttons": sorted(["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "LS",
 
 def test_the_envision_pro_v2_can_do_everything():
     found = caps.of_session(v2_decoder(), object(), object(), V2, True)
-    assert set(tuning.EXTRA_BUTTONS) <= set(found["buttons"])
+    assert set(tuning.EXTRA_BUTTONS) - {"SHARE"} <= set(found["buttons"])  # (Share: other makes)
+    assert "SHARE" not in found["buttons"]
     assert {"A", "HOME", "DUP"} <= set(found["buttons"])
     assert found["features"] == sorted(caps.FEATURES)
 

@@ -107,6 +107,10 @@ class ControllerView(QWidget):
         self.extras_done = True  # outline found extras in green (mapping run)
         self.back_row = False  # draw the paddles and side buttons in a row under the front
         self.light: QColor | None = None  # colour shown on the honeycomb light panel
+        self.labels: dict[str, str] = {}  # e.g. A -> ✕ on a PlayStation pad
+        # the buttons this controller has (None: a SCUF, draw them all); another make's pad
+        # gets no light panel, G keys or Player button, and only the extras it has
+        self.only: set[str] | None = None
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -152,6 +156,11 @@ class ControllerView(QWidget):
 
     def _front_extras(self, p: QPainter) -> None:
         """The light panel, the Player button and the G1-G5 strip."""
+        if self.only is not None:  # another make: its home button's name, not SCUF's mark
+            (x, y), r, _l = ROUND["HOME"]
+            self._label(p, QRectF(x - r, y - r, 2 * r, 2 * r), self.labels.get("HOME", "⌂"),
+                        LABEL, "HOME", 10)
+            return
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(GRILLE)
         p.drawRoundedRect(LIGHTS, 10, 10)
@@ -212,21 +221,27 @@ class ControllerView(QWidget):
         p.drawRoundedRect(QRectF(c.x() - 5.5, c.y() + 1, 11, 5), 2.5, 2.5)
 
     def _back_row(self, p: QPainter) -> None:
+        width, gap = 86, 16
+        row = BACK_ROW
+        if self.only is not None:
+            row = [(c, l) for c, l in BACK_ROW if c in self.only] + \
+                  ([("SHARE", "Share")] if "SHARE" in self.only else [])
+            if not row:
+                return
         f = QFont()
         f.setPointSizeF(12)
         p.setFont(f)
         p.setPen(TEXT)
         p.drawText(QRectF(0, 594, W, 24), Qt.AlignmentFlag.AlignCenter,
-                   "Sides and back paddles, as you hold it")
-        width, gap = 86, 16
-        x0 = (W - len(BACK_ROW) * (width + gap) + gap) / 2
-        for i, (cid, label) in enumerate(BACK_ROW):
+                   "Sides and back paddles, as you hold it" if self.only is None else "Extra buttons")
+        x0 = (W - len(row) * (width + gap) + gap) / 2
+        for i, (cid, label) in enumerate(row):
             if not cid:
                 continue
             r = QRectF(x0 + i * (width + gap), 626, width, 44)
             self._style(p, cid)
             p.drawRoundedRect(r, 14 if label.startswith("S") else 22, 22)
-            self._label(p, r, label, LABEL, cid, 13)
+            self._label(p, r, self.labels.get(cid, label), LABEL, cid, 13)
 
     def _glow(self) -> QColor:
         c = QColor(ACCENT)
@@ -246,6 +261,8 @@ class ControllerView(QWidget):
             p.setPen(QPen(PART_EDGE, 2))
 
     def _label(self, p: QPainter, rect: QRectF, text: str, colour: QColor, cid: str, size=14):
+        if text == cid:  # a control's own name: as this make of controller prints it
+            text = self.labels.get(cid, text)
         p.setPen(PRESSED_INK if cid in self.pressed else colour)
         f = QFont()
         f.setPointSizeF(size)

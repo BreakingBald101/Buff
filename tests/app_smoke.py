@@ -13,7 +13,7 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 
-from PySide6.QtWidgets import QApplication, QTabWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget  # noqa: E402
 
 from buff import tray, ui  # noqa: E402
 from buff.macro_dialog import MacroDialog  # noqa: E402
@@ -51,6 +51,32 @@ for found in (BARE, None, BARE, {"buttons": BARE["buttons"] + ["PADDLE_L1"], "fe
     assert s.extra_rows["PADDLE_L1"][1].isHidden() != (found is None or "PADDLE_L1" in found["buttons"])
     assert s.no_extras.isHidden() != (found is BARE)
     assert all(not b.isEnabled() for b in s.audio_boxes) == (found is not None)
+# a PlayStation pad: its own names on the Main buttons page and the Test picture, and only
+# the buttons it has drawn
+w.adapt({**BARE, "family": "playstation"})
+assert w.settings.main_labels["A"].text() == "Cross (✕)"
+assert w.test.view.labels["A"] == "✕" and "G1" not in w.test.view.only
+w.test.view.grab()
+w.adapt(None)
+assert w.settings.main_labels["A"].text() == "A" and w.test.view.only is None
+# a gamepad Buff hasn't been told about: the offer bar, and choosing leaves it
+from buff import generic, status
+note = {"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "ask"}]}
+w.show_offer(note)
+assert not w.offer.isHidden()
+generic.choose(0x045E, 0x0B12, False)
+w.offered = None
+w.show_offer({"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "left"}]})
+assert w.offer.isHidden()
+# settings per controller: one connected, given its own profile
+real = getattr(status, "read")
+status.read = lambda: {"controllers": [{"name": "SCUF Envision Pro V2", "ids": "1b1c:3a08",
+                                        "connection": "wireless"}]}
+w.advanced.show_others()
+app.processEvents()
+picks = [c for c in w.advanced.others_inner.findChildren(QComboBox)]
+assert len(picks) == 1 and picks[0].itemText(0) == "Follow the game"
+status.read = real
 w.adapt(None)
 # every look builds and applies
 for look in (theme.Appearance(theme="light", shell="white", size="larger"),

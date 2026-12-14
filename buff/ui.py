@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import __version__, caps, device, generic, profiles, status, tuning, updates
-from buff import control, presets, rumble
+from buff import control, presets, report, rumble
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -72,6 +72,7 @@ EXTRA_NAMES = {
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
     "HOME_HOLD": "Hold the Guide / PS button",
     "PROFILE": "Player button (below the SCUF button)",
+    "SHARE": "Share / Capture button",
 }
 MAIN_NAMES = {
     "A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "Left bumper", "RB": "Right bumper",
@@ -80,6 +81,28 @@ MAIN_NAMES = {
     "DLEFT": "D-pad left", "DRIGHT": "D-pad right",
 }
 ALL_NAMES = {**MAIN_NAMES, **EXTRA_NAMES}
+# The same buttons as other makes print them (Buff's names are where they sit, Xbox-style).
+FAMILY_NAMES = {
+    "playstation": {"A": "Cross (✕)", "B": "Circle (○)", "X": "Square (□)", "Y": "Triangle (△)",
+                    "LB": "L1", "RB": "R1", "VIEW": "Share / Create", "MENU": "Options",
+                    "HOME": "PS button", "LS": "L3 (left stick click)", "RS": "R3 (right stick click)"},
+    "xbox": {"HOME": "Xbox button"},
+    "nintendo": {"A": "B (bottom)", "B": "A (right)", "X": "Y (left)", "Y": "X (top)",
+                 "LB": "L", "RB": "R", "VIEW": "Minus (−)", "MENU": "Plus (+)", "HOME": "Home"},
+    "other": {"HOME": "Guide / home"},
+}
+# ...and on the picture
+FAMILY_GLYPHS = {
+    "playstation": {"A": "✕", "B": "○", "X": "□", "Y": "△", "LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2",
+                    "HOME": "PS"},
+    "nintendo": {"A": "B", "B": "A", "X": "Y", "Y": "X", "LB": "L", "RB": "R", "LT": "ZL", "RT": "ZR",
+                 "HOME": "⌂", "SHARE": "Capture"},
+    "xbox": {"HOME": "Ⓧ"},
+}
+
+
+def main_name(name: str, family: str | None) -> str:
+    return FAMILY_NAMES.get(family or "", {}).get(name, MAIN_NAMES.get(name, name))
 SAME = "__same__"
 TARGET_NAMES = tuning.TARGET_NAMES
 
@@ -233,8 +256,11 @@ class TestPage(QWidget):
             return
         node = device.gamepad_hidraw()
         if node is None:
+            if self.live_listen():
+                return
             self.note.setText("Controller off or asleep: switch it on and this lights up.")
             return
+        self.live_stop()
         try:
             self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
             self.decoder = device.decoder_for(node)
@@ -266,6 +292,72 @@ class TestPage(QWidget):
         st = self.decoder.parse(data)
         if st is None:
             return
+        self.show_state(st)
+
+    # -- another make's pad: the driver holds it, so it passes the presses on -----------------
+    LIVE_WANT = status.RUNTIME / "buff-live-wanted"
+    LIVE_SOCKET = status.RUNTIME / "buff-live.sock"
+
+    def live_listen(self) -> bool:
+        """With no SCUF on: show what the driver says another make's pad sends. True while
+        a driven controller is there to show."""
+        note = status.read()
+        if not any(isinstance(c, dict) and c.get("connection") for c in note.get("controllers") or []):
+            self.live_stop()
+            return False
+        if self.isVisible():
+            try:
+                self.LIVE_WANT.touch()
+            except OSError:
+                return False
+        if getattr(self, "live_sock", None) is None:
+            import socket
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            try:
+                self.LIVE_SOCKET.unlink(missing_ok=True)
+                s.bind(str(self.LIVE_SOCKET))
+            except OSError:
+                s.close()
+                return False
+            s.setblocking(False)
+            self.live_sock = s
+            self.live_notifier = QSocketNotifier(s.fileno(), QSocketNotifier.Type.Read, self)
+            self.live_notifier.activated.connect(lambda *_: self.live_read())
+            self.note.setText("Press anything: it lights up. This shows what the controller "
+                              "sends, before your settings.")
+        return True
+
+    def live_read(self) -> None:
+        import json
+        msg = None
+        while True:
+            try:
+                data = self.live_sock.recv(4096)
+            except (BlockingIOError, OSError):
+                break
+            msg = data
+        if msg is None:
+            return
+        try:
+            m = json.loads(msg)
+            st = report.State(*(int(v) for v in m["sticks"]), *(int(v) for v in m["triggers"]),
+                              {str(b) for b in m["pressed"]})
+        except (ValueError, KeyError, TypeError):
+            return
+        self.show_state(st)
+
+    def live_stop(self) -> None:
+        if getattr(self, "live_sock", None) is not None:
+            self.live_notifier.setEnabled(False)
+            self.live_notifier.deleteLater()
+            self.live_sock.close()
+            self.live_sock = None
+            try:
+                self.LIVE_SOCKET.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def show_state(self, st) -> None:
         v = self.view
         v.pressed = set(st.pressed)
         v.triggers = {"LT": st.lt / 1023, "RT": st.rt / 1023}
@@ -1507,7 +1599,9 @@ class WelcomeGuide(QDialog):
         self.menu_button = QComboBox()
         for b in tuning.MENU_BUTTONS:
             self.menu_button.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
-        self.menu_button.setCurrentIndex(max(0, self.menu_button.findData("G1")))
+        found = caps.current(status.read())  # another make's pad has no G1: hold Guide instead
+        first = "G1" if caps.has(found, "G1") else tuning.HOME_HOLD
+        self.menu_button.setCurrentIndex(max(0, self.menu_button.findData(first)))
         col.addWidget(self.menu_button)
         col.addStretch(1)
 
@@ -2116,6 +2210,11 @@ class SettingsPage(QWidget):
         if found == self.caps and self.reasons:
             return
         self.caps = found
+        family = (found or {}).get("family")
+        for name, label in self.main_labels.items():
+            label.setText(main_name(name, family))
+            label.setVisible(caps.has(found, name))
+            self.main_combos[name].setVisible(caps.has(found, name))
         for name, row in self.extra_rows.items():
             for w in row:
                 w.setVisible(caps.has(found, name))
@@ -3033,10 +3132,13 @@ class SettingsPage(QWidget):
         col.addLayout(presets)
         grid = QGridLayout()
         self.main_combos: dict[str, QComboBox] = {}
+        self.main_labels: dict[str, QLabel] = {}
         for i, name in enumerate(MAIN_NAMES):
             combo = self.target_combo(MAIN_NAMES[name])
             self.main_combos[name] = combo
-            grid.addWidget(QLabel(MAIN_NAMES[name]), i // 2, (i % 2) * 2)
+            label = QLabel(MAIN_NAMES[name])
+            self.main_labels[name] = label
+            grid.addWidget(label, i // 2, (i % 2) * 2)
             grid.addWidget(combo, i // 2, (i % 2) * 2 + 1)
         col.addLayout(grid)
         return box
@@ -3523,7 +3625,7 @@ class AdvancedPage(QWidget):
         c.addWidget(text)
         c.addLayout(row)
         self.others_box = QGroupBox("Other controllers")
-        self.others_col = QVBoxLayout(self.others_box)
+        QVBoxLayout(self.others_box)
         self.show_others()
         self.tools = scrolling(checks, self.others_box, find_box(), backup_box(), self.rumble_box(),
                                DriftCheck(main))
@@ -3668,16 +3770,15 @@ class AdvancedPage(QWidget):
 
     def show_others(self) -> None:
         """Xbox, PlayStation and other pads: which ones Buff drives, and a switch for each."""
-        while self.others_col.count():
-            item = self.others_col.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-            elif item.layout():
-                lay = item.layout()
-                while lay.count():
-                    w = lay.takeAt(0).widget()
-                    if w:
-                        w.deleteLater()
+        old = getattr(self, "others_inner", None)
+        if old is not None:  # built afresh each time: one widget out, a new one in
+            self.others_box.layout().removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        self.others_inner = QWidget()
+        self.others_col = QVBoxLayout(self.others_inner)
+        self.others_col.setContentsMargins(0, 0, 0, 0)
+        self.others_box.layout().addWidget(self.others_inner)
         intro = QLabel("Buff can drive any gamepad Linux knows: Xbox, PlayStation, Switch Pro, "
                        "8BitDo and others. It asks when it first sees one. If one's buttons come "
                        "out wrong, Check the button layout (above) teaches it.")
@@ -3698,6 +3799,49 @@ class AdvancedPage(QWidget):
             flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
             row.addWidget(flip)
             self.others_col.addLayout(row)
+        self.show_pins()
+
+    def show_pins(self) -> None:
+        """Settings per controller: one can keep a profile of its own (a friend's pad, a
+        kid's), whatever game runs; the rest follow the game."""
+        here = {}
+        for c in status.read().get("controllers") or []:
+            if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection"):
+                here[c["ids"]] = c.get("name") or c["ids"]
+        pins = generic.pins()
+        for ids in pins:
+            try:
+                here.setdefault(ids, f"{generic.nice_name('', int(ids.split(':')[0], 16))} (off)")
+            except ValueError:
+                here.setdefault(ids, f"{ids} (off)")
+        if not here:
+            return
+        title = QLabel("<b>Settings for each controller</b>")
+        self.others_col.addWidget(title)
+        hint = QLabel("Normally every controller uses the settings of the game that's running. "
+                      "Pick a profile here to give one controller its own settings for every game.")
+        hint.setWordWrap(True)
+        self.others_col.addWidget(theme.muted(hint))
+        games = profiles.profiles()
+        for ids, name in sorted(here.items()):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(f"{name} ({ids})"), 1)
+            pick = QComboBox()
+            pick.addItem("Follow the game", "")
+            for pid, game in games.items():
+                pick.addItem(f"Always: {game}", pid)
+            if pins.get(ids) and pick.findData(pins[ids]) < 0:
+                pick.addItem("Always: a deleted profile", pins[ids])
+            pick.setCurrentIndex(max(0, pick.findData(pins.get(ids, ""))))
+            pick.currentIndexChanged.connect(lambda _i, i=ids, c=pick: self.pin(i, c.currentData()))
+            row.addWidget(pick)
+            self.others_col.addLayout(row)
+
+    def pin(self, ids: str, profile: str) -> None:
+        try:
+            generic.pin(ids, profile or None)
+        except OSError:
+            pass
 
     def flip_other(self, ids: str, use: bool) -> None:
         try:
@@ -4050,6 +4194,10 @@ class MainWindow(QMainWindow):
             return
         self.adapted = found
         self.settings.adapt(found)
+        family = (found or {}).get("family")
+        self.test.view.labels = FAMILY_GLYPHS.get(family or "", {})
+        self.test.view.only = set(found["buttons"]) if found and family not in (None, "scuf") else None
+        self.test.view.update()
         for w in self.findChildren(QWidget):
             need = w.property("needs")
             if need:
@@ -4075,6 +4223,11 @@ class MainWindow(QMainWindow):
         note = status.read() if on else {}
         self.show_connection(note)
         self.adapt(caps.current(note))
+        here = tuple(sorted(c.get("ids", "") for c in note.get("controllers") or []
+                            if isinstance(c, dict) and c.get("connection")))
+        if here != getattr(self, "controllers_here", None):
+            self.controllers_here = here
+            self.advanced.show_others()
         self.show_offer(note)
         self.off_button.setVisible(bool(note.get("connected")) and any(
             c.get("connection") == "wireless" for c in note.get("controllers") or []))

@@ -95,7 +95,8 @@ def parse_macro(text: str) -> list[tuple[frozenset[str], int]] | None:
 STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
-                 "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+                 "G1", "G2", "G3", "G4", "G5", "PROFILE",
+                 "SHARE"]  # other makes: Xbox Series Share, Switch Capture
 # What the controller does by itself with an extra button Buff leaves alone ("none")
 OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "headset mute",
             "G5": "eco mode"}
@@ -275,6 +276,7 @@ G3 = "none"
 G4 = "none"
 G5 = "none"
 PROFILE = "none"
+SHARE = "none"
 
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
@@ -295,6 +297,7 @@ G3 = "none"
 G4 = "none"
 G5 = "none"
 PROFILE = "none"
+SHARE = "none"
 # The main buttons can be changed here too, e.g.  A = "B"
 
 # While the [shift] button is held: what buttons do instead, e.g.  A = "key:F5"

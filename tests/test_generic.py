@@ -42,9 +42,35 @@ def test_sticks_and_triggers_are_scaled_from_any_range():
     assert st.lx == 32767 and 500 < st.lt < 520
 
 
-def test_the_old_sony_driver_has_the_right_stick_on_z():
-    old = generic.decoder_for(PAD_KEYS, PS_AXES, "sony")
+def test_the_old_sony_driver_had_a_ps4_pads_right_stick_on_z():
+    # Linux before 5.12: a PS4 pad on hid-sony. hid-sony's PS3 pads are standard (its
+    # sixaxis_absmap puts the right stick on RX/RY).
+    old = generic.decoder_for(PAD_KEYS, PS_AXES, "sony", product=0x09CC)
     assert old.sticks[2] == ("RX", 1) and old.triggers[3] == "LT"
+    ps3 = generic.decoder_for(PAD_KEYS, PS_AXES, "sony", product=0x0268)
+    assert ps3.sticks[3] == ("RX", 1) and ps3.triggers[2] == "LT"
+
+
+@pytest.mark.parametrize("driver", ["xpad", "microsoft", "xpadneo"])
+def test_xbox_pads_keep_xbox_letters_over_usb_and_bluetooth(driver):
+    d = generic.decoder_for(PAD_KEYS, XBOX_AXES, driver)
+    assert d.buttons[X_CODE] == "X" and d.buttons[Y_CODE] == "Y"
+
+
+def test_a_switch_pro_pad_by_position_with_capture():
+    # hid-nintendo: B (bottom) is BTN_SOUTH, X (top) BTN_NORTH, ZL/ZR on/off, Capture BTN_Z
+    keys = PAD_KEYS | {0x135, 0x138, 0x139}
+    d = generic.decoder_for(keys, {0: (-32767, 32767), 1: (-32767, 32767), 3: (-32767, 32767),
+                                   4: (-32767, 32767), 0x10: (-1, 1), 0x11: (-1, 1)}, "nintendo")
+    assert d.buttons[0x130] == "A" and d.buttons[X_CODE] == "Y"  # where Xbox's A and Y sit
+    assert d.buttons[0x135] == "SHARE" and d.buttons[0x138] == "LT"
+    st = snapshot(d, (1, 0x139, 1), (3, 3, 32767))
+    assert st.rt == 1023 and st.rx == 32767
+
+
+def test_the_xbox_share_button_is_an_extra():
+    d = generic.decoder_for(PAD_KEYS | {167}, XBOX_AXES, "xpad")
+    assert "SHARE" in d.names()
 
 
 def test_the_hat_is_the_d_pad_and_buttons_come_and_go():
@@ -357,3 +383,65 @@ def test_a_whole_session_on_an_xbox_pad(monkeypatch, tmp_path):
     assert dev.ff.writes and dev.ff.writes[-1][2] == 1
     se.close(wait=False)
     assert not dev.grabbed and dev.closed and dev.ff.effects == {}
+
+
+# ---- settings of its own, the Test tab's feed, names -------------------------------------
+
+def test_a_controller_can_keep_its_own_settings(tmp_path, monkeypatch):
+    from buff import driver, profiles
+    choices = tmp_path / "controllers.json"
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    monkeypatch.setattr(generic.pins, "__defaults__", (choices,))
+    monkeypatch.setattr(profiles.path_for, "__defaults__", (folder,))
+    generic.choose(0x045E, 0x0B12, True, choices)
+    generic.pin("045e:0b12", "app-kids", choices)
+    assert generic.chosen(0x045E, 0x0B12, choices) is True  # pins and choices live together
+    (folder / "app-kids.toml").write_text("[sticks]\ncurve = 2.5\n")
+    se = types.SimpleNamespace(match=types.SimpleNamespace(vendor=0x045E, product=0x0B12), player_no=2,
+                               cfg=None, apply_lights=lambda: None, apply_sleep=lambda: None)
+    shared = tuning.Config()
+    driver.own_settings(se, shared)
+    assert se.cfg is not shared and se.cfg.curve == 2.5
+    kept = se.cfg
+    driver.own_settings(se, shared)
+    assert se.cfg is kept  # not re-read when nothing changed
+    generic.pin("045e:0b12", None, choices)
+    driver.own_settings(se, shared)
+    assert se.cfg is shared and se.pin_stamp is None
+    generic.pin("045e:0b12", "../../etc/x", choices)  # not a profile id: ignored
+    assert driver.pinned_path(se) is None
+
+
+def test_the_test_tab_gets_presses_only_while_it_asks(tmp_path, monkeypatch):
+    import json
+    import socket
+    from buff import driver
+    monkeypatch.setattr(driver.LiveFeed, "WANT", tmp_path / "want")
+    monkeypatch.setattr(driver.LiveFeed, "SOCKET", tmp_path / "live.sock")
+    feed = driver.LiveFeed()
+    assert not feed.wanted(0.0)
+    (tmp_path / "want").touch()
+    assert not feed.wanted(0.1)  # looked only twice a second
+    assert feed.wanted(0.6)
+    feed.send(1, report.State(lx=5, pressed={"A"}))  # nobody listening: no trouble
+    app = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    app.bind(str(tmp_path / "live.sock"))
+    feed.send(1, report.State(lx=5, pressed={"A"}))
+    m = json.loads(app.recv(4096))
+    assert m["pressed"] == ["A"] and m["sticks"][0] == 5
+    os.utime(tmp_path / "want", (1, 1))  # the tab stopped asking long ago
+    assert not feed.wanted(2.0)
+    app.close()
+
+
+def test_buttons_are_named_as_each_make_prints_them():
+    pytest.importorskip("PySide6")
+    from buff import caps, ui
+    assert ui.main_name("A", "playstation") == "Cross (✕)"
+    assert ui.main_name("A", "xbox") == "A" and ui.main_name("A", None) == "A"
+    assert ui.main_name("HOME", "scuf") == "SCUF button"
+    m = types.SimpleNamespace(vendor=0x054C)
+    assert caps.family_of(m) == "playstation"
+    assert caps.combined({"controllers": [{"can": {"buttons": ["A"], "features": [],
+                                                   "family": "playstation"}}]})["family"] == "playstation"

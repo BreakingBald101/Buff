@@ -1224,6 +1224,42 @@ class Session:
 
 
 
+class LiveFeed:
+    """The app's Test tab reads a SCUF itself, but another make's pad is held by the
+    driver (grabbed), so the driver passes its presses on, only while the tab asks (it
+    touches WANT about once a second while it's showing)."""
+    WANT = status.RUNTIME / "buff-live-wanted"
+    SOCKET = status.RUNTIME / "buff-live.sock"
+
+    def __init__(self) -> None:
+        self.checked, self.on = -9.0, False
+        self.sock = None
+
+    def wanted(self, now: float) -> bool:
+        if now - self.checked >= 0.5:
+            self.checked = now
+            try:
+                self.on = time.time() - self.WANT.stat().st_mtime < 3
+            except OSError:
+                self.on = False
+        return self.on
+
+    def send(self, player: int, st: report.State) -> None:
+        import socket
+        if self.sock is None:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            self.sock.setblocking(False)
+        msg = {"p": player, "pressed": sorted(st.pressed), "sticks": [st.lx, st.ly, st.rx, st.ry],
+               "triggers": [st.lt, st.rt]}
+        try:
+            self.sock.sendto(json.dumps(msg).encode(), str(self.SOCKET))
+        except OSError:
+            pass  # the app isn't listening (or is busy): nothing to do
+
+
+LIVE = LiveFeed()
+
+
 class _NoCopies:
     """Only SCUF controllers copy presses onto their extra buttons (see report.Decopier)."""
     @staticmethod
@@ -1257,7 +1293,8 @@ class GenericSession(Session):
             if not generic.is_gamepad(keys, set(absinfo)):
                 raise ValueError("not a gamepad")
             taught = read_json(layout.learned_path(info.vendor, info.product)) or None
-            self.decoder = generic.decoder_for(keys, absinfo, generic.driver_of(node), taught)
+            self.decoder = generic.decoder_for(keys, absinfo, generic.driver_of(node), taught,
+                                                  product=dev.info.product)
             wireless = info.bustype == generic.BUS_BLUETOOTH or "wireless" in dev.name.lower()
             self.kind = "wireless" if wireless else "wired"
             self.match = device.Match(node, info.vendor, info.product,
@@ -1317,6 +1354,11 @@ class GenericSession(Session):
 
     state_in: report.State | None = None  # the last state read, before Buff's changes
 
+    def take(self, st: report.State, raw: str = "") -> None:
+        if LIVE.wanted(time.monotonic()):
+            LIVE.send(getattr(self, "player_no", 1), st)  # as it arrived, before any setting
+        super().take(st, raw)
+
     def resync(self) -> report.State | None:
         try:
             values = {code: self.dev.absinfo(code).value for code in self.decoder.ranges}
@@ -1365,6 +1407,32 @@ def _global(key: str):
 
 
 TOGGLE_GAP = 0.35  # s: a second press of an overlay's button sooner than this is the same one
+
+
+def pinned_path(se) -> Path | None:
+    """The profile this controller was given for itself (any game), if any."""
+    m = getattr(se, "match", None)
+    if m is None:
+        return None
+    pid = generic.pins().get(f"{m.vendor:04x}:{m.product:04x}")
+    if not pid or not profiles.is_id(pid):
+        return None
+    path = profiles.path_for(pid)
+    return path if path.exists() else None
+
+
+def own_settings(se, cfg: tuning.Config) -> None:
+    """Keep a pinned controller on its own profile (and one unpinned on the shared one)."""
+    path = pinned_path(se)
+    stamp = config_stamp(path) if path else None
+    if stamp == getattr(se, "pin_stamp", None):
+        return
+    se.pin_stamp = stamp
+    se.cfg = load_config(path) if path else cfg
+    log.info("player %d's controller: %s", getattr(se, "player_no", 1),
+             f"its own settings ({path.stem})" if path else "the shared settings")
+    se.apply_lights()
+    se.apply_sleep()
 
 
 def menu_button() -> str:
@@ -1798,6 +1866,8 @@ def main() -> int:
                             for sl in slots.values():
                                 tune_mixer(sl.mixer, cfg)
                             for se in sessions():
+                                if getattr(se, "pin_stamp", None) is not None:
+                                    continue  # it has its own settings (see own_settings)
                                 se.cfg = cfg
                                 se.check_eco()
                                 se.apply_sleep()
@@ -1808,6 +1878,8 @@ def main() -> int:
                             apply_levels(cfg, path)
                             apply_ptt(cfg)
                             log.info("settings reloaded")
+                        for se in sessions():  # controllers given their own settings
+                            own_settings(se, cfg)
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))
