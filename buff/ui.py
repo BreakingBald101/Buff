@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QStackedWidget,
     QTabWidget,
@@ -108,14 +109,31 @@ def battery_text(note: dict) -> str:
     return f"{level}%{state}"
 
 
-def players_text(note: dict) -> str:
-    """'' with one controller; 'P1 wireless 95% · P2 cable' with several."""
+def connection_word(c: dict) -> str:
+    return "Wired" if c.get("connection") == "wired" else "Wireless"
+
+
+def connection_text(note: dict) -> str:
+    """The label at the top: 'Wired', 'Wireless', or with several 'P1 Wired · P2 Wireless';
+    '' with no controller."""
+    if not note.get("connected"):
+        return ""
+    players = note.get("controllers") or [note]
+    if len(players) < 2:
+        return connection_word(players[0])
+    return " · ".join(f"P{c.get('player', i + 1)} {connection_word(c)}"
+                      for i, c in enumerate(players))
+
+
+def players_text(note: dict, connection: bool = True) -> str:
+    """'' with one controller; 'P1 wireless 95% · P2 wired' with several (without
+    the connection: 'P1 95% · P2', for the app, whose label at the top says it)."""
     players = note.get("controllers") or []
     if len(players) < 2:
         return ""
     bits = []
     for c in players:
-        bit = f"P{c['player']} {'cable' if c.get('connection') == 'wired' else 'wireless'}"
+        bit = f"P{c['player']}" + (f" {connection_word(c).lower()}" if connection else "")
         if battery_text(c):
             bit += f" {battery_text(c)}"
         bits.append(bit)
@@ -136,12 +154,12 @@ def controller_summary(note: dict) -> str:
     if not note.get("connected"):
         return " · controller off" + strangers_text(note)
     if players_text(note):
-        text = f" · {len(note['controllers'])} controllers: {players_text(note)}"
+        text = f" · {len(note['controllers'])} controllers"
+        if any(battery_text(c) for c in note["controllers"]):
+            text += ": " + players_text(note, connection=False)
     else:
-        text = f" · {'cable' if note.get('connection') == 'wired' else 'wireless'}"
-        first = (note.get("controllers") or [{}])[0]
-        if first.get("firmware"):
-            text += f" · firmware {first['firmware']}"
+        text = ""  # wired or wireless: the label at the start of the bar says; the
+        # firmware is in the line's tooltip
     if note.get("profile"):
         text += f" · profile: {note.get('profile_name')}"
     return text + strangers_text(note)
@@ -3615,6 +3633,9 @@ class MainWindow(QMainWindow):
         except (ValueError, KeyError, TypeError):
             pass
         self.driver_label = QLabel()
+        # a long line is cut off (whole in its tooltip) rather than widening the window
+        self.driver_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.driver_label.setMinimumWidth(120)
         self.driver_button = QPushButton()
         self.driver_button.clicked.connect(self.toggle_driver)
         top = QHBoxLayout()
@@ -3623,6 +3644,9 @@ class MainWindow(QMainWindow):
         self.power_text = QLabel()
         self.signal_icon = QLabel()  # wireless only: how good the connection is
         self.signal_text = QLabel()
+        self.connection = QLabel()  # Wired / Wireless, at the very start of the bar
+        self.connection.setVisible(False)
+        top.addWidget(self.connection)
         for w in (self.power_icon, self.power_text, self.signal_icon, self.signal_text):
             top.addWidget(w)
             w.setVisible(False)
@@ -3798,13 +3822,22 @@ class MainWindow(QMainWindow):
             self.driver_label.setText(f"{theme.dot(T.warn)} Driver not installed "
                                       "(run install.sh)")
             self.driver_button.setVisible(False)
+            self.connection.setVisible(False)
             return
         on = driver_active()
         self.show_power(status.read() if on else {})
+        self.show_connection(status.read() if on else {})
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
             if on else f"{theme.dot(T.muted)} Driver stopped: {device.stopped_effect()}")
+        tip = self.driver_label.text()
+        firmware = [f"P{c.get('player', 1)} {c['firmware']}" for c in
+                    status.read().get("controllers") or [] if c.get("firmware")] if on else []
+        if firmware:
+            tip += "\nController firmware: " + (firmware[0].split(" ", 1)[1]
+                                                 if len(firmware) == 1 else ", ".join(firmware))
+        self.driver_label.setToolTip(tip)
         self.driver_button.setText("Stop driver" if on else "Start driver")
         self.driver_button.setVisible(True)
 
@@ -3841,6 +3874,21 @@ class MainWindow(QMainWindow):
             self.power_text.setStyleSheet(f"color: {batteryicon.RED}; font-weight: bold;")
         else:
             self.power_text.setStyleSheet("")
+
+    def show_connection(self, note: dict) -> None:
+        text = connection_text(note)
+        self.connection.setVisible(bool(text))
+        if not text:
+            return
+        self.connection.setText(text)
+        self.connection.setStyleSheet(
+            f"QLabel {{ border: 1px solid {T.accent}; border-radius: 11px; padding: 1px 9px;"
+            f" background: transparent; color: {T.accent}; font-weight: 600; }}")
+        self.connection.setToolTip(
+            "How the controller is connected: by its USB cable (wired) or through the wireless "
+            "receiver." if " · " not in text else
+            "How each controller is connected: by its USB cable (wired) or through the "
+            "wireless receiver.")
 
     def show_signal(self, note: dict) -> None:
         from buff import batteryicon
