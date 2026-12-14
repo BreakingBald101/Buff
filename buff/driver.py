@@ -20,7 +20,7 @@ import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, caps, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
+from buff import audio, battery, caps, control, generic, layout, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -82,6 +82,7 @@ class _KeysView:
 
     def release_all(self) -> None:
         self.shared.set(self.owner, set())
+
 
 
 class Slot:
@@ -274,6 +275,10 @@ class Session:
                             "games may see two controllers", e)
                 self.hidden.close()
                 self.hidden = None
+        self._ready(mouse)
+
+    def _ready(self, mouse) -> None:
+        """What every session starts with, whatever the controller (see GenericSession)."""
         self.g5_down = False
         self.last = b""
         self.state: report.State | None = None
@@ -575,10 +580,14 @@ class Session:
         if st is None:
             return
         self.watch_headset(data)
+        self.take(st, data.hex())
+
+    def take(self, st: report.State, raw: str = "") -> None:
+        """The controller's state now, from whichever reader."""
         if self.soft:  # software mode: the extra buttons come on the command channel
             st.pressed |= getattr(self, "soft_pressed", set())
         if CAPTURE.active:
-            CAPTURE.write("in", p=self.player_no, raw=data.hex(), pressed=sorted(st.pressed),
+            CAPTURE.write("in", p=self.player_no, raw=raw, pressed=sorted(st.pressed),
                           sticks=[st.lx, st.ly, st.rx, st.ry], triggers=[st.lt, st.rt])
         was_dim = self.soft and self.cfg.dim_idle and self.dimmed
         self.last_input = time.monotonic()
@@ -605,6 +614,8 @@ class Session:
         st, cfg = self.state, self.cfg
         if st is None:
             return
+        if menu_button() == tuning.HOME_HOLD:
+            self.home_hold(st, now)
         if self.menu_step(st, now):  # the quick menu has the controller: the game gets nothing
             self.pad.neutral()
             if self.kbd:
@@ -696,6 +707,8 @@ class Session:
             return False
         if getattr(self, "menu_open", False):
             return True  # held d-pad repeats, and closing by itself when left alone
+        if self.home_waiting(time.monotonic()):
+            return True  # the Guide/PS hold, or its tap, is timed
         if self.desktop:
             return self.desktop.busy(st.lx, st.ly, st.ry)
         if self.player.busy or self.tap_hold().busy:
@@ -747,6 +760,11 @@ class Session:
     def take_menu_button(self, st: report.State, now: float) -> None:
         """The quick menu's button opens and closes it, and never reaches the game."""
         b = menu_button()
+        if b == tuning.HOME_HOLD:  # held: the menu; tapped: the game gets it (home_hold)
+            self.home_down = "HOME" in st.pressed
+            st.pressed.discard("HOME")
+            self.home_hold(st, now)
+            return
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
         if down and not getattr(self, "menu_btn_down", False) \
@@ -761,6 +779,39 @@ class Session:
             elif getattr(self, "player_no", 1) == 1 or not self.many:
                 self.menu_try_open(st, now)
         self.menu_btn_down = down
+
+    def home_hold(self, st: report.State, now: float) -> None:
+        """Guide / PS as the menu button (for pads with no spare button): held for half a
+        second it opens or closes the menu; a quick tap still reaches the game (Steam's
+        Guide button), as a short press when it's let go."""
+        since = getattr(self, "home_since", None)
+        if getattr(self, "home_down", False):
+            if since is None:
+                self.home_since = since = now
+                self.home_fired = False
+            if not self.home_fired and now - since >= tuning.HOME_HOLD_S:
+                self.home_fired = True
+                self.toggle_menu(st, now, "held Guide/PS")
+        elif since is not None:
+            if not self.home_fired:
+                self.home_tap_until = now + tuning.TAP_S
+            self.home_since = None
+        if now < getattr(self, "home_tap_until", 0.0):
+            st.pressed.add("HOME")
+        else:
+            st.pressed.discard("HOME")
+
+    def home_waiting(self, now: float) -> bool:
+        return getattr(self, "home_since", None) is not None and not self.home_fired \
+            or now < getattr(self, "home_tap_until", 0.0)
+
+    def toggle_menu(self, st: report.State, now: float, why: str) -> None:
+        log.info("quick menu %s: menu %s", why,
+                 "open, closing it" if getattr(self, "menu_open", False) else "closed, opening it")
+        if getattr(self, "menu_open", False):
+            self.menu_close()
+        elif getattr(self, "player_no", 1) == 1 or not self.many:
+            self.menu_try_open(st, now)
 
     OWN_ACTIONS = {"G2": "audio:down", "G3": "audio:up", "G4": "audio:mute"}
 
@@ -1170,6 +1221,125 @@ class Session:
             audio.serial(tidy, wait=10 if wait else 0)
         else:
             self.restore_audio()
+
+
+
+class _NoCopies:
+    """Only SCUF controllers copy presses onto their extra buttons (see report.Decopier)."""
+    @staticmethod
+    def apply(st: report.State) -> report.State:
+        return st
+
+
+class GenericSession(Session):
+    """Any other gamepad (Xbox, PlayStation, Switch Pro…), read through the input device
+    Linux makes for it, once the person chose to use it with Buff (see generic). Everything
+    after reading is the same as for a SCUF: settings, macros, menus, profiles."""
+
+    BATTERY_EVERY = 5.0  # a file Linux keeps up to date: cheap to look at often
+
+    def __init__(self, node: str, pad: VirtualPad, cfg: tuning.Config,
+                 kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None,
+                 others: bool = False):
+        import evdev
+        from evdev import ecodes
+        from buff.files import read_json
+        from buff.rumble import EvdevMotors
+        self.node = node
+        self.motors, self.commands, self.link_watch, self.hidden = None, None, None, None
+        self.fd = -1
+        dev = evdev.InputDevice(node)  # PermissionError: the main loop waits and says
+        try:
+            info = dev.info
+            found = dev.capabilities(absinfo=True)
+            keys = set(found.get(ecodes.EV_KEY, []))
+            absinfo = {code: (ai.min, ai.max) for code, ai in found.get(ecodes.EV_ABS, [])}
+            if not generic.is_gamepad(keys, set(absinfo)):
+                raise ValueError("not a gamepad")
+            taught = read_json(layout.learned_path(info.vendor, info.product)) or None
+            self.decoder = generic.decoder_for(keys, absinfo, generic.driver_of(node), taught)
+            wireless = info.bustype == generic.BUS_BLUETOOTH or "wireless" in dev.name.lower()
+            self.kind = "wireless" if wireless else "wired"
+            self.match = device.Match(node, info.vendor, info.product,
+                                      generic.nice_name(dev.name, info.vendor), self.kind, None,
+                                      "taught" if taught and self.decoder.buttons else "generic")
+            self.dev = dev
+            self.fd = os.dup(dev.fd)  # (closed on its own; the device closes its fd)
+            dev.grab()  # games and Steam stop seeing it directly: only Buff's pad
+            self.hidden = dev
+            if generic.FF_RUMBLE in found.get(ecodes.EV_FF, []):
+                self.motors = EvdevMotors(dev)
+            self.supply = generic.battery_supply(node)
+            self.sound_jack = generic.has_sound(node)
+            self.private = False
+            self.pad, self.cfg, self.kbd = pad, cfg, kbd
+            self.decopier = _NoCopies()
+            self._ready(mouse)
+            self.dropped = False
+            self.decoder.reset(set(dev.active_keys()),
+                               {code: ai.value for code, ai in found.get(ecodes.EV_ABS, [])})
+        except BaseException:
+            for undo in (dev.ungrab, dev.close, lambda: self.fd >= 0 and os.close(self.fd)):
+                try:
+                    undo()
+                except OSError:
+                    pass
+            raise
+
+    def capabilities(self) -> dict:
+        found = super().capabilities()
+        if getattr(self, "supply", None) and "battery" not in found["features"]:
+            found = {**found, "features": sorted(found["features"] + ["battery"])}
+            self.caps_cache = (self.caps_cache[0], found)
+        return found
+
+    def read(self) -> None:
+        """Every group of events waiting (OSError: the controller went away)."""
+        try:
+            events = list(self.dev.read())
+        except BlockingIOError:
+            return
+        for ev in events:
+            if ev.type == generic.EV_SYN and ev.code == generic.SYN_DROPPED:
+                self.dropped = True  # events were lost: skip to the next report, then re-read
+                continue
+            if self.dropped:
+                if ev.type == generic.EV_SYN and ev.code == generic.SYN_REPORT:
+                    self.dropped = False
+                    st = self.resync()
+                    if st is not None:
+                        self.take(st)
+                continue
+            st = self.decoder.event(ev.type, ev.code, ev.value)
+            if st is not None and st != self.state_in:
+                self.state_in = st.copy()
+                self.take(st)
+
+    state_in: report.State | None = None  # the last state read, before Buff's changes
+
+    def resync(self) -> report.State | None:
+        try:
+            values = {code: self.dev.absinfo(code).value for code in self.decoder.ranges}
+            return self.decoder.reset(set(self.dev.active_keys()), values)
+        except OSError:
+            return None
+
+    def poll_battery(self, now: float) -> bool:
+        """The battery as Linux's driver reports it (most wireless pads do)."""
+        if not getattr(self, "supply", None) or now < self.next_battery:
+            return False
+        self.next_battery = now + self.BATTERY_EVERY
+        level, state = generic.read_battery(self.supply)
+        if level is None:
+            return False
+        charge = (status.CHARGING if state == "charging" else status.FULL if state == "full"
+                  else status.ON_BATTERY)
+        if not hasattr(self, "charge_watch"):
+            self.charge_watch = battery.ChargeWatch()
+        self.charge_watch.update(level, charge, self.kind == "wired")
+        changed = (level, charge) != (self.battery, self.charge)
+        self.battery, self.charge = level, charge
+        return changed
 
 
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
@@ -1644,15 +1814,29 @@ def main() -> int:
                     if now >= next_look:  # a controller switched on or plugged in?
                         next_look = now + 1
                         open_nodes = {se.node for se in sessions()}
-                        found = device.controllers()
+                        found = device.controllers() + generic.find()
                         new = [m.node for m in found if m.decoder and m.node not in open_nodes]
+                        driven = {m.node for m in found if m.decoder}
+                        for sl in list(slots.values()):  # chosen to be left alone after all
+                            if isinstance(sl.session, GenericSession) and sl.session.node not in driven \
+                                    and os.path.exists(sl.session.node):
+                                log.info("player %d's controller: left as Linux sees it, as chosen", sl.player)
+                                drop(sl, now)
                         for node in list(appeared):
                             if node not in new:
                                 del appeared[node]
                         strangers = [m for m in found if m.decoder is None]
                         for m in strangers:  # say once per controller; never take it over
                             key = (m.vendor, m.product, m.how)
-                            if key not in announced:
+                            if key not in announced and m.how == "ask":
+                                announced.add(key)
+                                log.info("%s (%04x:%04x) found: left as Linux sees it until "
+                                         "it's chosen in the app", m.name, m.vendor, m.product)
+                                status.notify(f"Buff found a {m.name}",
+                                              "It works as it always has. To remap it and use "
+                                              "profiles and the Quick Menu with it, open Buff and "
+                                              "choose Use with Buff.")
+                            elif key not in announced and m.how != "left":
                                 announced.add(key)
                                 log.warning("%s (%04x:%04x) left as Linux sees it: %s", m.name,
                                             m.vendor, m.product, m.reason)
@@ -1673,7 +1857,8 @@ def main() -> int:
                             if n > 1 and now - appeared.setdefault(node, now) < JOIN_WAIT:
                                 continue  # maybe player 1 switching connection: wait for it to go
                             try:  # the pad is made only once the controller opens, never in vain
-                                se = Session(node, slots[n].pad if n in slots else None, cfg,
+                                kind = GenericSession if node.startswith("/dev/input/") else Session
+                                se = kind(node, slots[n].pad if n in slots else None, cfg,
                                              keys.view(n), mouse, others=bool(open_nodes))
                             except PermissionError as e:
                                 # Normal for a second after the controller appears, while the

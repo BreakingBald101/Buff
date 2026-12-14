@@ -123,7 +123,9 @@ GLOBAL_FIELDS = ("menu_button", "history_button", "popups", "menu_light", "menu_
                  "menu_hidden", "menu_order", "history_rows", "history_seconds",
                  "history_position", "history_x", "history_y", "history_size",
                  "history_opacity", "history_right_stick", "history_timing")
-MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))  # Player is a shift
+HOME_HOLD = "HOME_HOLD"  # the Guide / PS button, held: for pads with no spare button
+HOME_HOLD_S = 0.5  # how long: longer than a tap-hold, so Steam's Guide presses stay quick
+MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"), HOME_HOLD)  # Player is a shift
 
 DEFAULT_TEXT = """\
 # Buff settings. Changes apply within a second, even mid-game.
@@ -495,7 +497,7 @@ def _from_raw(raw: dict) -> Config:
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
     hb = raw.get("quick_menu", {}).get("history_button", "none")
-    if hb in MENU_BUTTONS:
+    if hb in MENU_BUTTONS and hb != HOME_HOLD:  # (only the Quick Menu takes the Guide hold)
         c.history_button = hb
     mb = raw.get("quick_menu", {}).get("button", "none")
     if mb in MENU_BUTTONS:

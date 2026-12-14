@@ -1,0 +1,379 @@
+"""Any gamepad Linux knows: Xbox, PlayStation, Switch Pro, 8BitDo and the rest.
+
+SCUF controllers are read raw (see device and layout). Every other gamepad is read through
+the input device Linux makes for it (/dev/input/eventN), which already names its buttons.
+Buff only takes one over when the person says so (`chosen`): until then it's left as Linux
+sees it, so nobody who only wanted Steam's handling is surprised.
+
+Linux's drivers disagree on two things, so they're looked up by driver:
+  - which code is the top face button: Xbox pads (xpad) send BTN_X (0x133) for X, on the
+    left, while PlayStation and most others send it for the top button (BTN_NORTH);
+  - the old hid-sony driver puts the right stick on Z/RZ and the triggers on RX/RY.
+A layout taught with Tools → Check the button layout always wins.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from buff import report
+
+EV_SYN, EV_KEY, EV_ABS, EV_FF = 0x00, 0x01, 0x03, 0x15
+SYN_REPORT, SYN_DROPPED = 0, 3
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
+ABS_HAT0X, ABS_HAT0Y = 0x10, 0x11
+BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST = 0x130, 0x131, 0x132, 0x133, 0x134
+FF_RUMBLE = 0x50
+BUS_BLUETOOTH = 0x05
+
+# Linux's button codes -> Buff's names (BTN_NORTH and BTN_WEST are decided per driver)
+BUTTONS = {
+    BTN_SOUTH: "A", BTN_EAST: "B", 0x136: "LB", 0x137: "RB", 0x13A: "VIEW", 0x13B: "MENU",
+    0x13C: "HOME", 0x13D: "LS", 0x13E: "RS",
+    0x220: "DUP", 0x221: "DDOWN", 0x222: "DLEFT", 0x223: "DRIGHT",
+    # back paddles (Xbox Elite and others): left upper, right upper, left lower, right lower
+    0x224: "PADDLE_L1", 0x225: "PADDLE_R1", 0x226: "PADDLE_L2", 0x227: "PADDLE_R2",
+}
+DIGITAL_TRIGGERS = {0x138: "LT", 0x139: "RT"}  # pads whose triggers are only on or off
+# Drivers that send BTN_X (0x133) for the X button on the left, as Xbox pads label it.
+LEGACY_XY = {"xpad"}
+OLD_SONY = {"sony"}  # hid-sony (before hid-playstation): right stick on Z/RZ
+
+CHOICES = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "buff" / "controllers.json"
+
+
+def is_gamepad(keys: set[int], axes: set[int]) -> bool:
+    return BTN_SOUTH in keys and ABS_X in axes and ABS_Y in axes
+
+
+def ident(vendor: int, product: int) -> str:
+    return f"{vendor:04x}:{product:04x}"
+
+
+# ---- the person's choice: use it with Buff or leave it ----------------------------------
+
+def choices(path: Path = CHOICES) -> dict[str, bool]:
+    from buff.files import read_json
+    return {k: v for k, v in read_json(path).items() if isinstance(v, bool)}
+
+
+def chosen(vendor: int, product: int, path: Path = CHOICES) -> bool | None:
+    """True: drive it. False: leave it. None: not asked yet."""
+    return choices(path).get(ident(vendor, product))
+
+
+def choose(vendor: int, product: int, use: bool, path: Path = CHOICES) -> None:
+    import json
+    now = choices(path)
+    now[ident(vendor, product)] = use
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(now, indent=1))
+    os.replace(tmp, path)
+
+
+# ---- reading it ---------------------------------------------------------------------------
+
+@dataclass
+class Axis:
+    lo: int
+    hi: int
+
+    def stick(self, v: int) -> int:
+        """-32768..32767, centred, whatever the device's own range."""
+        span = self.hi - self.lo
+        if span <= 0:
+            return 0
+        x = (v - self.lo) / span * 65535 - 32768
+        return max(-32768, min(32767, round(x)))
+
+    def trigger(self, v: int) -> int:
+        span = self.hi - self.lo
+        if span <= 0:
+            return 0
+        return max(0, min(1023, round((v - self.lo) / span * 1023)))
+
+
+@dataclass
+class Decoder:
+    """Linux's events for one gamepad -> Buff's State, one snapshot per SYN_REPORT."""
+    sticks: dict[int, tuple[str, int]]          # axis code -> ("LX", +1 or -1)
+    triggers: dict[int, str]                    # axis code -> "LT"/"RT"
+    buttons: dict[int, str]                     # key code -> Buff's name
+    ranges: dict[int, Axis]
+    hat: bool = False
+    state: report.State = field(default_factory=report.State)
+    # (the same shape as layout.Decoder where caps looks at it)
+    hat_buttons: list = field(default_factory=list)
+    extras: list = field(default_factory=list)
+    report_id: int = -1
+    headset_bit: int | None = None
+
+    def names(self) -> list[str]:
+        out = set(self.buttons.values()) | set(self.triggers.values())
+        if self.hat:
+            out |= {"DUP", "DDOWN", "DLEFT", "DRIGHT"}
+        return sorted(out - {"LT", "RT"})
+
+    def event(self, etype: int, code: int, value: int) -> report.State | None:
+        """Take one event; at the end of a group, the controller's state now."""
+        st = self.state
+        if etype == EV_KEY:
+            name = self.buttons.get(code)
+            if name in ("LT", "RT"):  # a digital trigger
+                setattr(st, name.lower(), 1023 if value else 0)
+            elif name:
+                if value:
+                    st.pressed.add(name)
+                else:
+                    st.pressed.discard(name)
+        elif etype == EV_ABS:
+            if code in self.sticks:
+                name, sign = self.sticks[code]
+                v = self.ranges[code].stick(value) if code in self.ranges else 0
+                setattr(st, name.lower(), max(-32768, min(32767, v * sign)))
+            elif code in self.triggers:
+                setattr(st, self.triggers[code].lower(),
+                        self.ranges[code].trigger(value) if code in self.ranges else 0)
+            elif self.hat and code == ABS_HAT0X:
+                st.pressed -= {"DLEFT", "DRIGHT"}
+                if value:
+                    st.pressed.add("DLEFT" if value < 0 else "DRIGHT")
+            elif self.hat and code == ABS_HAT0Y:
+                st.pressed -= {"DUP", "DDOWN"}
+                if value:
+                    st.pressed.add("DUP" if value < 0 else "DDOWN")
+        elif etype == EV_SYN and code == SYN_REPORT:
+            return st.copy()
+        return None
+
+    def reset(self, keys_down: set[int], values: dict[int, int]) -> report.State:
+        """After lost events (SYN_DROPPED): the state read back from the device."""
+        self.state = report.State()
+        for code in keys_down:
+            self.event(EV_KEY, code, 1)
+        for code, v in values.items():
+            self.event(EV_ABS, code, v)
+        return self.state.copy()
+
+
+def decoder_for(keys: set[int], absinfo: dict[int, tuple[int, int]], driver: str,
+                taught: dict | None = None) -> Decoder:
+    """How to read a gamepad, from what it has (`absinfo`: axis -> (min, max)) and its
+    Linux driver; `taught`: what the layout check saved for it, if it was taught."""
+    ranges = {c: Axis(lo, hi) for c, (lo, hi) in absinfo.items()}
+    if taught:
+        d = _from_taught(taught, ranges)
+        if d is not None:
+            return d
+    buttons = {c: n for c, n in BUTTONS.items() if c in keys}
+    if driver in LEGACY_XY:
+        top, left = BTN_WEST, BTN_NORTH   # xpad: BTN_X (0x133) is X, BTN_Y (0x134) is Y
+    else:
+        top, left = BTN_NORTH, BTN_WEST   # by position
+    if top in keys:
+        buttons[top] = "Y"
+    if left in keys:
+        buttons[left] = "X"
+    sticks = {ABS_X: ("LX", 1), ABS_Y: ("LY", 1)}
+    triggers: dict[int, str] = {}
+    if driver in OLD_SONY or (ABS_RX not in absinfo and ABS_Z in absinfo and ABS_RZ in absinfo):
+        sticks.update({ABS_Z: ("RX", 1), ABS_RZ: ("RY", 1)})
+        triggers = {ABS_RX: "LT", ABS_RY: "RT"}
+    else:
+        sticks.update({ABS_RX: ("RX", 1), ABS_RY: ("RY", 1)})
+        triggers = {ABS_Z: "LT", ABS_RZ: "RT"}
+    sticks = {c: v for c, v in sticks.items() if c in absinfo}
+    triggers = {c: v for c, v in triggers.items() if c in absinfo}
+    for code, name in DIGITAL_TRIGGERS.items():  # only if there's no analogue one
+        if code in keys and name not in triggers.values():
+            buttons[code] = name
+    return Decoder(sticks, triggers, buttons, ranges, hat=ABS_HAT0X in absinfo)
+
+
+def _from_taught(saved: dict, ranges: dict[int, Axis]) -> Decoder | None:
+    """A layout the person taught with the layout check (Linux's codes, by Buff's name)."""
+    c = saved.get("controls")
+    if not isinstance(c, dict):
+        return None
+    try:
+        sticks = {}
+        for axis in ("LX", "LY", "RX", "RY"):
+            plus = c[axis + "+"]
+            sticks[int(plus["code"])] = (axis, 1 if plus["sign"] > 0 else -1)
+        triggers, buttons = {}, {}
+        for t in ("LT", "RT"):
+            if c[t].get("type") == "key":
+                buttons[int(c[t]["code"])] = t
+            else:
+                triggers[int(c[t]["code"])] = t
+        for name in ("A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS"):
+            if name in c:
+                buttons[int(c[name]["code"])] = name
+        hat = False
+        for d in ("DUP", "DDOWN", "DLEFT", "DRIGHT"):
+            if d in c and c[d].get("type") == "hat":
+                hat = True
+            elif d in c:
+                buttons[int(c[d]["code"])] = d
+        from buff.layout import LEARNED_EXTRAS
+        extra = sorted((k for k in c if k.startswith("P") and k[1:].isdigit()), key=lambda k: int(k[1:]))
+        for i, k in enumerate(extra[:len(LEARNED_EXTRAS)]):
+            buttons[int(c[k]["code"])] = LEARNED_EXTRAS[i]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return Decoder(sticks, triggers, buttons, ranges, hat=hat)
+
+
+# ---- what Linux says about it -----------------------------------------------------------
+
+INPUT_ROOT = "/sys/class/input"  # (tests point these at a pretend /sys)
+SYS_CLASS = "/sys/class"
+
+
+def sys_device(node: str) -> str:
+    """The device behind /dev/input/eventN in /sys."""
+    return os.path.realpath(f"{INPUT_ROOT}/{os.path.basename(node)}/device")
+
+
+def is_virtual(node: str) -> bool:
+    """Made by a program (Buff's own pad, Steam's): never a controller to drive."""
+    return "/devices/virtual/" in sys_device(node)
+
+
+def driver_of(node: str) -> str:
+    """The kernel driver behind it: 'xpad', 'playstation', 'sony', 'nintendo', 'hid-generic'…"""
+    d = sys_device(node)
+    for up in (d, os.path.dirname(d), os.path.dirname(os.path.dirname(d))):
+        link = os.path.join(up, "driver")
+        if os.path.islink(link):
+            return os.path.basename(os.path.realpath(link))
+    return ""
+
+
+def usb_device(node: str) -> str | None:
+    """The USB device the gamepad is on (None over Bluetooth)."""
+    d = sys_device(node)
+    while d and d != "/":
+        if os.path.exists(os.path.join(d, "idVendor")):
+            return d
+        d = os.path.dirname(d)
+    return None
+
+
+def has_sound(node: str, root: str | None = None) -> bool:
+    """A headset jack: a sound card on the same USB device (a PS4 pad on a cable has one)."""
+    usb = usb_device(node)
+    if not usb:
+        return False
+    for card in glob.glob(f"{root or SYS_CLASS}/sound/card*"):
+        if os.path.realpath(f"{card}/device").startswith(usb + "/"):
+            return True
+    return False
+
+
+def battery_supply(node: str) -> str | None:
+    """The power_supply folder for its battery, if its driver reports one."""
+    d = sys_device(node)
+    for supply in glob.glob(f"{SYS_CLASS}/power_supply/*"):
+        if not os.path.exists(f"{supply}/capacity"):
+            continue
+        owner = os.path.realpath(f"{supply}/device")
+        if owner and owner != "/" and (d == owner or d.startswith(owner + "/")):
+            return supply
+    return None
+
+
+def read_battery(supply: str) -> tuple[int | None, str]:
+    """(percent, 'charging' / 'full' / 'discharging' / '')."""
+    try:
+        level = int(Path(supply, "capacity").read_text().strip())
+    except (OSError, ValueError):
+        level = None
+    try:
+        state = Path(supply, "status").read_text().strip().lower()
+    except OSError:
+        state = ""
+    return level, state
+
+
+def nice_name(name: str, vendor: int) -> str:
+    """'Sony Interactive Entertainment Wireless Controller' -> 'PlayStation controller'."""
+    low = name.lower()
+    if vendor == 0x054C or "sony" in low or "dualsense" in low or "dualshock" in low:
+        return "PlayStation controller" if "dualsense" not in low else "DualSense controller"
+    if vendor == 0x045E or "xbox" in low or "x-box" in low:
+        return "Xbox controller"
+    if vendor == 0x057E or "nintendo" in low or "pro controller" in low:
+        return "Switch Pro controller" if "pro" in low else "Nintendo controller"
+    if vendor == 0x2DC8 or "8bitdo" in low:
+        return "8BitDo controller"
+    return name.strip() or "Gamepad"
+
+
+# ---- finding them -------------------------------------------------------------------------
+
+def _bitmap(path: str) -> set[int]:
+    """A /sys capabilities bitmap ('1f0000 0 0 ...', most significant word first)."""
+    try:
+        words = Path(path).read_text().split()
+    except (OSError, ValueError):
+        return set()
+    bits, word_bits = set(), 64 if os.uname().machine.endswith("64") else 32
+    for i, w in enumerate(reversed(words)):
+        try:
+            v = int(w, 16)
+        except ValueError:
+            return set()
+        n = 0
+        while v:
+            if v & 1:
+                bits.add(i * word_bits + n)
+            v >>= 1
+            n += 1
+    return bits
+
+
+def _read(path: str) -> str:
+    try:
+        return Path(path).read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def find(root: str | None = None) -> list:
+    """Every real gamepad other than a SCUF one (SCUF ones are read raw), as device.Match:
+    decoder 'evdev' if the person chose to use it with Buff; None (how 'ask' or 'left')
+    if not. Looked up in /sys, so nothing is opened."""
+    from buff import device
+    found = []
+    root = root or INPUT_ROOT
+    for ev in sorted(glob.glob(f"{root}/event*"), key=lambda p: int(p.rsplit("event", 1)[1] or 0)
+                     if p.rsplit("event", 1)[1].isdigit() else 0):
+        node = "/dev/input/" + os.path.basename(ev)
+        dev = os.path.realpath(f"{ev}/device")
+        if "/devices/virtual/" in dev:
+            continue
+        keys, axes = _bitmap(f"{dev}/capabilities/key"), _bitmap(f"{dev}/capabilities/abs")
+        if not is_gamepad(keys, axes):
+            continue
+        try:
+            vendor, product = int(_read(f"{dev}/id/vendor"), 16), int(_read(f"{dev}/id/product"), 16)
+            bus = int(_read(f"{dev}/id/bustype") or "0", 16)
+        except ValueError:
+            continue
+        if vendor in device.VENDORS:
+            continue  # a SCUF: the raw reader has it
+        name = nice_name(_read(f"{dev}/name"), vendor)
+        conn = "wireless" if bus == BUS_BLUETOOTH or "wireless" in _read(f"{dev}/name").lower() else "wired"
+        pick = chosen(vendor, product)
+        if pick:
+            found.append(device.Match(node, vendor, product, name, conn, "evdev", "generic"))
+        else:
+            found.append(device.Match(node, vendor, product, name, conn, None,
+                                      "ask" if pick is None else "left",
+                                      "Buff can drive it: open Buff to choose"))
+    return found

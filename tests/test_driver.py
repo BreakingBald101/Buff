@@ -574,6 +574,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
                                                                                  close=lambda: None), False))
     monkeypatch.setattr(driver, "VirtualPad", Pad)
     monkeypatch.setattr(driver, "Session", FakeSession)
+    monkeypatch.setattr(driver.generic, "find", lambda: [])
     monkeypatch.setattr(driver.device, "controllers", lambda: [
         types.SimpleNamespace(node=n, decoder=True) for n in nodes])
     monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0],

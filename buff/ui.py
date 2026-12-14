@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import __version__, caps, device, profiles, status, tuning, updates
+from buff import __version__, caps, device, generic, profiles, status, tuning, updates
 from buff import control, presets, rumble
 from buff.view import ControllerView
 from buff import theme
@@ -70,6 +70,7 @@ EXTRA_NAMES = {
     "PADDLE_R1": "Paddle P3 (back, right inner)", "PADDLE_R2": "Paddle P4 (back, right outer)",
     "SAX_L": "S1 (left side)", "SAX_R": "S2 (right side)",
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
+    "HOME_HOLD": "Hold the Guide / PS button",
     "PROFILE": "Player button (below the SCUF button)",
 }
 MAIN_NAMES = {
@@ -142,7 +143,7 @@ def players_text(note: dict, connection: bool = True) -> str:
 
 def strangers_text(note: dict) -> str:
     """'' or a nudge about controllers Buff found but doesn't drive yet."""
-    strangers = note.get("unrecognised") or []
+    strangers = [s for s in note.get("unrecognised") or [] if s.get("how") not in ("ask", "left")]
     if not strangers:
         return ""
     names = ", ".join(s["name"] for s in strangers)
@@ -944,6 +945,8 @@ def history_box() -> QGroupBox:
     history = QComboBox()
     history.setObjectName("button_pick")
     for b in tuning.MENU_BUTTONS:
+        if b == tuning.HOME_HOLD:
+            continue  # (only the Quick Menu opens on the Guide hold)
         history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
     history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
 
@@ -1747,7 +1750,7 @@ def fit_button_pick(combo: QComboBox, found: dict | None) -> bool:
     left = False
     for i in range(combo.count()):
         b = combo.itemData(i)
-        there = b == "none" or caps.has(found, b)
+        there = b == "none" or caps.has(found, "HOME" if b == tuning.HOME_HOLD else b)
         left |= there and b != "none"
         if hasattr(view, "setRowHidden"):
             view.setRowHidden(i, not there and i != combo.currentIndex())
@@ -3519,7 +3522,11 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.tools = scrolling(checks, find_box(), backup_box(), self.rumble_box(), DriftCheck(main))
+        self.others_box = QGroupBox("Other controllers")
+        self.others_col = QVBoxLayout(self.others_box)
+        self.show_others()
+        self.tools = scrolling(checks, self.others_box, find_box(), backup_box(), self.rumble_box(),
+                               DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
@@ -3658,6 +3665,47 @@ class AdvancedPage(QWidget):
         except OSError:
             where = ""
         self.report_note.setText(f"Copied{where}. Paste it into a new issue on GitHub.")
+
+    def show_others(self) -> None:
+        """Xbox, PlayStation and other pads: which ones Buff drives, and a switch for each."""
+        while self.others_col.count():
+            item = self.others_col.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                lay = item.layout()
+                while lay.count():
+                    w = lay.takeAt(0).widget()
+                    if w:
+                        w.deleteLater()
+        intro = QLabel("Buff can drive any gamepad Linux knows: Xbox, PlayStation, Switch Pro, "
+                       "8BitDo and others. It asks when it first sees one. If one's buttons come "
+                       "out wrong, Check the button layout (above) teaches it.")
+        intro.setWordWrap(True)
+        self.others_col.addWidget(intro)
+        picks = generic.choices()
+        if not picks:
+            self.others_col.addWidget(theme.muted(QLabel("None yet.")))
+        for ids, use in sorted(picks.items()):
+            try:
+                vendor = int(ids.split(":")[0], 16)
+            except ValueError:
+                continue
+            row = QHBoxLayout()
+            row.addWidget(QLabel(f"{generic.nice_name('', vendor)} ({ids}): "
+                                 + ("Buff drives it" if use else "left as Linux sees it")), 1)
+            flip = QPushButton("Leave it" if use else "Use with Buff")
+            flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
+            row.addWidget(flip)
+            self.others_col.addLayout(row)
+
+    def flip_other(self, ids: str, use: bool) -> None:
+        try:
+            vendor, product = (int(x, 16) for x in ids.split(":"))
+            generic.choose(vendor, product, use)
+        except (OSError, ValueError):
+            pass
+        self.show_others()
 
     def rumble_box(self) -> QGroupBox:
         box = QGroupBox("Rumble")
@@ -3809,12 +3857,33 @@ class MainWindow(QMainWindow):
         reopen.clicked.connect(self.reopen)
         stale_row.addWidget(reopen)
         self.stale.setVisible(False)
+        self.offer = QFrame()
+        self.offer.setObjectName("savebar")
+        offer_row = QHBoxLayout(self.offer)
+        offer_row.setContentsMargins(12, 6, 12, 6)
+        self.offer_text = QLabel()
+        self.offer_text.setWordWrap(True)
+        offer_row.addWidget(self.offer_text, 1)
+        use = QPushButton("Use with Buff")
+        use.setObjectName("primary")
+        use.setToolTip(tip_text("Buff reads this controller and games see Buff's pad instead: "
+                                "remapping, profiles, macros and the Quick Menu all work with it."))
+        use.clicked.connect(lambda: self.choose_controller(True))
+        leave = QPushButton("Leave it")
+        leave.setToolTip(tip_text("Buff won't touch it, and won't ask again. Tools → Other "
+                                  "controllers changes this."))
+        leave.clicked.connect(lambda: self.choose_controller(False))
+        offer_row.addWidget(use)
+        offer_row.addWidget(leave)
+        self.offer.setVisible(False)
+        self.offered: dict | None = None
         self.code_stamp = code_stamp()
         self.new_code_seen: tuple | None = None  # new files noticed, waiting for them to settle
         self.file_seen: tuple | None = None  # (file, when changed) of the settings on show
         col = QVBoxLayout()
         col.addLayout(top)
         col.addWidget(self.stale)
+        col.addWidget(self.offer)
         col.addWidget(self.update_label)
         col.addWidget(tabs, 1)
         root = QWidget()
@@ -3933,6 +4002,48 @@ class MainWindow(QMainWindow):
                 "get it and run install.sh again. Your settings are kept.")
             self.update_label.setVisible(True)
 
+    def show_offer(self, note: dict) -> None:
+        """A gamepad Buff could drive but hasn't been told to: offer it, one at a time."""
+        ask = next((m for m in note.get("unrecognised") or [] if m.get("how") == "ask"
+                    and isinstance(m.get("ids"), str) and ":" in m["ids"]), None)
+        self.offered = ask
+        if ask:
+            self.offer_text.setText(
+                f"<b>Buff found a {ask['name']}.</b> It works as it always has. Use it with Buff "
+                "to remap it, give it game profiles and open the Quick Menu with it?")
+        self.offer.setVisible(bool(ask))
+
+    def choose_controller(self, use: bool) -> None:
+        m = self.offered
+        if not m:
+            return
+        try:
+            vendor, product = (int(x, 16) for x in m["ids"].split(":"))
+            generic.choose(vendor, product, use)
+        except (OSError, ValueError) as e:
+            self.offer_text.setText(f"Couldn't save that: {e}")
+            return
+        self.offer.setVisible(False)
+        self.advanced.show_others()
+        if not use:
+            return
+        lines = [f"Buff takes over the {m['name']} within a few seconds."]
+        c = tuning.load(tuning.CONFIG_PATH)
+        if c.menu_button == "none":
+            c.menu_button = tuning.HOME_HOLD
+            try:
+                tuning.save(c, tuning.CONFIG_PATH)
+                lines.append("Hold its Guide / PS button for half a second to open the Quick "
+                             "Menu (a quick press still goes to the game). Settings → Quick Menu "
+                             "Overlay changes this.")
+            except OSError:
+                pass
+        if "playstation" in m["name"].lower() or "dualsense" in m["name"].lower():
+            lines.append("Steam can also read PlayStation controllers directly. If a Steam game "
+                         "sees every press twice, turn off <i>PlayStation Controller Support</i> "
+                         "in Steam → Settings → Controller.")
+        QMessageBox.information(self, "Buff", "<p>" + "</p><p>".join(lines) + "</p>")
+
     def adapt(self, found: dict | None) -> None:
         """Follow the connected controller everywhere (see SettingsPage.adapt)."""
         if getattr(self, "adapted", "unset") == found:
@@ -3964,6 +4075,7 @@ class MainWindow(QMainWindow):
         note = status.read() if on else {}
         self.show_connection(note)
         self.adapt(caps.current(note))
+        self.show_offer(note)
         self.off_button.setVisible(bool(note.get("connected")) and any(
             c.get("connection") == "wireless" for c in note.get("controllers") or []))
         self.driver_label.setText(

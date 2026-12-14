@@ -130,3 +130,47 @@ def buzz(node: str, heavy: int, light: int, seconds: float = 0.5) -> None:
             time.sleep(REFRESH / 2)
     finally:
         m.close()
+
+
+class EvdevMotors:
+    """Rumble for any gamepad Linux drives (Xbox, PlayStation, Switch Pro…), through its
+    input device: the same set() and close() as Motors. One rumble effect is kept on the
+    device and changed in place; while it runs it's played again before it ends."""
+
+    LENGTH_MS = 300  # each play lasts this long: a stuck driver can't leave it buzzing
+
+    def __init__(self, dev, clock=time.monotonic) -> None:
+        self.dev, self.clock = dev, clock
+        self.id = -1
+        self.last: tuple[int, int] | None = None
+        self.sent_at = 0.0
+
+    def set(self, heavy: int, light: int) -> None:
+        from evdev import ecodes, ff
+        now = self.clock()
+        running = heavy > 0 or light > 0
+        if (heavy, light) == self.last and not (running and now - self.sent_at >= REFRESH):
+            return
+        if not running:
+            if self.id >= 0:
+                self.dev.write(ecodes.EV_FF, self.id, 0)
+        else:
+            h, li = (max(0, min(255, int(v))) * 257 for v in (heavy, light))
+            effect = ff.Effect(ecodes.FF_RUMBLE, self.id, 0, ff.Trigger(0, 0),
+                               ff.Replay(self.LENGTH_MS, 0),
+                               ff.EffectType(ff_rumble_effect=ff.Rumble(strong_magnitude=h,
+                                                                        weak_magnitude=li)))
+            self.id = self.dev.upload_effect(effect)  # (a new one, or this one changed)
+            self.dev.write(ecodes.EV_FF, self.id, 1)
+        self.last, self.sent_at = (heavy, light), now
+
+    def close(self) -> None:
+        if self.id < 0:
+            return
+        try:
+            from evdev import ecodes
+            self.dev.write(ecodes.EV_FF, self.id, 0)
+            self.dev.erase_effect(self.id)
+        except OSError:
+            pass
+        self.id = -1

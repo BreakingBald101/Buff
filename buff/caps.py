@@ -38,6 +38,8 @@ def has_sound(hidraw: str, root: str = "/sys/class") -> bool:
 
 def buttons_of(decoder) -> list[str]:
     """Every button Buff's names give this controller (main and extra)."""
+    if hasattr(decoder, "names"):  # another make's pad (generic.Decoder) says itself
+        return decoder.names()
     names = {name for _f, name in decoder.buttons}
     names |= {name for _f, name in decoder.hat_buttons}
     names |= {name for _bit, name in decoder.extras}
