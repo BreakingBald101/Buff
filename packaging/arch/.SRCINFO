@@ -19,6 +19,6 @@ pkgbase = buff
 	optdepends = noise-suppression-for-voice: the mic noise filter
 	optdepends = layer-shell-qt: the quick menu over fullscreen games on KDE, Sway and Hyprland
 	source = buff-0.13.6.tar.gz::https://github.com/BreakingBald101/Buff/archive/refs/tags/v0.13.6.tar.gz
-	sha256sums = SKIP
+	sha256sums = d31b53091b5d4ff1f638eb0f73e70158baded75593522a724251d766f0a7b9e1
 
 pkgname = buff
