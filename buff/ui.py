@@ -3650,6 +3650,14 @@ class MainWindow(QMainWindow):
         for w in (self.power_icon, self.power_text, self.signal_icon, self.signal_text):
             top.addWidget(w)
             w.setVisible(False)
+        self.off_button = QPushButton("Switch off")
+        self.off_button.setToolTip(tip_text(
+            "Switches the controller off: put it down and it goes about 5 seconds after its "
+            "last press. Press its home button to switch it on again. Wireless only: on the "
+            "cable, USB keeps it on."))
+        self.off_button.clicked.connect(self.switch_off)
+        self.off_button.setVisible(False)
+        top.addWidget(self.off_button)
         top.addSpacing(8)
         top.addWidget(self.driver_label, 1)
         top.addWidget(self.driver_button)
@@ -3823,10 +3831,14 @@ class MainWindow(QMainWindow):
                                       "(run install.sh)")
             self.driver_button.setVisible(False)
             self.connection.setVisible(False)
+            self.off_button.setVisible(False)
             return
         on = driver_active()
         self.show_power(status.read() if on else {})
-        self.show_connection(status.read() if on else {})
+        note = status.read() if on else {}
+        self.show_connection(note)
+        self.off_button.setVisible(bool(note.get("connected")) and any(
+            c.get("connection") == "wireless" for c in note.get("controllers") or []))
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
@@ -3874,6 +3886,21 @@ class MainWindow(QMainWindow):
             self.power_text.setStyleSheet(f"color: {batteryicon.RED}; font-weight: bold;")
         else:
             self.power_text.setStyleSheet("")
+
+    def switch_off(self) -> None:
+        """Ask the driver to switch the wireless controllers off."""
+        try:
+            status.POWER_OFF_PATH.touch()
+        except OSError as e:
+            QMessageBox.warning(self, "Buff", f"Couldn't ask the driver: {e}")
+            return
+        self.off_button.setEnabled(False)
+        self.off_button.setText("Put it down…")
+
+        def ready() -> None:
+            self.off_button.setEnabled(True)
+            self.off_button.setText("Switch off")
+        QTimer.singleShot(10000, ready)
 
     def show_connection(self, note: dict) -> None:
         text = connection_text(note)

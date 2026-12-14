@@ -43,6 +43,7 @@ RUNTIME = _runtime()
 STATUS_PATH = RUNTIME / "buff-status.json"
 CHOICE_PATH = RUNTIME / "buff-choice"
 FIND_PATH = RUNTIME / "buff-find"  # the app asks the driver to buzz and flash the controllers
+POWER_OFF_PATH = RUNTIME / "buff-power-off"  # the app asks the driver to switch the controllers off
 DESKTOP_ASK_PATH = RUNTIME / "buff-desktop-ask"  # the menu, app or tray asks to switch desktop mode
 
 

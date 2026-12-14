@@ -1318,3 +1318,74 @@ def test_the_driver_rests_while_no_controller_is_connected(monkeypatch):
                 waits=waits)
     assert waits[1] == 0.05  # a controller: quick to answer it
     assert waits[-1] == driver.IDLE_WAIT == 0.5  # none: rests
+
+
+class TimerCommands(ModeCommands):
+    """A controller's sleep timer, as the commands see it."""
+
+    def __init__(self, mode=1, on=True, ms=15 * 60000):
+        super().__init__(mode)
+        self.timer = (on, ms)
+
+    def sleep_timer(self):
+        return self.timer
+
+    def sleep_minutes(self):
+        return round(self.timer[1] / 60000) if self.timer[0] else None
+
+    def set_sleep_ms(self, on, ms, soft=False):
+        self.timer = (on, ms if on else self.timer[1])
+        self.log.append(("timer", on, ms))
+
+
+def _wireless(tmp_path, monkeypatch, cfg=None):
+    monkeypatch.setattr(driver, "SLEEP_RESTORE", tmp_path / "sleep-before-off.json")
+    s = _session_with(cfg or tuning.Config(light_mode="colour", light_colour="#ff0000"))
+    s.kind, s.commands = "wireless", TimerCommands(on=True, ms=20 * 60000)
+    return s
+
+
+def test_switching_off_sets_a_short_timer_and_puts_the_real_one_back(tmp_path, monkeypatch):
+    s = _wireless(tmp_path, monkeypatch)
+    s.soft, s.shown_light = True, ((255, 0, 0),)
+    assert s.power_off(100.0)
+    assert s.commands.timer == (True, driver.OFF_TIMER_MS)
+    assert not s.soft and "hardware" in s.commands.log  # it only sleeps in its own mode
+    assert s.power_off(101.0)  # pressed twice: the real timer is still the one saved
+    # it switched off; next time it connects, the driver puts the real timer back
+    s2 = _wireless(tmp_path, monkeypatch, tuning.Config(sleep=-1))  # "leave it as it is"
+    s2.commands.timer = (True, driver.OFF_TIMER_MS)
+    s2.apply_sleep()
+    assert s2.commands.timer == (True, 20 * 60000)
+    assert not driver.SLEEP_RESTORE.exists()
+
+
+def test_picked_up_again_it_stays_on(tmp_path, monkeypatch):
+    s = _wireless(tmp_path, monkeypatch)
+    told = []
+    monkeypatch.setattr(driver.status, "notify", lambda title, body, urgent=False: told.append(title))
+    s.power_off(100.0)
+    s.off_check(110.0)
+    assert s.commands.timer == (True, driver.OFF_TIMER_MS)  # still waiting
+    s.off_check(100.0 + driver.OFF_WAIT + 1)
+    assert s.commands.timer == (True, 20 * 60000) and told == ["Controller stayed on"]
+
+
+def test_on_the_cable_it_stays_on(tmp_path, monkeypatch):
+    s = _wireless(tmp_path, monkeypatch)
+    s.kind = "wired"
+    assert not s.power_off(100.0)
+    assert s.commands.timer == (True, 20 * 60000) and not driver.SLEEP_RESTORE.exists()
+
+
+@pytest.mark.parametrize("saved, back", [
+    ('{"on": false, "ms": 0}', (False, 20 * 60000)),     # never sleeps: kept that way
+    ('{"on": true, "ms": 5000}', (True, 15 * 60000)),    # never a short one put back
+    ("garbage", (True, 15 * 60000)),                     # damaged: a sensible timer
+    ('{"on": "yes", "ms": "x"}', (True, 15 * 60000)),
+])
+def test_a_saved_timer_is_put_back_sensibly(tmp_path, monkeypatch, saved, back):
+    s = _wireless(tmp_path, monkeypatch, tuning.Config(sleep=-1))
+    driver.SLEEP_RESTORE.write_text(saved)
+    s.apply_sleep()
+    assert s.commands.timer == back and not driver.SLEEP_RESTORE.exists()

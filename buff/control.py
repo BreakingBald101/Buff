@@ -171,14 +171,28 @@ class Commands:
         return round(int.from_bytes(r[4:8], "little") / 60000)
 
     def set_sleep(self, minutes: int | None, soft: bool = False) -> None:
-        """Set the sleep timer (None = never sleep). The controller only takes it in
-        software mode, so unless it's there already, switch for a moment and back."""
+        """Set the sleep timer (None = never sleep)."""
+        self.set_sleep_ms(minutes is not None, (minutes or 0) * 60000, soft)
+
+    def sleep_timer(self) -> tuple[bool, int]:
+        """The sleep timer exactly as the controller has it: (on, milliseconds)."""
+        on = self.get(PROP_SLEEP_ON) != 0
+        r = self.request([GET, PROP_SLEEP_MS, 0x00])
+        if r[3] != 0:
+            raise CommandError(f"get sleep timer refused (status {r[3]:#04x})")
+        return on, int.from_bytes(r[4:8], "little")
+
+    def set_sleep_ms(self, on: bool, ms: int, soft: bool = False) -> None:
+        """Set the sleep timer in milliseconds (a few seconds switches the controller off
+        soon after it's put down). The controller only takes it in software mode, so
+        unless it's there already, switch for a moment and back."""
         if not soft:
             self.set(PROP_MODE, SOFTWARE)
         try:
-            self.set(PROP_SLEEP_ON, 0 if minutes is None else 1)
-            if minutes is not None:
-                r = self.request([SET, PROP_SLEEP_MS, 0x00, *(minutes * 60000).to_bytes(4, "little")])
+            self.set(PROP_SLEEP_ON, 1 if on else 0)
+            if on:
+                ms = max(1000, min(int(ms), 0xFFFFFFFF))
+                r = self.request([SET, PROP_SLEEP_MS, 0x00, *ms.to_bytes(4, "little")])
                 if r[3] != 0:
                     raise CommandError(f"set sleep timer refused (status {r[3]:#04x})")
         finally:

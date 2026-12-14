@@ -389,9 +389,63 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't check eco mode: %s", e)
 
+    def power_off(self, now: float) -> bool:
+        """Switch a wireless controller off, as there's no command for it: its own sleep
+        timer, set to a few seconds, does it once it's put down. The real timer is kept
+        in a file and put back when it next connects (even after a reboot). Never
+        raises; False if it can't (on the cable it's powered by USB and stays on)."""
+        if not self.commands or getattr(self, "kind", "") != "wireless":
+            return False
+        try:
+            if not SLEEP_RESTORE.exists():  # a second press mustn't save the short one
+                on, ms = self.commands.sleep_timer()
+                from buff.tuning import write_file
+                SLEEP_RESTORE.parent.mkdir(parents=True, exist_ok=True)
+                write_file(SLEEP_RESTORE, json.dumps({"on": on, "ms": ms}))
+            self.resting = True  # it only goes to sleep by itself in its own (hardware) mode
+            self.apply_lights()
+            self.commands.set_sleep_ms(True, OFF_TIMER_MS, soft=self.soft)
+        except (OSError, control.CommandError) as e:
+            log.warning("couldn't switch the controller off: %s", e)
+            self.restore_sleep()
+            return False
+        self.off_until = now + OFF_WAIT
+        log.info("switching player %d's controller off: it goes when it's put down",
+                 getattr(self, "player_no", 1))
+        return True
+
+    def restore_sleep(self) -> None:
+        """Put back the sleep timer a switch-off replaced. Never raises."""
+        self.off_until = 0.0
+        if not self.commands or not SLEEP_RESTORE.exists():
+            return
+        from buff.files import read_json
+        saved = read_json(SLEEP_RESTORE)
+        on, ms = saved.get("on"), saved.get("ms")
+        if not isinstance(on, bool) or not isinstance(ms, int):
+            on, ms = True, 15 * 60000  # damaged: a sensible timer, not seconds or never
+        elif on and ms < 60000:
+            ms = 15 * 60000  # never put a short one back
+        try:
+            self.commands.set_sleep_ms(on, ms, soft=self.soft)
+        except (OSError, control.CommandError) as e:
+            log.warning("couldn't put the sleep timer back yet: %s", e)
+            return
+        SLEEP_RESTORE.unlink(missing_ok=True)
+        log.info("sleep timer put back after switching off")
+
+    def off_check(self, now: float) -> None:
+        """Still on well after a switch-off: it was picked up again, so keep it on."""
+        if getattr(self, "off_until", 0.0) and now > self.off_until:
+            self.restore_sleep()
+            status.notify("Controller stayed on",
+                          "It was used before it could switch off. Put it down and try again.")
+
     def apply_sleep(self) -> None:
         """Set the controller's sleep timer to the settings' choice. Wireless only (it's
         about the battery); never raises."""
+        if self.commands and not getattr(self, "off_until", 0.0):
+            self.restore_sleep()  # after a switch-off, whatever the connection
         if not self.commands or getattr(self, "kind", "") != "wireless":
             return
         try:
@@ -1360,6 +1414,11 @@ def apply_mic_filter(cfg: tuning.Config) -> None:
         log.info("mic chain off")
 
 
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "buff"
+SLEEP_RESTORE = STATE / "sleep-before-off.json"  # the real timer while a switch-off is pending
+OFF_TIMER_MS = 5000  # the controller switches off this long after it's put down
+OFF_WAIT = 30.0  # still on after this: it was picked up again; put the timer back
+
 IDLE_WAIT = 0.5  # seconds between looks round the loop with no controller connected
 
 _CLOCKS = {"gap": None}
@@ -1608,6 +1667,10 @@ def main() -> int:
                     for se in sessions():
                         se.find(now)
                     log.info("finding the controller: buzzing and flashing")
+                if now >= next_find and status.POWER_OFF_PATH.exists():  # the app's Switch off
+                    status.POWER_OFF_PATH.unlink(missing_ok=True)
+                    if not [se for se in sessions() if se.power_off(now)]:
+                        log.info("asked to switch off, but no wireless controller is connected")
                 if now >= next_find and status.DESKTOP_ASK_PATH.exists():  # menu, app or tray
                     status.DESKTOP_ASK_PATH.unlink(missing_ok=True)
                     if sessions():
@@ -1624,7 +1687,8 @@ def main() -> int:
                             se.check_mode(now, resumed)
                         except Exception:  # noqa: BLE001
                             trouble(f"player {getattr(se, 'player_no', 1)}'s check_mode")
-                    for job in (se.poll_battery, se.check_signal, se.idle_check):
+                    for job in (se.poll_battery, se.check_signal, se.idle_check,
+                                getattr(se, "off_check", lambda now: None)):
                         try:  # one failing check mustn't stop the others, or the input
                             job(now)
                         except Exception:  # noqa: BLE001
