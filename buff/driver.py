@@ -358,6 +358,12 @@ class Session:
             log.debug("battery read failed: %s", e)
             self.charge_watch.failed()
             return False
+        return self.battery_now(level, charge)
+
+    def battery_now(self, level: int | None, charge) -> bool:
+        """A fresh battery reading (any make): warnings, the light, the tray badge."""
+        if not hasattr(self, "charge_watch"):
+            self.charge_watch = battery.ChargeWatch()
         before = self.charge_watch.state()[0]
         self.charge_watch.update(level, charge, self.kind == "wired")
         state, why = self.charge_watch.state()
@@ -1366,12 +1372,7 @@ class GenericSession(Session):
             return False
         charge = (status.CHARGING if state == "charging" else status.FULL if state == "full"
                   else status.ON_BATTERY)
-        if not hasattr(self, "charge_watch"):
-            self.charge_watch = battery.ChargeWatch()
-        self.charge_watch.update(level, charge, self.kind == "wired")
-        changed = (level, charge) != (self.battery, self.charge)
-        self.battery, self.charge = level, charge
-        return changed
+        return self.battery_now(level, charge)
 
 
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller

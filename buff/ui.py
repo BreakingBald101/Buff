@@ -4185,8 +4185,8 @@ class MainWindow(QMainWindow):
         note = status.read() if on else {}
         self.show_connection(note)
         self.adapt(caps.current(note))
-        here = tuple(sorted(c.get("ids", "") for c in note.get("controllers") or []
-                            if isinstance(c, dict) and c.get("connection")))
+        here = tuple(sorted(c["ids"] for c in note.get("controllers") or []
+                            if isinstance(c, dict) and c.get("connection") and isinstance(c.get("ids"), str)))
         if here != getattr(self, "controllers_here", None):
             self.controllers_here = here
             self.advanced.show_others()

@@ -90,3 +90,9 @@ def test_the_menu_row_stays_in_range_when_rows_go(tmp_path):
     m.row = len(m.ROWS) - 1
     m.note = {"controllers": [{"can": BARE}]}
     m.press("down")  # mustn't raise
+
+
+def test_damaged_capabilities_in_the_note_are_passed_over():
+    note = {"controllers": [{"connection": "wired", "ids": None,
+                             "can": {"buttons": ["A", {"a": 1}, 7], "features": [None, "rumble"]}}]}
+    assert caps.combined(note) == {"buttons": ["A"], "features": ["rumble"]}

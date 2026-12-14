@@ -82,8 +82,8 @@ def combined(note: dict) -> dict | None:
              if isinstance(c, dict) and isinstance(c.get("can"), dict)]
     if not known:
         return None
-    out = {"buttons": sorted({b for k in known for b in k.get("buttons") or []}),
-           "features": sorted({f for k in known for f in k.get("features") or []})}
+    out = {"buttons": sorted({b for k in known for b in k.get("buttons") or [] if isinstance(b, str)}),
+           "features": sorted({f for k in known for f in k.get("features") or [] if isinstance(f, str)})}
     family = next((k["family"] for k in known if isinstance(k.get("family"), str)), None)
     if family:  # (the first controller's names, if two makes are on together)
         out["family"] = family
