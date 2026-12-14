@@ -634,7 +634,7 @@ class Session:
         st, cfg = self.state, self.cfg
         if st is None:
             return
-        if menu_button() == tuning.HOME_HOLD:
+        if self.menu_button() == tuning.HOME_HOLD:
             self.home_hold(st, now)
         if self.menu_step(st, now):  # the quick menu has the controller: the game gets nothing
             self.pad.neutral()
@@ -779,7 +779,7 @@ class Session:
 
     def take_menu_button(self, st: report.State, now: float) -> None:
         """The quick menu's button opens and closes it, and never reaches the game."""
-        b = menu_button()
+        b = self.menu_button()
         if b == tuning.HOME_HOLD:  # held: the menu; tapped: the game gets it (home_hold)
             self.home_down = "HOME" in st.pressed
             st.pressed.discard("HOME")
@@ -799,6 +799,21 @@ class Session:
             elif getattr(self, "player_no", 1) == 1 or not self.many:
                 self.menu_try_open(st, now)
         self.menu_btn_down = down
+
+    def menu_button(self) -> str:
+        """The Quick Menu's button on this controller: the one chosen, or, on a controller
+        that hasn't got it (G1 on a PlayStation pad), holding Guide / PS."""
+        b = menu_button()
+        if b in ("none", tuning.HOME_HOLD):
+            return b
+        decoder = getattr(self, "decoder", None)
+        if decoder is None:
+            return b
+        cached = getattr(self, "buttons_cache", None)
+        if cached is None or cached[0] is not decoder:  # (asked on every message: kept)
+            self.buttons_cache = cached = (decoder, set(caps.buttons_of(decoder)))
+        has = cached[1]
+        return b if b in has or "HOME" not in has else tuning.HOME_HOLD
 
     def home_hold(self, st: report.State, now: float) -> None:
         """Guide / PS as the menu button (for pads with no spare button): held for half a

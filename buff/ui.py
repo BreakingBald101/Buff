@@ -699,7 +699,9 @@ def quick_menu_box() -> QGroupBox:
                   "does with rumble and light, and making a profile for the game you're in. While "
                   "it's open the game doesn't see the controller; the d-pad chooses and "
                   "changes, A opens or uses, B goes back and closes. The button does only this, "
-                  "in every game. (G5 also switches the controller's eco mode.)")
+                  "in every game. (G5 also switches the controller's eco mode.) On a "
+                  "controller that hasn't got this button, such as an Xbox or PlayStation pad, "
+                  "hold its Guide / PS button for half a second instead.")
     text.setWordWrap(True)
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)

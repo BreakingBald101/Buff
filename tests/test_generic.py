@@ -527,3 +527,17 @@ def test_the_rule_keeping_games_off_a_pads_raw_channel(tmp_path):
     assert cmd[:2] == ["sh", "-c"] and "rm -f /etc/udev/rules.d/72-buff-pads.rules" in cmd[2]
     assert generic.PADS_RULE.split("/")[-1] > "71-sony-controllers.rules"  # after the ones granting it
     assert generic.PADS_RULE.split("/")[-1] < "73-seat-late.rules"         # before it's applied
+
+
+def test_a_pad_without_the_menu_button_opens_the_menu_with_guide(monkeypatch):
+    from buff import driver
+    from test_driver import _session_with
+    monkeypatch.setattr(driver, "menu_button", lambda: "G1")
+    scuf = _session_with(tuning.Config())
+    assert scuf.menu_button() == "G1"
+    xbox = _session_with(tuning.Config())
+    xbox.decoder = generic.decoder_for(PAD_KEYS, XBOX_AXES, "xpad")
+    assert xbox.menu_button() == tuning.HOME_HOLD  # no G1 on it: hold Guide instead
+    no_home = _session_with(tuning.Config())
+    no_home.decoder = generic.decoder_for(PAD_KEYS - {MODE}, XBOX_AXES, "xpad")
+    assert no_home.menu_button() == "G1"  # nothing better to offer
