@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.13.5
+Version:        0.13.6
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -75,6 +75,15 @@ fi
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
+* Sun Dec 13 2026 Buff contributors - 0.13.6-1
+- Holds up when things go wrong: a bug in one part no longer stops the driver,
+  damaged settings files fall back to defaults, and nothing stays held down when
+  the controller is unplugged. The light comes back after sleep; push to talk
+  and mute work in every language; sound moves on older pactl; the Quick Menu
+  gives the game its input back if the overlay stops, and the tray restarts it.
+  With no headset in the controller, the sound no longer jumps on connecting.
+  New: a Wired / Wireless badge and a Switch off button in the app.
+
 * Sun Dec 13 2026 Buff contributors - 0.13.5-1
 - Fixes from a full audit: the headset mic is never unmuted when the controller
   connects; automatic updates work again; the driver starts by itself at login

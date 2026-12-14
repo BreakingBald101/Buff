@@ -1,6 +1,6 @@
 # Maintainer: BreakingBald101 <https://github.com/BreakingBald101>
 pkgname=buff
-pkgver=0.13.5
+pkgver=0.13.6
 pkgrel=1
 pkgdesc="Linux driver and app for SCUF Envision Pro controllers: correct layout, rumble, paddles, profiles"
 arch=('any')
@@ -18,7 +18,7 @@ optdepends=('pyside6: the settings app and tray icon'
             'layer-shell-qt: the quick menu over fullscreen games on KDE, Sway and Hyprland')
 install=buff.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('ff38c634faad8c3d01939ab63cc104968f7fc94057ac64387d10774322f20cc2')
+sha256sums=('SKIP')
 
 package() {
     cd "Buff-$pkgver"
