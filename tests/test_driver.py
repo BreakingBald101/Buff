@@ -1345,14 +1345,13 @@ def test_nothing_stays_held_when_the_clean_up_goes_wrong(monkeypatch):
     s._close_sound = lambda wait=True: broken()
     s.commands = types.SimpleNamespace(hardware_mode=gone, close=lambda: done.append("commands"))
     s.soft = True
-    r, w = os.pipe()
-    os.close(w)
-    s.fd = r
+    s.fd = 12345
+    closed = []
+    monkeypatch.setattr(driver.os, "close", lambda fd: closed.append(fd))
     s.close(wait=False)
     assert done[:3] == ["pad", "mouse", "keys"]  # before anything that could fail
     assert "commands" in done
-    with pytest.raises(OSError):
-        os.fstat(r)  # and the controller itself was let go of
+    assert closed == [12345]  # and the controller itself was let go of
 
 
 def test_a_failing_clean_up_still_forgets_the_controller(monkeypatch):

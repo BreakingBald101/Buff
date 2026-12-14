@@ -149,6 +149,7 @@ class OverlayKeeper:
     minutes, so an overlay that can't start on this desktop doesn't loop forever."""
 
     LIMIT, WINDOW = 5, 600.0
+    TERM_GRACE = 3.0
 
     def __init__(self, launch=None, clock=None) -> None:
         import time
@@ -158,6 +159,7 @@ class OverlayKeeper:
         self.proc = None
         self.starts: list[float] = []
         self.stopped = False
+        self.term_seen: float | None = None
         self.timer = None
 
     def start(self) -> None:
@@ -169,6 +171,7 @@ class OverlayKeeper:
     def _launch(self) -> None:
         now = self.clock()
         self.starts = [t for t in self.starts if now - t < self.WINDOW] + [now]
+        self.term_seen = None
         self.proc = self.launch()
 
     def check(self) -> bool:
@@ -176,8 +179,17 @@ class OverlayKeeper:
         if self.stopped or self.proc is None or self.proc.poll() is None:
             return False
         import signal
-        if self.proc.returncode in (0, -signal.SIGTERM):
-            return False  # it ended on purpose (another copy runs, or Buff is restarting)
+        if self.proc.returncode == 0:
+            return False  # it ended on purpose (another copy was already running)
+        if self.proc.returncode == -signal.SIGTERM:
+            # Asked to stop. Buff only does that along with the tray (quitting, restarting,
+            # updating), so give it a moment: if this tray is still here after it, it was
+            # something else (a crash handler, a stray kill), and the menu is needed.
+            now = self.clock()
+            if self.term_seen is None:
+                self.term_seen = now
+            if now - self.term_seen < self.TERM_GRACE:
+                return False
         now = self.clock()
         if len([t for t in self.starts if now - t < self.WINDOW]) >= self.LIMIT:
             if self.timer:

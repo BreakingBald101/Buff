@@ -2,6 +2,8 @@ import json
 import socket
 from pathlib import Path
 
+import pytest
+
 from buff import driver, quickmenu, report, tuning
 
 from test_driver import _session_with
@@ -406,3 +408,27 @@ def test_tray_starts_a_crashed_overlay_again_but_not_forever():
     procs[-1].code = procs[-1].returncode = -11
     assert not keeper.check()  # fifth start in ten minutes: gives up
     assert len(procs) == 5
+
+
+def test_tray_starts_an_overlay_that_was_told_to_stop_while_the_tray_stays():
+    """`pkill -f buff.overlay`, or anything else that stops it on its own: the Quick
+    Menu is needed, so it comes back (after a moment, in case the tray is going too)."""
+    import signal
+    from types import SimpleNamespace
+    tray = pytest.importorskip("buff.tray")
+    t = [0.0]
+    procs = []
+
+    def launch():
+        p = SimpleNamespace(code=None, returncode=None)
+        p.poll = lambda: p.code
+        procs.append(p)
+        return p
+    keeper = tray.OverlayKeeper(launch=launch, clock=lambda: t[0])
+    keeper._launch()
+    procs[-1].code = procs[-1].returncode = -signal.SIGTERM
+    assert not keeper.check()  # just now: wait, the tray may be stopping too
+    t[0] += 2
+    assert not keeper.check()
+    t[0] += 2
+    assert keeper.check() and len(procs) == 2
