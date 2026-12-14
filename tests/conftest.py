@@ -14,6 +14,14 @@ for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOM
     os.makedirs(os.environ[var], mode=0o700, exist_ok=True)
 assert "buff.tuning" not in sys.modules  # set before Buff decides where its files are
 
+# The sound commands are hidden from every test, as on CI (which doesn't install them):
+# a test that passes here only because this computer has pactl would fail there.
+import shutil  # noqa: E402
+
+_which = shutil.which
+SOUND_TOOLS = {"pactl", "amixer", "pw-dump", "pw-cli", "pw-play", "pw-cat", "parec"}
+shutil.which = lambda name, *a, **k: None if name in SOUND_TOOLS else _which(name, *a, **k)
+
 
 @pytest.fixture(autouse=True)
 def _no_desktop_notifications(monkeypatch):
