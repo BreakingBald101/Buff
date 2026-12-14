@@ -61,7 +61,10 @@ class Tray:
                 parts.append(f"{sig['words']} signal")
         parts.append(note.get("profile_name") or "All games (default)")
         if note.get("desktop"):
-            parts.append("desktop mode (Player + G4 to stop)")
+            from buff import caps
+            found = caps.current(note)
+            how = "Player + G4" if caps.has(found, "PROFILE") and caps.has(found, "G4") else "the Quick Menu"
+            parts.append(f"desktop mode ({how} to stop)")
         return " · ".join(parts)
 
     def refresh(self) -> None:

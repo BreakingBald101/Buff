@@ -771,7 +771,9 @@ class Session:
             self.say("Desktop mode off: the controller is a game pad again")
         elif self.mouse:
             self.desktop = extras.Desktop(self.mouse)
-            self.say("Desktop mode on: left stick moves the mouse (Player + G4 to stop)")
+            has = self.buttons() or set()
+            how = "Player + G4" if {"PROFILE", "G4"} <= has else "the Quick Menu"
+            self.say(f"Desktop mode on: left stick moves the mouse ({how} to stop)")
         set_desktop(self.player_no, self.desktop is not None)
 
     # ---- the quick menu ------------------------------------------------------------------
@@ -806,14 +808,20 @@ class Session:
         b = menu_button()
         if b in ("none", tuning.HOME_HOLD):
             return b
+        has = self.buttons()
+        if has is None:
+            return b
+        return b if b in has or "HOME" not in has else tuning.HOME_HOLD
+
+    def buttons(self) -> set[str] | None:
+        """The buttons this controller has (None: not known yet)."""
         decoder = getattr(self, "decoder", None)
         if decoder is None:
-            return b
+            return None
         cached = getattr(self, "buttons_cache", None)
         if cached is None or cached[0] is not decoder:  # (asked on every message: kept)
             self.buttons_cache = cached = (decoder, set(caps.buttons_of(decoder)))
-        has = cached[1]
-        return b if b in has or "HOME" not in has else tuning.HOME_HOLD
+        return cached[1]
 
     def home_hold(self, st: report.State, now: float) -> None:
         """Guide / PS as the menu button (for pads with no spare button): held for half a
