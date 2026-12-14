@@ -483,3 +483,137 @@ def pads_rule_command(text: str, staged: str) -> list[str]:
     else:
         job = f"rm -f {PADS_RULE}"
     return ["sh", "-c", job + " && udevadm control --reload", "sh", staged]
+
+
+# ---- the touchpad and motion sensors beside some pads -------------------------------------
+# Linux makes PlayStation pads three input devices, one parent in /sys: the gamepad, its
+# touchpad and its motion sensors; a Switch Pro Controller two (the gamepad and its "IMU").
+# The touchpad has one switch under it: where the finger is when it clicks says left,
+# middle or right, as Steam does. The gyro gives turning speeds, in steps per degree a
+# second that the driver states (the axes' resolution).
+ABS_X, ABS_RX, ABS_RY, ABS_RZ = 0x00, 0x03, 0x04, 0x05
+ABS_MT_POSITION_X = 0x35
+BTN_LEFT = 0x110
+PROP_BUTTONPAD, PROP_ACCELEROMETER = 2, 6
+TOUCH_ZONES = ("TOUCH_L", "TOUCH_C", "TOUCH_R")
+
+
+def siblings(node: str, root: str | None = None) -> dict[str, str]:
+    """The pad's touchpad and motion sensors, if it has them: {"touchpad": node,
+    "motion": node}."""
+    root = root or INPUT_ROOT
+    me = os.path.realpath(f"{root}/{os.path.basename(node)}/device")
+    parent = os.path.dirname(me)
+    out: dict[str, str] = {}
+    if MADE_BY_PROGRAMS in parent + "/":  # programs' devices all share one parent
+        return out
+    for ev in sorted(glob.glob(f"{root}/event*")):
+        dev = os.path.realpath(f"{ev}/device")
+        if dev == me or os.path.dirname(dev) != parent:
+            continue
+        props = _bitmap(f"{dev}/properties")
+        keys, axes = _bitmap(f"{dev}/capabilities/key"), _bitmap(f"{dev}/capabilities/abs")
+        there = "/dev/input/" + os.path.basename(ev)
+        if PROP_ACCELEROMETER in props and {ABS_RX, ABS_RY} <= axes:
+            out.setdefault("motion", there)
+        elif BTN_LEFT in keys and axes & {ABS_X, ABS_MT_POSITION_X} and (
+                PROP_BUTTONPAD in props or _read(f"{dev}/name").endswith("Touchpad")):
+            out.setdefault("touchpad", there)
+    return out
+
+
+class Touch:
+    """A touchpad's click, as the zone the finger is in: TOUCH_L, TOUCH_C or TOUCH_R."""
+
+    def __init__(self, x_code: int, lo: int, hi: int):
+        self.x_code, self.lo, self.hi = x_code, lo, max(hi, lo + 1)
+        self.x: int | None = None
+        self.down: str | None = None
+
+    def zone(self) -> str:
+        if self.x is None:
+            return "TOUCH_C"
+        part = (self.x - self.lo) / (self.hi - self.lo)
+        return TOUCH_ZONES[0 if part < 1 / 3 else 2 if part > 2 / 3 else 1]
+
+    def event(self, etype: int, code: int, value: int) -> bool:
+        """True when the pressed zone changed."""
+        if etype == EV_ABS and code == self.x_code:
+            self.x = value
+        elif etype == EV_KEY and code == BTN_LEFT:
+            was = self.down
+            self.down = self.zone() if value else None  # (the zone stays while held)
+            if value and was:
+                self.down = was
+            return self.down != was
+        return False
+
+    def pressed(self) -> set[str]:
+        return {self.down} if self.down else set()
+
+
+class Motion:
+    """The gyro: how fast the controller turns right (yaw) and tilts up (pitch), in
+    degrees a second, and how far it turned since last asked. Learns its resting reading
+    whenever it lies still, so it doesn't drift."""
+    DEADBAND = 0.6       # degrees a second: slower counts as still (sensor noise)
+    REST_RATE = 2.0      # slower than this on every axis, for REST_TIME…
+    REST_TIME = 1.5      # …seconds: lying still, so the average is its zero
+    # Linux's axes for both drivers: x to the right, y up out of the buttons, z towards
+    # you; a turn to the right is a negative turn about y. (To check on each make.)
+    SIGNS = {"default": (-1, 1)}
+
+    def __init__(self, res: dict[int, float], driver: str = ""):
+        self.res = {c: (r if r and r > 0 else 1024.0) for c, r in res.items()}
+        for c in (ABS_RX, ABS_RY, ABS_RZ):
+            self.res.setdefault(c, 1024.0)
+        self.yaw_sign, self.pitch_sign = self.SIGNS.get(driver, self.SIGNS["default"])
+        self.raw = {ABS_RX: 0, ABS_RY: 0, ABS_RZ: 0}
+        self.bias = {ABS_RX: 0.0, ABS_RY: 0.0, ABS_RZ: 0.0}
+        self.last: float | None = None
+        self.rest_since: float | None = None
+        self.rest_sum = {c: 0.0 for c in self.raw}
+        self.rest_n = 0
+        self.rate = (0.0, 0.0)
+        self.turned = [0.0, 0.0]
+
+    def event(self, etype: int, code: int, value: int, now: float) -> bool:
+        """True at the end of each report (new speeds)."""
+        if etype == EV_ABS and code in self.raw:
+            self.raw[code] = value
+        elif etype == EV_SYN and code == SYN_REPORT:
+            self._step(now)
+            return True
+        return False
+
+    def _step(self, now: float) -> None:
+        rates = {c: (self.raw[c] - self.bias[c]) / self.res[c] for c in self.raw}
+        if all(abs(r) < self.REST_RATE for r in rates.values()):
+            if self.rest_since is None:
+                self.rest_since, self.rest_n = now, 0
+                self.rest_sum = {c: 0.0 for c in self.raw}
+            self.rest_n += 1
+            for c in self.raw:
+                self.rest_sum[c] += self.raw[c]
+            if now - self.rest_since >= self.REST_TIME and self.rest_n >= 10:
+                self.bias = {c: self.rest_sum[c] / self.rest_n for c in self.raw}
+                self.rest_since = None
+        else:
+            self.rest_since = None
+
+        def still(v: float) -> float:
+            return 0.0 if abs(v) < self.DEADBAND else v
+
+        yaw = still(self.yaw_sign * rates[ABS_RY])
+        pitch = still(self.pitch_sign * rates[ABS_RX])
+        dt = 0.0 if self.last is None else min(0.05, max(0.0, now - self.last))
+        self.last = now
+        self.rate = (yaw, pitch)
+        self.turned[0] += yaw * dt
+        self.turned[1] += pitch * dt
+
+    def take_turn(self) -> tuple[float, float]:
+        """Degrees turned right and up since last asked."""
+        t = (self.turned[0], self.turned[1])
+        self.turned = [0.0, 0.0]
+        return t

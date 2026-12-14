@@ -74,6 +74,8 @@ EXTRA_NAMES = {
     "HOME_HOLD": "Hold the Guide / PS button",
     "PROFILE": "Player button (below the SCUF button)",
     "SHARE": "Share / Capture button",
+    "TOUCH_L": "Touchpad click, left", "TOUCH_C": "Touchpad click, middle",
+    "TOUCH_R": "Touchpad click, right",
 }
 MAIN_NAMES = {
     "A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "Left bumper", "RB": "Right bumper",
@@ -1737,6 +1739,7 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
     "Sleep": ("sleep",),
     "Keyboard and mouse games": ("kbm", "look_speed"),
     "Desktop mode": ("mouse_speed",),
+    "Gyro aiming": ("gyro_mode", "gyro_button", "gyro_speed", "gyro_invert_x", "gyro_invert_y"),
 }
 FIELD_NAMES = {
     "deadzone": "dead zone", "outer": "full push at", "curve": "aim feel",
@@ -1749,6 +1752,8 @@ FIELD_NAMES = {
     "voice": "voice changer", "voice_pitch": "voice pitch",
     "eq_bands": "equalizer sliders", "min_ms": "shortest rumble", "rumble_heavy": "heavy motor",
     "rumble_light": "light motor", "keep_eco_off": "eco mode", "kbm": "keyboard and mouse mode",
+    "gyro_mode": "gyro aiming", "gyro_button": "gyro button", "gyro_speed": "gyro speed",
+    "gyro_invert_x": "gyro left/right reversed", "gyro_invert_y": "gyro up/down reversed",
 }
 
 
@@ -2031,7 +2036,9 @@ class SettingsPage(QWidget):
                             self.eq_box(), self.effects_box()]
         self.light_group, self.sleep_group = self.lights_box(), self.sleep_box()
         # what each needs from the controller: greyed out, with the reason, when it can't
+        self.gyro_group = self.gyro_box()
         self.needs = [(rum, "rumble"), (self.light_group, "lights"), (self.sleep_group, "sleep"),
+                      (self.gyro_group, "gyro"),
                       *((b, "headset") for b in self.audio_boxes)]
         self.reasons: dict[int, QLabel] = {}
         self.caps: dict | None = None
@@ -2041,6 +2048,7 @@ class SettingsPage(QWidget):
                 ("Main buttons", [main_box]),
                 ("Extra buttons", [buttons, self.toggle_box()]),
                 ("Shift and sniper", [shift_box, sniper_box]),
+                ("Gyro aiming", [self.gyro_group]),
                 ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ]),
             ("Sound", [
@@ -3040,6 +3048,11 @@ class SettingsPage(QWidget):
             box.setCurrentIndex(max(0, box.findData(value)))
         self.sniper_speed.set(c.sniper_speed)
         self.swap_sticks.setChecked(c.swap_sticks)
+        for box, value in ((self.gyro_mode, c.gyro_mode), (self.gyro_button, c.gyro_button)):
+            box.setCurrentIndex(max(0, box.findData(value)))
+        self.gyro_speed.set(c.gyro_speed)
+        self.gyro_invert_x.setChecked(c.gyro_invert_x)
+        self.gyro_invert_y.setChecked(c.gyro_invert_y)
         if baseline:
             self.baseline = self.gather()
         if c.problems:
@@ -3137,6 +3150,66 @@ class SettingsPage(QWidget):
         col.addLayout(grid)
         return box
 
+    def gyro_box(self) -> QGroupBox:
+        box = QGroupBox("Gyro aiming: turn and tilt the controller to aim")
+        f = QFormLayout(box)
+        note = QLabel(
+            "PlayStation and Switch Pro controllers feel how they're turned. Buff can add that "
+            "to the right stick, or move the mouse with it (more precise, for games that take "
+            "a mouse and a controller together). It sets itself straight whenever the "
+            "controller lies still for a moment.")
+        note.setWordWrap(True)
+        f.addRow(note)
+        self.gyro_mode = QComboBox()
+        for key, label in (("off", "Off"), ("stick", "Aim with the right stick"),
+                           ("mouse", "Aim with the mouse")):
+            self.gyro_mode.addItem(label, key)
+        f.addRow("Gyro aiming", self.gyro_mode)
+        self.gyro_button = QComboBox()
+        self.gyro_button.addItem("Always on", "always")
+        self.gyro_button.addItem("While LT is pulled (aiming down sights)", "LT")
+        self.gyro_button.addItem("While RT is pulled", "RT")
+        for name, label in ALL_NAMES.items():
+            self.gyro_button.addItem(f"While {label} is held", name)
+        f.addRow(explain("When", "Many players aim with the gyro only while aiming down "
+                                 "sights (LT), and turn with the stick otherwise."),
+                 self.gyro_button)
+        self.gyro_speed = Slider(0.2, 4.0, lambda v: f"{round(v * 20) * 5}%")
+        f.addRow(explain("Speed", "How far the aim moves for a turn of the controller."),
+                 self.gyro_speed)
+        self.gyro_invert_x = QCheckBox("Reverse left and right")
+        self.gyro_invert_y = QCheckBox("Reverse up and down")
+        f.addRow(self.gyro_invert_x)
+        f.addRow(self.gyro_invert_y)
+        self.gyro_now = theme.muted(QLabel("Turn the controller to see it here."))
+        f.addRow(explain("Now", "What the gyro feels, to check the directions: turn the "
+                                "controller right and it should say right."), self.gyro_now)
+        self.gyro_feed = livefeed.Listener("gyro", lambda _st: None, self,
+                                           on_gyro=self.show_gyro)
+        timer = QTimer(box)
+        timer.timeout.connect(lambda: self.watch_gyro(box))
+        timer.start(1000)
+        return box
+
+    def watch_gyro(self, box: QWidget) -> None:
+        """Listen to the gyro only while its page is showing."""
+        if box.isVisible():
+            self.gyro_feed.start()
+            self.gyro_feed.poke()
+        elif self.gyro_feed.on:
+            self.gyro_feed.stop()
+
+    def show_gyro(self, rate: tuple[float, float]) -> None:
+        yaw, pitch = rate
+        if self.gyro_invert_x.isChecked():
+            yaw = -yaw
+        if self.gyro_invert_y.isChecked():
+            pitch = -pitch
+        words = [f"{'right' if yaw > 0 else 'left'} {abs(yaw):.0f}°/s" if abs(yaw) >= 3 else "",
+                 f"{'up' if pitch > 0 else 'down'} {abs(pitch):.0f}°/s" if abs(pitch) >= 3 else ""]
+        self.gyro_now.setText("Turning " + ", ".join(w for w in words if w) if any(words)
+                              else "Still")
+
     def sniper_box(self) -> QGroupBox:
         box = QGroupBox("Sniper: hold a button to slow a stick down")
         f = QFormLayout(box)
@@ -3216,6 +3289,11 @@ class SettingsPage(QWidget):
         c.sniper_speed = self.sniper_speed.value()
         c.sniper_stick = self.sniper_stick.currentData()
         c.swap_sticks = self.swap_sticks.isChecked()
+        c.gyro_mode = self.gyro_mode.currentData()
+        c.gyro_button = self.gyro_button.currentData()
+        c.gyro_speed = self.gyro_speed.value()
+        c.gyro_invert_x = self.gyro_invert_x.isChecked()
+        c.gyro_invert_y = self.gyro_invert_y.isChecked()
         on_disk = tuning.load(tuning.CONFIG_PATH)  # the Quick Menu Overlay page's own
         for name in tuning.GLOBAL_FIELDS:
             setattr(c, name, copy.deepcopy(getattr(on_disk, name)))

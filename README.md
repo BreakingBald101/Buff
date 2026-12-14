@@ -259,6 +259,15 @@ or the headset, which are the SCUF's. Without a spare button, **hold the Guide /
 button** for half a second to open the Quick Menu; a quick press still reaches the game.
 Any controller can keep a profile of its own for every game (Tools).
 
+A PlayStation pad's **touchpad click** counts as left, middle or right, by where your
+finger is, and each can be set like any extra button. PlayStation and Switch Pro pads can
+**aim with the gyro** (Settings → Gyro aiming): through the right stick or the mouse,
+always or only while a button (LT, say) is held. It's off until you turn it on, and it
+corrects its own drift whenever the controller lies still. Buff holds the touchpad too, so
+it stops moving the desktop's pointer.
+
+The Switch 2 Pro Controller needs Linux 7.4 or newer (its driver arrived then).
+
 Steam and many games can also read PlayStation and Switch pads directly, past Buff, so a
 press may arrive twice. **Tools → Other controllers** can stop that for the pads Buff drives
 (a small rule in `/etc/udev/rules.d/72-buff-pads.rules`; it asks for your password once,

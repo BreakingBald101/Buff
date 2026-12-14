@@ -47,11 +47,24 @@ class Feed:
         return bool(self.targets)
 
     def send(self, player: int, st: report.State) -> None:
+        self._out({"p": player, "pressed": sorted(st.pressed),
+                   "sticks": [st.lx, st.ly, st.rx, st.ry], "triggers": [st.lt, st.rt]})
+
+    GYRO_EVERY = 1 / 30  # s: the gyro reports hundreds of times a second; the app needs few
+
+    def gyro(self, player: int, rate: tuple[float, float]) -> None:
+        """The gyro's turning speeds (right, up; degrees a second)."""
+        now = time.monotonic()
+        if now - getattr(self, "gyro_sent", 0.0) < self.GYRO_EVERY:
+            return
+        self.gyro_sent = now
+        self._out({"p": player, "gyro": [round(rate[0], 1), round(rate[1], 1)]})
+
+    def _out(self, m: dict) -> None:
         if self.sock is None:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self.sock.setblocking(False)
-        msg = json.dumps({"p": player, "pressed": sorted(st.pressed),
-                          "sticks": [st.lx, st.ly, st.rx, st.ry], "triggers": [st.lt, st.rt]}).encode()
+        msg = json.dumps(m).encode()
         for t in self.targets:
             try:
                 self.sock.sendto(msg, t)
@@ -71,13 +84,23 @@ def parse(data: bytes) -> report.State | None:
     return report.State(lx, ly, rx, ry, lt, rt, pressed)
 
 
+def parse_gyro(data: bytes) -> tuple[float, float] | None:
+    """A gyro message's turning speeds, or None if it isn't one."""
+    try:
+        yaw, pitch = (max(-2000.0, min(2000.0, float(v))) for v in json.loads(data)["gyro"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    return yaw, pitch
+
+
 class Listener:
     """The app's side: `on_state(State)` for each message while it's started. Call
     poke() about once a second while it should keep coming."""
 
-    def __init__(self, name: str, on_state, parent=None, folder: Path | None = None) -> None:
+    def __init__(self, name: str, on_state, parent=None, folder: Path | None = None,
+                 on_gyro=None) -> None:
         self.path = (folder or _folder()) / f"buff-live-{name}.sock"
-        self.on_state, self.parent = on_state, parent
+        self.on_state, self.parent, self.on_gyro = on_state, parent, on_gyro
         self.sock: socket.socket | None = None
         self.notifier = None
 
@@ -110,15 +133,22 @@ class Listener:
                 pass
 
     def read(self) -> None:
-        last = None
+        last = gyro = None
         while self.sock is not None:
             try:
-                last = self.sock.recv(4096)
+                data = self.sock.recv(4096)
             except (BlockingIOError, OSError):
                 break
+            if b'"gyro"' in data:
+                gyro = data
+            else:
+                last = data
         st = parse(last) if last is not None else None
         if st is not None:
             self.on_state(st)
+        rate = parse_gyro(gyro) if gyro is not None else None
+        if rate is not None and self.on_gyro is not None:
+            self.on_gyro(rate)
 
     def stop(self) -> None:
         if self.sock is None:

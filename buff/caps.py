@@ -18,6 +18,7 @@ FEATURES = {
     "battery": "This controller doesn't tell Buff its battery level.",
     "rumble": "Buff can't make this controller rumble.",
     "headset": "This controller has no headset jack of its own.",
+    "gyro": "This controller has no motion sensors.",
     "own_jobs": "",  # G2–G4 work the headset by themselves (the Envision Pro V2)
 }
 D_PAD = ["DUP", "DDOWN", "DLEFT", "DRIGHT"]

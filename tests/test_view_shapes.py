@@ -22,7 +22,9 @@ def parts(sh: view.Shape) -> dict[str, QRectF]:
         return QRectF(x - r, y - r, 2 * r, 2 * r)
     out = {cid: box(x, y, 25) for cid, (x, y) in sh.face.items()}
     out.update({cid: box(x, y, view.STICK_R) for cid, (x, y) in sh.sticks.items()})
-    out["DPAD"] = box(*sh.dpad, 60)
+    out["DPAD"] = box(*sh.dpad, max(sh.dpad_well, 48 + sh.dpad_spread))
+    if sh.face_well:
+        out["FACE_WELL"] = box(sh.face["Y"][0], (sh.face["Y"][1] + sh.face["A"][1]) / 2, sh.face_well)
     out.update({cid: box(x, y, 17) for cid, ((x, y), _t) in sh.pills.items()})
     out["HOME"] = box(*sh.home[0], sh.home[1])
     if sh.share:
@@ -41,6 +43,8 @@ def test_controls_on_the_body_and_apart(family):
         for corner in (r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()):
             assert body.contains(corner), (family, cid)
     for (a, ra), (b, rb) in itertools.combinations(boxes.items(), 2):
+        if "FACE_WELL" in (a, b) and {a, b} & set(sh.face):  # the face buttons sit in it
+            continue
         if "TOUCHPAD" in (a, b):  # the only square part
             assert not ra.adjusted(2, 2, -2, -2).intersects(rb), (family, a, b)
         else:  # round parts: their centres further apart than their radii

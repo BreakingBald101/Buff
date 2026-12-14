@@ -12,10 +12,11 @@ BARE = {"buttons": sorted(["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "LS",
 
 def test_the_envision_pro_v2_can_do_everything():
     found = caps.of_session(v2_decoder(), object(), object(), V2, True)
-    assert set(tuning.EXTRA_BUTTONS) - {"SHARE"} <= set(found["buttons"])  # (Share: other makes)
-    assert "SHARE" not in found["buttons"]
+    others = {"SHARE", "TOUCH_L", "TOUCH_C", "TOUCH_R"}  # (other makes' only)
+    assert set(tuning.EXTRA_BUTTONS) - others <= set(found["buttons"])
+    assert not others & set(found["buttons"])
     assert {"A", "HOME", "DUP"} <= set(found["buttons"])
-    assert found["features"] == sorted(caps.FEATURES)
+    assert found["features"] == sorted(set(caps.FEATURES) - {"gyro"})  # (no motion sensors)
 
 
 def test_without_its_channels_it_says_so():

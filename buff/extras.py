@@ -140,6 +140,22 @@ LOOK_PIXELS_PER_SECOND = 1600  # keyboard mode's view turning at full tilt, befo
 WASD_AT = 0.45                 # how far a stick goes before W, A, S or D is pressed
 
 
+def gyro_mouse(m: VirtualMouse, dx: float, dy: float) -> None:
+    """Gyro aiming by mouse: move by these many steps (fractions carried over)."""
+    carry = getattr(m, "gyro_carry", [0.0, 0.0])
+    moved = False
+    for i, (code, amount) in enumerate(((E.REL_X, dx), (E.REL_Y, dy))):
+        carry[i] += amount
+        whole = int(carry[i])
+        if whole:
+            carry[i] -= whole
+            m.ui.write(E.EV_REL, code, whole)
+            moved = True
+    m.gyro_carry = carry
+    if moved:
+        m.ui.syn()
+
+
 def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float, rt: float,
                   speed: float, now: float) -> set[int]:
     """Keyboard-and-mouse mode: the right stick looks around with the mouse, RT and LT

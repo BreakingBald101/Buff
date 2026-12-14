@@ -144,7 +144,8 @@ PAGE_TITLES = {"main": "", "sound": "Sound", "sticks": "Sticks and triggers",
                "controller": "Buttons, rumble and light"}
 BUTTON_NAMES = {"PADDLE_L1": "Paddle P1", "PADDLE_L2": "Paddle P2", "PADDLE_R1": "Paddle P3",
                 "PADDLE_R2": "Paddle P4", "SAX_L": "Side button S1", "SAX_R": "Side button S2",
-                "SHARE": "Share / Capture"}
+                "SHARE": "Share / Capture", "TOUCH_L": "Touchpad left",
+                "TOUCH_C": "Touchpad middle", "TOUCH_R": "Touchpad right"}
 # Choices that take effect on A, not while scrolling through them
 PRESETS = {
     "starter": [(k, v["title"]) for k, v in presets.STARTERS.items()],

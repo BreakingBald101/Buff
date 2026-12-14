@@ -91,10 +91,13 @@ class Shape:
     share: tuple | None = None                  # Share / Capture on the front: centre
     touchpad: QRectF | None = None              # PlayStation's
     scuf: bool = False                          # the light panel, Player button and G keys
+    dpad_well: float = 60                       # the round dish round the d-pad (0: none)
+    dpad_spread: float = 0                      # PlayStation's four separate arrows
+    face_well: float = 0                        # a dish round the face buttons (PlayStation)
 
 
-def _xboxlike_face(x: float, y: float) -> dict:
-    return {"Y": (x, y), "X": (x - 46, y + 45), "B": (x + 46, y + 45), "A": (x, y + 90)}
+def _xboxlike_face(x: float, y: float, gap: float = 46) -> dict:
+    return {"Y": (x, y), "X": (x - gap, y + gap), "B": (x + gap, y + gap), "A": (x, y + 2 * gap)}
 
 
 SHAPES = {
@@ -105,19 +108,20 @@ SHAPES = {
                   {"LB": QRectF(185, 86, 200, 28), "RB": QRectF(615, 86, 200, 28)},
                   {"LT": QRectF(212, 22, 140, 54), "RT": QRectF(648, 22, 140, 54)},
                   {"VIEW": ((440, 250), 0), "MENU": ((560, 250), 0)}, "round",
-                  ((500, 172), 26), share=(500, 300)),
-    "playstation": Shape("playstation", _xboxlike_face(737, 190), {"LS": (385, 364), "RS": (615, 364)},
+                  ((500, 172), 26), share=(500, 286)),
+    "playstation": Shape("playstation", _xboxlike_face(740, 180, 54), {"LS": (385, 364), "RS": (615, 364)},
                          (265, 235),
                          {"LB": QRectF(170, 82, 190, 26), "RB": QRectF(640, 82, 190, 26)},
                          {"LT": QRectF(200, 18, 130, 54), "RT": QRectF(670, 18, 130, 54)},
                          {"VIEW": ((350, 168), -14), "MENU": ((650, 168), 14)}, "slim",
-                         ((500, 340), 19), touchpad=QRectF(385, 126, 230, 132)),
+                         ((500, 340), 19), touchpad=QRectF(385, 126, 230, 132),
+                         dpad_well=82, dpad_spread=10, face_well=90),
     "nintendo": Shape("nintendo", _xboxlike_face(700, 192), {"LS": (318, 240), "RS": (596, 362)},
                       (404, 362),
                       {"LB": QRectF(185, 86, 200, 28), "RB": QRectF(615, 86, 200, 28)},
                       {"LT": QRectF(212, 22, 140, 54), "RT": QRectF(648, 22, 140, 54)},
                       {"VIEW": ((430, 176), 0), "MENU": ((570, 176), 0)}, "sign",
-                      ((556, 252), 17), share=(444, 252)),
+                      ((556, 252), 17), share=(444, 252), dpad_well=0),
 }
 SHAPES["other"] = SHAPES["xbox"]  # 8BitDo and most others are laid out as an Xbox pad
 
@@ -254,6 +258,11 @@ class ControllerView(QWidget):
             self._rect(p, cid, r, 15, cid)
         if sh.touchpad is not None:
             self._touchpad(p, sh.touchpad)
+        if sh.face_well:
+            fx, fy = sh.face["Y"][0], (sh.face["Y"][1] + sh.face["A"][1]) / 2
+            p.setPen(QPen(RECESS, 3))
+            p.setBrush(WELL)
+            p.drawEllipse(QPointF(fx, fy), sh.face_well, sh.face_well)
         for cid, (x, y) in sh.face.items():
             self._circle(p, cid, x, y, 25, cid, LETTER, FACE_FILL)
         for cid, ((x, y), tilt) in sh.pills.items():
@@ -264,7 +273,7 @@ class ControllerView(QWidget):
             self._share(p, sh)
         for cid, (x, y) in sh.sticks.items():
             self._stick(p, cid, x, y)
-        self._dpad(p, sh.dpad)
+        self._dpad(p, sh.dpad, sh.dpad_well, sh.dpad_spread)
         self._front_extras(p)
         if self.back_row:
             self._back_row(p)
@@ -470,6 +479,15 @@ class ControllerView(QWidget):
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(GRILLE)
         p.drawRoundedRect(r, 16, 16)
+        third = r.width() / 3  # its click: left, middle or right, by where the finger is
+        for i, cid in enumerate(("TOUCH_L", "TOUCH_C", "TOUCH_R")):
+            zone = QRectF(r.left() + i * third, r.top(), third, r.height()).adjusted(5, 5, -5, -5)
+            if cid in self.pressed or cid == self.target or cid == self.flash:
+                self._style(p, cid)
+                p.drawRoundedRect(zone, 12, 12)
+            if i:
+                p.setPen(QPen(PART_EDGE, 1, Qt.PenStyle.DashLine))
+                p.drawLine(QPointF(zone.left() - 5, r.top() + 14), QPointF(zone.left() - 5, r.bottom() - 14))
         strip = QRectF(r.left() + 18, r.top() - 11, r.width() - 36, 7)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(self.light) if self.light else PART_EDGE)
@@ -537,12 +555,14 @@ class ControllerView(QWidget):
                 ang = math.atan2(-ay, -ax) + turn
                 p.drawLine(tip, QPointF(tip.x() + 18 * math.cos(ang), tip.y() + 18 * math.sin(ang)))
 
-    def _dpad(self, p, centre: tuple = DPAD) -> None:
+    def _dpad(self, p, centre: tuple = DPAD, well: float = 60, spread: float = 0) -> None:
         cx, cy = centre
-        p.setPen(QPen(RECESS, 3))  # the round recess the d-pad sits in
-        p.setBrush(WELL)
-        p.drawEllipse(QPointF(cx, cy), 60, 60)
+        if well:
+            p.setPen(QPen(RECESS, 3))  # the round recess the d-pad sits in
+            p.setBrush(WELL)
+            p.drawEllipse(QPointF(cx, cy), well, well)
         for cid, (ax, ay) in DPAD_ARMS.items():
+            cx, cy = centre[0] + ax * spread, centre[1] + ay * spread
             if ax:
                 r = QRectF(cx + (6 if ax > 0 else -42), cy - 15, 36, 30)
             else:

@@ -414,6 +414,7 @@ def test_a_whole_session_on_an_xbox_pad(monkeypatch, tmp_path):
     monkeypatch.setattr(generic, "driver_of", lambda node: "xpad")
     monkeypatch.setattr(generic, "battery_supply", lambda node: None)
     monkeypatch.setattr(generic, "has_sound", lambda node: False)
+    monkeypatch.setattr(generic, "siblings", lambda node: {})  # (not this machine's /sys)
     monkeypatch.setattr(driver, "menu_button", lambda: "none")
     pad = VirtualPad(FakeUI())
     se = driver.GenericSession("/dev/input/event3", pad, tuning.Config(), VirtualKeyboard(FakeUI()),

@@ -96,7 +96,8 @@ STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
                  "G1", "G2", "G3", "G4", "G5", "PROFILE",
-                 "SHARE"]  # other makes: Xbox Series Share, Switch Capture
+                 "SHARE",  # other makes: Xbox Series Share, Switch Capture
+                 "TOUCH_L", "TOUCH_C", "TOUCH_R"]  # a PlayStation touchpad's click: where
 # What the controller does by itself with an extra button Buff leaves alone ("none")
 OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "headset mute",
             "G5": "eco mode"}
@@ -254,6 +255,14 @@ button = "none"      # e.g. "PADDLE_R1"
 speed = 0.4          # 0.1-0.9: how much of its normal speed the stick keeps
 stick = "right"      # "right", "left" or "both"
 
+[gyro]
+# Controllers with motion sensors (PlayStation, Switch Pro): turn and tilt it to aim.
+mode = "off"         # "off", "stick" (added to the right stick) or "mouse"
+button = "always"    # "always", or a button to hold while aiming, e.g. "LT"
+speed = 1.0          # 0.2-4: how far the aim moves for a turn of the controller
+invert_x = false     # turning it right looks left
+invert_y = false     # tilting it up looks down
+
 [keyboard_mode]
 # For games without controller support: the left stick presses W A S D, the right stick
 # moves the mouse to look around, RT clicks and LT right-clicks. Set buttons to keys
@@ -277,6 +286,9 @@ G4 = "none"
 G5 = "none"
 PROFILE = "none"
 SHARE = "none"
+TOUCH_L = "none"
+TOUCH_C = "none"
+TOUCH_R = "none"
 
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
@@ -298,6 +310,9 @@ G4 = "none"
 G5 = "none"
 PROFILE = "none"
 SHARE = "none"
+TOUCH_L = "none"
+TOUCH_C = "none"
+TOUCH_R = "none"
 # The main buttons can be changed here too, e.g.  A = "B"
 
 # While the [shift] button is held: what buttons do instead, e.g.  A = "key:F5"
@@ -326,6 +341,11 @@ class Config:
     sniper_button: str = "none"
     sniper_speed: float = 0.4
     sniper_stick: str = "right"
+    gyro_mode: str = "off"
+    gyro_button: str = "always"
+    gyro_speed: float = 1.0
+    gyro_invert_x: bool = False
+    gyro_invert_y: bool = False
     r_deadzone: float = 0.0
     r_outer: float = 1.0
     r_curve: float = 1.0
@@ -459,6 +479,21 @@ def _from_raw(raw: dict) -> Config:
             setattr(c, attr, v)
         else:
             c.problems.append(f"{section}: button = {v!r} isn't a button; ignoring it")
+    gy = raw.get("gyro", {})
+    mode = gy.get("mode", "off")
+    if mode in GYRO_MODES:
+        c.gyro_mode = mode
+    else:
+        c.problems.append(f"gyro: mode = {mode!r} isn't a choice; using \"off\"")
+    hold = gy.get("button", "always")
+    if hold in holdable | {"always", "LT", "RT"} - {"none"}:
+        c.gyro_button = hold
+    else:
+        c.problems.append(f"gyro: button = {hold!r} isn't a button; using \"always\"")
+    c.gyro_speed = _num(gy, "speed", 1.0, 0.2, 4.0, c.problems)
+    for key in ("invert_x", "invert_y"):
+        v = gy.get(key, False)
+        setattr(c, "gyro_" + key, v if isinstance(v, bool) else False)
     sn = raw.get("sniper", {})
     c.sniper_speed = _num(sn, "speed", 0.4, 0.1, 0.9, c.problems)
     stick_choice = sn.get("stick", "right")
@@ -697,6 +732,44 @@ def sniper_on(pressed: set[str], c: Config) -> bool:
     return c.sniper_button != "none" and c.sniper_button in pressed
 
 
+GYRO_MODES = ("off", "stick", "mouse")
+GYRO_FULL = 120.0  # degrees a second: at speed 1, turning this fast is a full stick push
+GYRO_MOUSE = 30.0  # mouse steps per degree turned, at speed 1
+
+
+def gyro_on(pressed: set[str], lt: int, rt: int, c: Config) -> bool:
+    """Whether the gyro aims now: always, or while its button is held."""
+    if c.gyro_mode == "off":
+        return False
+    b = c.gyro_button
+    if b == "always":
+        return True
+    if b in ("LT", "RT"):
+        return (lt if b == "LT" else rt) > 300  # (of 1023)
+    return b in pressed
+
+
+def gyro_stick(rx: int, ry: int, yaw: float, pitch: float, c: Config) -> tuple[int, int]:
+    """The right stick with the gyro's turn added (yaw: degrees a second to the right,
+    pitch: upwards). Past the game's dead zone like the stick, if that's set."""
+    anti = c.anti if c.right_same else c.r_anti
+    out = []
+    for v, rate, flip in ((rx, yaw, c.gyro_invert_x), (ry, -pitch, c.gyro_invert_y)):
+        g = rate * c.gyro_speed / GYRO_FULL * (-1 if flip else 1)
+        if g:
+            g = max(-1.0, min(1.0, g))
+            g = (anti + (1 - anti) * abs(g)) * (1 if g > 0 else -1)
+        out.append(max(-32768, min(32767, int(v + g * 32767))))
+    return out[0], out[1]
+
+
+def gyro_mouse(yaw_deg: float, pitch_deg: float, c: Config) -> tuple[float, float]:
+    """Mouse steps for degrees turned (right, up) since last time."""
+    k = c.gyro_speed * GYRO_MOUSE
+    return (yaw_deg * k * (-1 if c.gyro_invert_x else 1),
+            -pitch_deg * k * (-1 if c.gyro_invert_y else 1))
+
+
 def sticks(lx: int, ly: int, rx: int, ry: int, pressed: set[str],
            c: Config) -> tuple[int, int, int, int]:
     """Both sticks as the game gets them: swapped if asked, shaped by the dead zone and
@@ -930,6 +1003,11 @@ def render(c: Config) -> str:
     text = _swap(text, "[sniper]", "button", f'"{c.sniper_button}"')
     text = _swap(text, "[sniper]", "speed", f"{c.sniper_speed:g}")
     text = _swap(text, "[sniper]", "stick", f'"{c.sniper_stick}"')
+    text = _swap(text, "[gyro]", "mode", f'"{c.gyro_mode}"')
+    text = _swap(text, "[gyro]", "button", f'"{c.gyro_button}"')
+    text = _swap(text, "[gyro]", "speed", f"{c.gyro_speed:g}")
+    for key in ("invert_x", "invert_y"):
+        text = _swap(text, "[gyro]", key, "true" if getattr(c, "gyro_" + key) else "false")
     extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]
     marker = "\n# While the [shift] button is held"
     if extra:

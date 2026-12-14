@@ -279,6 +279,8 @@ class Session:
 
     OPEN: "set[Session]" = set()  # every session now open (for which one leads the sound)
     IS_SCUF = True  # (GenericSession: False) Buff knows a SCUF's sound devices and battery
+    motion = None  # (GenericSession: a pad's gyro and touchpad, when it has them)
+    touch = None
 
     def sound_lead(self) -> bool:
         """Does this controller look after the computer's sound (the headset as default,
@@ -636,6 +638,7 @@ class Session:
             return
         if self.menu_button() == tuning.HOME_HOLD:
             self.home_hold(st, now)
+        turned = self.motion.take_turn() if self.motion is not None else (0.0, 0.0)
         if self.menu_step(st, now):  # the quick menu has the controller: the game gets nothing
             self.pad.neutral()
             if self.kbd:
@@ -684,6 +687,11 @@ class Session:
             if "RT" in cfg.turbo:
                 rt = 0.0
         lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
+        if self.motion is not None and tuning.gyro_on(st.pressed, st.lt, st.rt, cfg):
+            if cfg.gyro_mode == "stick":
+                rx, ry = tuning.gyro_stick(rx, ry, *self.motion.rate, cfg)
+            elif getattr(self, "mouse", None):
+                extras.gyro_mouse(self.mouse, *tuning.gyro_mouse(*turned, cfg))
         keys = {c for c in map(tuning.key_code, outs) if c is not None}
         if cfg.kbm and getattr(self, "mouse", None):
             self.kbm_on = True
@@ -1248,6 +1256,9 @@ class Session:
             step("close the command channel", self.commands.close)
         if self.hidden:
             step("give back the hidden device", lambda: (self.hidden.ungrab(), self.hidden.close()))
+        for side_dev, _handler in getattr(self, "side", {}).values():
+            step("give back the touchpad or motion sensors",
+                 lambda d=side_dev: (d.ungrab(), d.close()))
         step("close the controller", lambda: os.close(self.fd))
 
     def _close_sound(self, wait: bool = True) -> None:
@@ -1332,9 +1343,16 @@ class GenericSession(Session):
             self.decopier = _NoCopies()
             self._ready(mouse)
             self.dropped = False
+            self.side = self.open_side(node)
             self.decoder.reset(set(dev.active_keys()),
                                {code: ai.value for code, ai in found.get(ecodes.EV_ABS, [])})
         except BaseException:
+            for d, _h in getattr(self, "side", {}).values():
+                for undo in (d.ungrab, d.close):
+                    try:
+                        undo()
+                    except OSError:
+                        pass
             for undo in (dev.ungrab, dev.close, lambda: self.fd >= 0 and os.close(self.fd)):
                 try:
                     undo()
@@ -1342,10 +1360,77 @@ class GenericSession(Session):
                     pass
             raise
 
+    touch: generic.Touch | None = None
+    motion: generic.Motion | None = None
+
+    def open_side(self, node: str) -> dict:
+        """The pad's touchpad and motion sensors, grabbed too (the desktop would take the
+        touchpad for a mouse pad): {fd: (device, reader)}. Missing ones are skipped."""
+        import evdev
+        from evdev import ecodes
+        side = {}
+        for kind, there in generic.siblings(node).items():
+            try:
+                d = evdev.InputDevice(there)
+            except OSError as e:
+                log.info("couldn't open the controller's %s (%s); going on without it", kind, e)
+                continue
+            try:
+                absinfo = dict(d.capabilities(absinfo=True).get(ecodes.EV_ABS, []))
+                if kind == "touchpad":
+                    code = generic.ABS_X if generic.ABS_X in absinfo else generic.ABS_MT_POSITION_X
+                    ai = absinfo[code]
+                    self.touch = generic.Touch(code, ai.min, ai.max)
+                    handler = self.touch
+                else:
+                    self.motion = generic.Motion(
+                        {c: absinfo[c].resolution for c in (generic.ABS_RX, generic.ABS_RY,
+                                                           generic.ABS_RZ) if c in absinfo},
+                        generic.driver_of(node))
+                    handler = self.motion
+                d.grab()
+            except (OSError, KeyError) as e:
+                log.info("couldn't use the controller's %s (%s); going on without it", kind, e)
+                d.close()
+                continue
+            side[d.fd] = (d, handler)
+        return side
+
+    def fds(self) -> list[int]:
+        return [self.fd, *getattr(self, "side", {})]
+
+    def read_side(self, fd: int) -> None:
+        """Events from the touchpad or the motion sensors."""
+        d, handler = self.side[fd]
+        try:
+            events = list(d.read())
+        except BlockingIOError:
+            return
+        now = time.monotonic()
+        moved = touched = False
+        for ev in events:
+            if handler is self.touch:
+                touched |= self.touch.event(ev.type, ev.code, ev.value)
+            else:
+                moved |= self.motion.event(ev.type, ev.code, ev.value, now)
+        if touched:
+            self.take((self.state_in or report.State()).copy())
+        if moved:
+            if LIVE.wanted(now):
+                LIVE.gyro(getattr(self, "player_no", 1), self.motion.rate)
+            if (self.state is not None and self.cfg.gyro_mode != "off"
+                    and now - getattr(self, "gyro_drawn", 0.0) >= 0.004):
+                self.gyro_drawn = now
+                self.render(now)  # the aim moves without any button changing
+
     def capabilities(self) -> dict:
         found = super().capabilities()
-        if getattr(self, "supply", None) and "battery" not in found["features"]:
-            found = {**found, "features": sorted(found["features"] + ["battery"])}
+        more = [f for f, there in (("battery", getattr(self, "supply", None)), ("gyro", self.motion))
+                if there and f not in found["features"]]
+        zones = [z for z in generic.TOUCH_ZONES if self.touch and z not in found["buttons"]]
+        if more or zones:
+            found = {**found, "features": sorted(found["features"] + more),
+                     "buttons": sorted(found["buttons"] + zones)}
             self.caps_cache = (self.caps_cache[0], found)
         return found
 
@@ -1374,6 +1459,8 @@ class GenericSession(Session):
     state_in: report.State | None = None  # the last state read, before Buff's changes
 
     def take(self, st: report.State, raw: str = "") -> None:
+        if self.touch is not None and self.touch.down:
+            st.pressed |= self.touch.pressed()
         if LIVE.wanted(time.monotonic()):
             LIVE.send(getattr(self, "player_no", 1), st)  # as it arrived, before any setting
         super().take(st, raw)
@@ -2090,7 +2177,9 @@ def main() -> int:
                     trouble("status note")
             try:  # the controllers' input: always reached, whatever failed above
                 pads = {sl.pad.fd: sl for sl in slots.values()}
-                reading = {sl.session.fd: sl for sl in slots.values() if sl.session}
+                reading = {fd: sl for sl in slots.values() if sl.session
+                           for fd in (sl.session.fds() if hasattr(sl.session, "fds")
+                                      else [sl.session.fd])}
                 key_fds = {sl.session.commands.fd: sl for sl in slots.values()
                         if sl.session and getattr(sl.session, "commands", None)
                         and getattr(sl.session, "soft", False)}
@@ -2116,6 +2205,9 @@ def main() -> int:
                     try:
                         if se.fd in ready:
                             se.read()
+                        for fd in getattr(se, "side", {}):
+                            if fd in ready:
+                                se.read_side(fd)
                         cmds = getattr(se, "commands", None)
                         if cmds and (cmds.fd in ready or getattr(cmds, "events", None)):
                             se.read_keys()  # (or key messages kept while waiting for a reply)
