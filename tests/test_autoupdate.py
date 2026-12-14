@@ -1,3 +1,4 @@
+from pathlib import Path
 import io
 import tarfile
 
@@ -57,8 +58,9 @@ def test_off_by_default_and_not_for_git_copies(tmp_path, monkeypatch):
     monkeypatch.setattr(autoupdate, "ON", tmp_path / "auto-update")
     assert not autoupdate.enabled()
     assert autoupdate.run() == 0  # does nothing
-    ok, why = autoupdate.can_update()  # this test runs from a git folder
-    assert not ok and "git" in why
+    if (Path(__file__).resolve().parent.parent / ".git").exists():  # (not from a release archive)
+        ok, why = autoupdate.can_update()
+        assert not ok and "git" in why
 
 
 def test_waits_while_someone_is_playing(monkeypatch):
