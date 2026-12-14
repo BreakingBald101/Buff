@@ -462,3 +462,18 @@ def test_the_lowest_numbered_scuf_looks_after_the_sound(monkeypatch):
     assert scuf2.sound_lead() and not scuf3.sound_lead()
     driver.Session.OPEN.discard(scuf2)
     assert scuf3.sound_lead()
+
+
+def test_the_rule_keeping_games_off_a_pads_raw_channel(tmp_path):
+    text = generic.pads_rule_text({"054c:09cc": True, "045e:0b12": False, 'x"; rm -rf /': True})
+    assert 'ATTRS{idVendor}=="054c", ATTRS{idProduct}=="09cc", TAG-="uaccess"' in text
+    assert 'KERNELS=="*054C:09CC*"' in text  # Bluetooth too
+    assert "045e" not in text and "rm" not in text.split("removes")[1]
+    rule = tmp_path / "72-buff-pads.rules"
+    rule.write_text(text)
+    assert generic.pads_rule_ids(str(rule)) == {"054c:09cc"}
+    assert generic.pads_rule_text({"054c:09cc": False}) == ""
+    cmd = generic.pads_rule_command("", "/run/x")
+    assert cmd[:2] == ["sh", "-c"] and "rm -f /etc/udev/rules.d/72-buff-pads.rules" in cmd[2]
+    assert generic.PADS_RULE.split("/")[-1] > "71-sony-controllers.rules"  # after the ones granting it
+    assert generic.PADS_RULE.split("/")[-1] < "73-seat-late.rules"         # before it's applied

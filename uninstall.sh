@@ -13,9 +13,9 @@ pkill -f "python.* -m buff.tray" 2>/dev/null || true
 rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$HOME/.local/bin/buff-tray" \
       "$DATA/applications/buff.desktop" "$CONF/autostart/buff-tray.desktop" \
       "$DATA/icons/hicolor/scalable/apps/buff.svg"
-if [[ -f /etc/udev/rules.d/70-buff.rules || -f /etc/udev/rules.d/71-buff-hide.rules ]]; then
+if [[ -f /etc/udev/rules.d/70-buff.rules || -f /etc/udev/rules.d/71-buff-hide.rules || -f /etc/udev/rules.d/72-buff-pads.rules ]]; then
     echo "Removing the permission rules (needs your password)"
-    sudo rm -f /etc/udev/rules.d/70-buff.rules /etc/udev/rules.d/71-buff-hide.rules
+    sudo rm -f /etc/udev/rules.d/70-buff.rules /etc/udev/rules.d/71-buff-hide.rules /etc/udev/rules.d/72-buff-pads.rules
     sudo udevadm control --reload
     # Give the controller's own gamepad back to the person at the screen now, not at its
     # next reconnect: until then games would see no controller at all.

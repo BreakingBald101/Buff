@@ -3760,7 +3760,59 @@ class AdvancedPage(QWidget):
             flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
             row.addWidget(flip)
             self.others_col.addLayout(row)
+        self.show_pads_rule(picks)
         self.show_pins()
+
+    def show_pads_rule(self, picks: dict[str, bool]) -> None:
+        """Steam and most games can also read PlayStation and Switch pads directly, past
+        Buff (see generic.PADS_RULE): offer the rule that stops it, for the chosen pads."""
+        want = {i for i, use in picks.items() if use}
+        have = generic.pads_rule_ids()
+        if not want and not have:
+            return
+        if want == have:
+            done = QLabel("Games read these pads only through Buff. (After changing this, "
+                          "unplug a pad and plug it back in, or switch it off and on.)")
+            done.setWordWrap(True)
+            self.others_col.addWidget(theme.muted(done))
+            return
+        note = QLabel("Steam and many games can also read some pads directly (PlayStation and "
+                      "Switch ones especially), so a press may arrive twice: from the pad and "
+                      "from Buff. Buff can stop that for the pads it drives.")
+        note.setWordWrap(True)
+        self.others_col.addWidget(note)
+        text = generic.pads_rule_text(picks)
+        if not shutil.which("pkexec"):
+            self.others_col.addWidget(theme.muted(QLabel(
+                f"(Needs pkexec to ask for your password: put this in {generic.PADS_RULE})")))
+            return
+        button = QPushButton("Stop games reading them directly (asks for your password)" if text
+                             else "Let games read them directly again (asks for your password)")
+        button.clicked.connect(lambda: self.install_pads_rule(text, button))
+        self.others_col.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def install_pads_rule(self, text: str, button: QPushButton) -> None:
+        staged = status.RUNTIME / "buff-pads.rules"
+        try:
+            staged.write_text(text)
+        except OSError as e:
+            button.setText(f"Couldn't prepare it: {e.strerror}")
+            return
+        button.setEnabled(False)
+        button.setText("A password window should appear…")
+        proc = QProcess(self)
+
+        def done(code: int, _status) -> None:
+            staged.unlink(missing_ok=True)
+            if code != 0:
+                button.setEnabled(True)
+                button.setText(f"That didn't work (code {code}): try again")
+                return
+            self.show_others()
+            QMessageBox.information(self, "Buff", "Done. Unplug each pad and plug it back in "
+                                    "(or switch it off and on) for this to reach it.")
+        proc.finished.connect(done)
+        proc.start("pkexec", generic.pads_rule_command(text, str(staged)))
 
     def show_pins(self) -> None:
         """Settings per controller: one can keep a profile of its own (a friend's pad, a
@@ -4145,9 +4197,10 @@ class MainWindow(QMainWindow):
                 pass
         steam = {"054c": "Steam Input for PlayStation controllers", "057e": "Steam Input for Switch Pro controllers"}
         if m["ids"][:4] in steam:
-            lines.append("Steam can also read these controllers itself. If a Steam game sees "
-                         f"every press twice, turn off <i>{steam[m['ids'][:4]]}</i> in Steam → "
-                         "Settings → Controller (Buff's pad is an Xbox one to Steam).")
+            lines.append("Steam and many games can also read these controllers directly, so a "
+                         "press may arrive twice. Tools → Other controllers can stop that (it asks "
+                         f"for your password once). Or turn off <i>{steam[m['ids'][:4]]}</i> in "
+                         "Steam → Settings → Controller (Buff's pad is an Xbox one to Steam).")
         QMessageBox.information(self, "Buff", "<p>" + "</p><p>".join(lines) + "</p>")
 
     def adapt(self, found: dict | None) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import glob
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -412,3 +413,53 @@ def find(root: str | None = None) -> list:
                                       "ask" if pick is None else "left",
                                       "Buff can drive it: open Buff to choose"))
     return found
+
+
+# ---- keeping games from reading a chosen pad directly -------------------------------------
+# Buff grabs a chosen pad's input device, so games get nothing from it there. But Steam's
+# rules (and InputPlumber's, and some distributions') let any program open PlayStation and
+# Switch pads' raw channel (hidraw), and SDL, which most games use, prefers that channel:
+# such a game would see every press twice, from the pad and from Buff's pad. Buff doesn't
+# use that channel for other makes, so this rule takes it away from everyone at the screen,
+# for the pads the person chose only. It sorts after the rules that grant it (Steam's 60-,
+# Nobara's /etc 71-sony-controllers) and before 73-seat-late, which applies them.
+PADS_RULE = "/etc/udev/rules.d/72-buff-pads.rules"
+_IDS = re.compile(r"^([0-9a-f]{4}):([0-9a-f]{4})$")
+
+
+def pads_rule_text(picks: dict[str, bool]) -> str:
+    """The rule for the pads chosen to use with Buff ('' if none)."""
+    lines = []
+    for ids, use in sorted(picks.items()):
+        m = _IDS.match(ids) if use else None
+        if not m:
+            continue
+        v, p = m.groups()
+        lines += [f'KERNEL=="hidraw*", ATTRS{{idVendor}}=="{v}", ATTRS{{idProduct}}=="{p}", TAG-="uaccess"',
+                  f'KERNEL=="hidraw*", KERNELS=="*{v.upper()}:{p.upper()}*", TAG-="uaccess"']
+    if not lines:
+        return ""
+    return ("# Made by Buff (Tools -> Other controllers): games read these pads only through\n"
+            "# Buff's pad. Buff's uninstaller removes this file.\n" + "\n".join(lines) + "\n")
+
+
+def pads_rule_ids(path: str = PADS_RULE) -> set[str]:
+    """The pads the installed rule covers."""
+    try:
+        text = Path(path).read_text()
+    except (OSError, ValueError):
+        return set()
+    return {f"{v}:{p}" for v, p in re.findall(
+        r'ATTRS\{idVendor\}=="([0-9a-f]{4})", ATTRS\{idProduct\}=="([0-9a-f]{4})"', text)}
+
+
+def pads_rule_command(text: str, staged: str) -> list[str]:
+    """What the app runs through pkexec (which asks for the password): put the rule in
+    place from `staged` (a file the app wrote), or remove it if `text` is empty, then have
+    udev reread its rules. (A pad already plugged in keeps its access until it's plugged
+    in again or switched off and on.)"""
+    if text:
+        job = f'install -m 644 "$1" {PADS_RULE}'
+    else:
+        job = f"rm -f {PADS_RULE}"
+    return ["sh", "-c", job + " && udevadm control --reload", "sh", staged]
