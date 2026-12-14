@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 from buff import app as calibrate
 from buff import __version__, caps, device, generic, profiles, status, tuning, updates
 from buff import control, livefeed, presets, rumble
+from buff import view as drawn  # (the controller pictures)
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -92,13 +93,7 @@ FAMILY_NAMES = {
     "other": {"HOME": "Guide / home"},
 }
 # ...and on the picture
-FAMILY_GLYPHS = {
-    "playstation": {"A": "✕", "B": "○", "X": "□", "Y": "△", "LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2",
-                    "HOME": "PS"},
-    "nintendo": {"A": "B", "B": "A", "X": "Y", "Y": "X", "LB": "L", "RB": "R", "LT": "ZL", "RT": "ZR",
-                 "HOME": "⌂", "SHARE": "Capture"},
-    "xbox": {"HOME": "Ⓧ"},
-}
+FAMILY_GLYPHS = drawn.FAMILY_GLYPHS  # what each make prints on its buttons
 
 
 def main_name(name: str, family: str | None) -> str:
@@ -4214,6 +4209,7 @@ class MainWindow(QMainWindow):
         family = (found or {}).get("family")
         self.test.view.labels = FAMILY_GLYPHS.get(family or "", {})
         self.test.view.only = set(found["buttons"]) if found and family not in (None, "scuf") else None
+        self.test.view.family = family if family in drawn.SHAPES else None  # its own outline
         self.test.view.update()
         for w in self.findChildren(QWidget):
             need = w.property("needs")

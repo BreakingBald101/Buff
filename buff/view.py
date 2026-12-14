@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QTransform)
 from PySide6.QtWidgets import QWidget
 
 W, H = 1000, 700
@@ -61,6 +63,112 @@ PADDLES = {  # id: (centre, tilt in degrees)
 }
 ARROWS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
 
+# What each make prints on its buttons (Buff's names are positions).
+FAMILY_GLYPHS = {
+    "playstation": {"A": "✕", "B": "○", "X": "□", "Y": "△", "LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2",
+                    "HOME": "PS"},
+    "nintendo": {"A": "B", "B": "A", "X": "Y", "Y": "X", "LB": "L", "RB": "R", "LT": "ZL", "RT": "ZR",
+                 "HOME": "⌂", "SHARE": "Capture"},
+    "xbox": {"HOME": "Ⓧ"},
+}
+
+
+# ---- each family's own outline and layout ---------------------------------------------------
+# Drawn in the same plain style as the SCUF, from where each family's controls sit; no
+# makers' logos. Buff's names are positions (A is the bottom face button on every pad).
+
+@dataclass
+class Shape:
+    body: str                                   # which outline (see ControllerView._body)
+    face: dict                                  # "A".."Y" -> centre
+    sticks: dict                                # "LS"/"RS" -> centre
+    dpad: tuple
+    bumpers: dict
+    triggers: dict
+    pills: dict                                 # "VIEW"/"MENU" -> (centre, tilt)
+    pill_style: str = "pill"                    # pill (SCUF), round (Xbox), slim (PS), sign (Switch)
+    home: tuple = ((505, 330), 22)
+    share: tuple | None = None                  # Share / Capture on the front: centre
+    touchpad: QRectF | None = None              # PlayStation's
+    scuf: bool = False                          # the light panel, Player button and G keys
+
+
+def _xboxlike_face(x: float, y: float) -> dict:
+    return {"Y": (x, y), "X": (x - 46, y + 45), "B": (x + 46, y + 45), "A": (x, y + 90)}
+
+
+SHAPES = {
+    "scuf": Shape("scuf", FACE, STICKS, DPAD, BUMPERS, TRIGGERS, PILLS, "pill",
+                  ROUND["HOME"][:2], scuf=True),
+    "xbox": Shape("xbox", _xboxlike_face(702, 196), {"LS": (318, 248), "RS": (596, 366)},
+                  (404, 366),
+                  {"LB": QRectF(185, 86, 200, 28), "RB": QRectF(615, 86, 200, 28)},
+                  {"LT": QRectF(212, 22, 140, 54), "RT": QRectF(648, 22, 140, 54)},
+                  {"VIEW": ((440, 250), 0), "MENU": ((560, 250), 0)}, "round",
+                  ((500, 172), 26), share=(500, 300)),
+    "playstation": Shape("playstation", _xboxlike_face(737, 190), {"LS": (385, 364), "RS": (615, 364)},
+                         (265, 235),
+                         {"LB": QRectF(170, 82, 190, 26), "RB": QRectF(640, 82, 190, 26)},
+                         {"LT": QRectF(200, 18, 130, 54), "RT": QRectF(670, 18, 130, 54)},
+                         {"VIEW": ((350, 168), -14), "MENU": ((650, 168), 14)}, "slim",
+                         ((500, 340), 19), touchpad=QRectF(385, 126, 230, 132)),
+    "nintendo": Shape("nintendo", _xboxlike_face(700, 192), {"LS": (318, 240), "RS": (596, 362)},
+                      (404, 362),
+                      {"LB": QRectF(185, 86, 200, 28), "RB": QRectF(615, 86, 200, 28)},
+                      {"LT": QRectF(212, 22, 140, 54), "RT": QRectF(648, 22, 140, 54)},
+                      {"VIEW": ((430, 176), 0), "MENU": ((570, 176), 0)}, "sign",
+                      ((556, 252), 17), share=(444, 252)),
+}
+SHAPES["other"] = SHAPES["xbox"]  # 8BitDo and most others are laid out as an Xbox pad
+
+
+def _grip(cx: float, cy: float, w: float, h: float, tilt: float) -> QPainterPath:
+    """A handle: an upright ellipse, tilted outwards."""
+    e = QPainterPath()
+    e.addEllipse(QRectF(-w / 2, -h / 2, w, h))
+    t = QTransform()
+    t.translate(cx, cy)
+    t.rotate(tilt)
+    return t.map(e)
+
+
+def _rounded(r: QRectF, radius: float) -> QPainterPath:
+    path = QPainterPath()
+    path.addRoundedRect(r, radius, radius)
+    return path
+
+
+def body_path(kind: str) -> QPainterPath:
+    """The controller's outline, seen from the front."""
+    if kind == "xbox":
+        main = _rounded(QRectF(150, 118, 700, 300), 105)
+        main = main.united(_rounded(QRectF(300, 290, 400, 165), 75))
+        top = QPainterPath()
+        top.addEllipse(QRectF(392, 104, 216, 130))  # the rise round the Guide button
+        main = main.united(top)
+        for cx, tilt in ((262, 16), (738, -16)):
+            main = main.united(_grip(cx, 410, 252, 352, tilt))
+        return main
+    if kind == "playstation":
+        main = _rounded(QRectF(128, 108, 744, 268), 84)
+        main = main.united(_rounded(QRectF(300, 296, 400, 158), 64))
+        for cx, tilt in ((240, 21), (760, -21)):
+            main = main.united(_grip(cx, 418, 232, 360, tilt))
+        return main
+    if kind == "nintendo":
+        main = _rounded(QRectF(146, 114, 708, 300), 110)
+        main = main.united(_rounded(QRectF(300, 290, 400, 160), 76))
+        for cx, tilt in ((258, 11), (742, -11)):
+            main = main.united(_grip(cx, 412, 258, 350, tilt))
+        return main
+    main = QPainterPath()  # the SCUF Envision Pro
+    main.addRoundedRect(QRectF(130, 104, 740, 372), 130, 130)
+    for x in (112, 638):
+        grip = QPainterPath()
+        grip.addEllipse(QRectF(x, 250, 250, 340))
+        main = main.united(grip)
+    return main
+
 
 def refresh_colours() -> None:
     """Take the colours from the theme: the app's palette and the chosen shell."""
@@ -111,10 +219,15 @@ class ControllerView(QWidget):
         # the buttons this controller has (None: a SCUF, draw them all); another make's pad
         # gets no light panel, G keys or Player button, and only the extras it has
         self.only: set[str] | None = None
+        self.family: str | None = None  # whose outline to draw (see SHAPES); None: the SCUF
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(33)
+
+    @property
+    def shape(self) -> Shape:
+        return SHAPES.get(self.family or "scuf", SHAPES["scuf"])
 
     def _tick(self) -> None:
         self._phase = (self._phase + 0.08) % (2 * math.pi)
@@ -129,24 +242,29 @@ class ControllerView(QWidget):
         p.translate((self.width() - W * scale) / 2, (self.height() - H * scale) / 2)
         p.scale(scale, scale)
         refresh_colours()
-        self._body(p)
+        sh = SHAPES["scuf"] if self.back else self.shape  # (the back view is the SCUF's)
+        self._body(p, sh.body)
         if self.back:
             self._back(p)
             p.end()
             return
-        for cid, r in TRIGGERS.items():
+        for cid, r in sh.triggers.items():
             self._trigger(p, cid, r)
-        for cid, r in BUMPERS.items():
+        for cid, r in sh.bumpers.items():
             self._rect(p, cid, r, 15, cid)
-        for cid, (x, y) in FACE.items():
+        if sh.touchpad is not None:
+            self._touchpad(p, sh.touchpad)
+        for cid, (x, y) in sh.face.items():
             self._circle(p, cid, x, y, 25, cid, LETTER, FACE_FILL)
-        for cid, ((x, y), tilt) in PILLS.items():
-            self._pill(p, cid, x, y, tilt)
-        for cid, ((x, y), rad, label) in ROUND.items():
-            self._circle(p, cid, x, y, rad, label, LABEL)
-        for cid, (x, y) in STICKS.items():
+        for cid, ((x, y), tilt) in sh.pills.items():
+            self._pill(p, cid, x, y, tilt, sh.pill_style)
+        (hx, hy), hr = sh.home
+        self._circle(p, "HOME", hx, hy, hr, "", LABEL)
+        if sh.share is not None and (self.only is None or "SHARE" in self.only):
+            self._share(p, sh)
+        for cid, (x, y) in sh.sticks.items():
             self._stick(p, cid, x, y)
-        self._dpad(p)
+        self._dpad(p, sh.dpad)
         self._front_extras(p)
         if self.back_row:
             self._back_row(p)
@@ -156,10 +274,11 @@ class ControllerView(QWidget):
 
     def _front_extras(self, p: QPainter) -> None:
         """The light panel, the Player button and the G1-G5 strip."""
-        if self.only is not None:  # another make: its home button's name, not SCUF's mark
-            (x, y), r, _l = ROUND["HOME"]
-            self._label(p, QRectF(x - r, y - r, 2 * r, 2 * r), self.labels.get("HOME", "⌂"),
-                        LABEL, "HOME", 10)
+        if not self.shape.scuf or self.only is not None:  # another make: its home button's name
+            (x, y), r = self.shape.home
+            home = self.labels.get("HOME", "⌂")
+            self._label(p, QRectF(x - r, y - r, 2 * r, 2 * r), home, LABEL, "HOME",
+                        16 if len(home) == 1 else 10)
             return
         p.setPen(QPen(PART_EDGE, 2))
         p.setBrush(GRILLE)
@@ -225,7 +344,7 @@ class ControllerView(QWidget):
         row = BACK_ROW
         if self.only is not None:
             row = [(c, l) for c, l in BACK_ROW if c in self.only] + \
-                  ([("SHARE", "Share")] if "SHARE" in self.only else [])
+                  ([("SHARE", "Share")] if "SHARE" in self.only and self.shape.share is None else [])
             if not row:
                 return
         f = QFont()
@@ -290,13 +409,8 @@ class ControllerView(QWidget):
         if self.target == "OTHER":
             self._label(p, QRectF(0, 630, W, 40), "any other back or side button", ACCENT, "", 14)
 
-    def _body(self, p: QPainter) -> None:
-        main = QPainterPath()
-        main.addRoundedRect(QRectF(130, 104, 740, 372), 130, 130)
-        for x in (112, 638):
-            grip = QPainterPath()
-            grip.addEllipse(QRectF(x, 250, 250, 340))
-            main = main.united(grip)
+    def _body(self, p: QPainter, kind: str = "scuf") -> None:
+        main = body_path(kind)
         g = QLinearGradient(0, 104, 0, 590)
         g.setColorAt(0, BODY_TOP)
         g.setColorAt(1, BODY_BOTTOM)
@@ -309,13 +423,35 @@ class ControllerView(QWidget):
         p.drawRoundedRect(r, radius, radius)
         self._label(p, r, label, LABEL, cid, 11)
 
-    def _pill(self, p, cid, x, y, tilt) -> None:
+    def _pill(self, p, cid, x, y, tilt, style: str = "pill") -> None:
         p.save()
         p.translate(x, y)
         p.rotate(tilt)
         self._style(p, cid, FACE_FILL)
-        p.drawRoundedRect(QRectF(-9, -17, 18, 34), 9, 9)
         ink = self._ink(cid)
+        if style == "slim":  # PlayStation: slim slanted buttons, their names beside them
+            p.drawRoundedRect(QRectF(-7, -15, 14, 30), 7, 7)
+            p.restore()
+            words = {"VIEW": "SHARE", "MENU": "OPTIONS"}
+            words = {**words, **{k: v.upper() for k, v in self.labels.items() if k in words and len(v) < 9}}
+            f = QFont()
+            f.setPointSizeF(7.5)
+            p.setFont(f)
+            p.setPen(ink)
+            p.drawText(QRectF(x - 45, y - 42, 90, 16), Qt.AlignmentFlag.AlignCenter, words[cid])
+            return
+        if style == "sign":  # Switch: small round − and + buttons
+            p.drawEllipse(QPointF(0, 0), 15, 15)
+            p.setPen(QPen(ink, 3))
+            p.drawLine(QPointF(-6, 0), QPointF(6, 0))
+            if cid == "MENU":
+                p.drawLine(QPointF(0, -6), QPointF(0, 6))
+            p.restore()
+            return
+        if style == "round":  # Xbox: small round buttons with the same marks
+            p.drawEllipse(QPointF(0, 0), 15, 15)
+        else:
+            p.drawRoundedRect(QRectF(-9, -17, 18, 34), 9, 9)
         if cid == "VIEW":  # two overlapping squares
             p.setPen(QPen(ink, 1.6))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -328,6 +464,29 @@ class ControllerView(QWidget):
             for dy in (-3.5, 0, 3.5):
                 p.drawLine(QPointF(-4, dy), QPointF(4, dy))
         p.restore()
+
+    def _touchpad(self, p, r: QRectF) -> None:
+        """PlayStation's touchpad, with the light strip along its top edge."""
+        p.setPen(QPen(PART_EDGE, 2))
+        p.setBrush(GRILLE)
+        p.drawRoundedRect(r, 16, 16)
+        strip = QRectF(r.left() + 18, r.top() - 11, r.width() - 36, 7)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.light) if self.light else PART_EDGE)
+        p.drawRoundedRect(strip, 3.5, 3.5)
+
+    def _share(self, p, sh: Shape) -> None:
+        """Share (Xbox Series: a small pill under the Guide button) or Capture (Switch: a
+        small rounded square)."""
+        x, y = sh.share
+        self._style(p, "SHARE", FACE_FILL)
+        if sh.body == "nintendo":
+            p.drawRoundedRect(QRectF(x - 13, y - 13, 26, 26), 5, 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self._ink("SHARE"))
+            p.drawEllipse(QPointF(x, y), 5, 5)  # its dot
+        else:
+            p.drawRoundedRect(QRectF(x - 15, y - 8, 30, 16), 8, 8)
 
     def _circle(self, p, cid, x, y, rad, label, colour, fill: QColor | None = None) -> None:
         self._style(p, cid, fill)
@@ -378,8 +537,8 @@ class ControllerView(QWidget):
                 ang = math.atan2(-ay, -ax) + turn
                 p.drawLine(tip, QPointF(tip.x() + 18 * math.cos(ang), tip.y() + 18 * math.sin(ang)))
 
-    def _dpad(self, p) -> None:
-        cx, cy = DPAD
+    def _dpad(self, p, centre: tuple = DPAD) -> None:
+        cx, cy = centre
         p.setPen(QPen(RECESS, 3))  # the round recess the d-pad sits in
         p.setBrush(WELL)
         p.drawEllipse(QPointF(cx, cy), 60, 60)

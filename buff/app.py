@@ -129,6 +129,10 @@ class Window(QMainWindow):
         if dev is None:
             return
         self.dev = dev
+        from buff import caps, view
+        family = caps.FAMILIES.get(dev.info.vendor, "other")
+        self.view.family = family if family in view.SHAPES else None  # its own outline
+        self.view.labels = view.FAMILY_GLYPHS.get(family, {})
         self.ranges = device.axis_ranges(dev)
         self.state = InputState(self.ranges)
         self.notifier = QSocketNotifier(dev.fd, QSocketNotifier.Type.Read, self)

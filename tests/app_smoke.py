@@ -56,9 +56,11 @@ for found in (BARE, None, BARE, {"buttons": BARE["buttons"] + ["PADDLE_L1"], "fe
 w.adapt({**BARE, "family": "playstation"})
 assert w.settings.main_labels["A"].text() == "Cross (✕)"
 assert w.test.view.labels["A"] == "✕" and "G1" not in w.test.view.only
+assert w.test.view.family == "playstation"  # its own outline, switched automatically
 w.test.view.grab()
 w.adapt(None)
 assert w.settings.main_labels["A"].text() == "A" and w.test.view.only is None
+assert w.test.view.family in (None, "scuf")  # back to the SCUF outline
 # a gamepad Buff hasn't been told about: the offer bar, and choosing leaves it
 from buff import generic, status
 note = {"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "ask"}]}
