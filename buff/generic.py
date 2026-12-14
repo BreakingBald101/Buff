@@ -289,9 +289,15 @@ def sys_device(node: str) -> str:
     return os.path.realpath(f"{INPUT_ROOT}/{os.path.basename(node)}/device")
 
 
+# Pads programs make (Buff's own, Steam's) through uinput sit here. (Not everything under
+# /devices/virtual is made up: Bluetooth controllers come through BlueZ's uhid, under
+# /devices/virtual/misc/uhid, and are as real as any.)
+MADE_BY_PROGRAMS = "/devices/virtual/input/"
+
+
 def is_virtual(node: str) -> bool:
     """Made by a program (Buff's own pad, Steam's): never a controller to drive."""
-    return "/devices/virtual/" in sys_device(node)
+    return MADE_BY_PROGRAMS in sys_device(node) + "/"
 
 
 def driver_of(node: str) -> str:
@@ -405,7 +411,7 @@ def find(root: str | None = None) -> list:
                      if p.rsplit("event", 1)[1].isdigit() else 0):
         node = "/dev/input/" + os.path.basename(ev)
         dev = os.path.realpath(f"{ev}/device")
-        if "/devices/virtual/" in dev:
+        if MADE_BY_PROGRAMS in dev + "/":
             continue
         keys, axes = _bitmap(f"{dev}/capabilities/key"), _bitmap(f"{dev}/capabilities/abs")
         if not is_gamepad(keys, axes):

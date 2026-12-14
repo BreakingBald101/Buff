@@ -198,8 +198,9 @@ def pretend_sys(tmp_path, monkeypatch):
     (usb / "idVendor").write_text("045e\n")
     xbox = dev(3, "pci0/usb1/1-2/1-2:1.0/input/input9", "Microsoft Xbox One S pad", 0x045E, 0x02EA, 3,
                PAD_KEYS, {0, 1, 2, 3, 4, 5})
-    dev(4, "pci0/bt/hci0/0005:054C:09CC.0003/input/input10", "Wireless Controller", 0x054C, 0x09CC, 5,
-        PAD_KEYS, {0, 1, 2, 3, 4, 5})
+    # Bluetooth pads come through BlueZ's uhid, under /devices/virtual (but they're real)
+    ps4 = dev(4, "virtual/misc/uhid/0005:054C:09CC.0003/input/input10", "Wireless Controller", 0x054C,
+              0x09CC, 5, PAD_KEYS, {0, 1, 2, 3, 4, 5})
     dev(5, "virtual/input/input11", "Microsoft X-Box 360 pad (Buff)", 0x045E, 0x028E, 3, PAD_KEYS, {0, 1})
     dev(6, "pci0/usb1/1-4/input/input12", "SCUF Envision Pro V2", 0x1B1C, 0x3A08, 3, PAD_KEYS, {0, 1})
     dev(7, "pci0/usb1/1-5/input/input13", "Keyboard", 0x1234, 0x0001, 3, {30, 31}, set())
@@ -208,6 +209,11 @@ def pretend_sys(tmp_path, monkeypatch):
     (supply / "capacity").write_text("64\n")
     (supply / "status").write_text("Discharging\n")
     os.symlink(xbox.parent.parent, supply / "device")
+    bt = root / "class" / "power_supply" / "ps-controller-battery-a4:ae:12:00:00:01"  # hid-playstation's
+    bt.mkdir(parents=True)
+    (bt / "capacity").write_text("35\n")
+    (bt / "status").write_text("Charging\n")
+    os.symlink(ps4.parent.parent, bt / "device")
     card = root / "class" / "sound" / "card3"
     card.mkdir(parents=True)
     (usb / "1-2:1.2").mkdir()
@@ -235,7 +241,7 @@ def test_battery_and_headset_jack_are_found_by_where_the_pad_is(tmp_path, monkey
     pretend_sys(tmp_path, monkeypatch)
     supply = generic.battery_supply("/dev/input/event3")
     assert supply and generic.read_battery(supply) == (64, "discharging")
-    assert generic.battery_supply("/dev/input/event4") is None
+    assert generic.read_battery(generic.battery_supply("/dev/input/event4")) == (35, "charging")  # Bluetooth
     assert generic.has_sound("/dev/input/event3")
     assert not generic.has_sound("/dev/input/event4")  # Bluetooth: no USB device
 
