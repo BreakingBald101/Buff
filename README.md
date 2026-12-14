@@ -226,6 +226,7 @@ and profiles are kept.
 | SCUF Envision Pro V2, wireless and wired | Supported and tested |
 | SCUF Envision Pro (the first one) | Should work once taught (see below). Same commands as V2 (as [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) drives them), but not yet tried on real hardware |
 | Other or future SCUF controllers | Found and left alone until taught |
+| Xbox, PlayStation, Switch Pro, 8BitDo and other gamepads | Driven if you choose (see below). New, still being tried on real pads |
 
 Buff reads where each button and stick sits from the controller's own description of
 its messages, so a firmware update that moves things around keeps working. It only
@@ -242,6 +243,29 @@ sample messages, nothing personal. With that, the model can be built in.
 
 Back paddles and other buttons a controller doesn't declare to Linux (like the V2's
 paddles and side buttons) can't be taught this way yet; a report lets them be added.
+
+### Xbox, PlayStation, Switch Pro and other gamepads
+
+Buff can also drive the other controllers on your desk, so a friend's pad gets the same
+remapping, profiles, macros, turbo and Quick Menu. Linux already reads these, so Buff
+never takes one over by itself: when it sees one, the app asks, **Use with Buff** or
+**Leave it** (change your mind in **Tools → Other controllers**).
+
+A pad you choose is read through the input device Linux makes for it and held by Buff,
+so games see only Buff's pad. Rumble and the battery come through Linux's own driver. The
+app follows the controller: its own button names (✕ ○ □ △ and L1 on PlayStation, B at
+the bottom and ZL on Switch), only the buttons it has, and nothing about lights, eco mode
+or the headset, which are the SCUF's. Without a spare button, **hold the Guide / PS
+button** for half a second to open the Quick Menu; a quick press still reaches the game.
+Any controller can keep a profile of its own for every game (Tools).
+
+Steam and many games can also read PlayStation and Switch pads directly, past Buff, so a
+press may arrive twice. **Tools → Other controllers** can stop that for the pads Buff drives
+(a small rule in `/etc/udev/rules.d/72-buff-pads.rules`; it asks for your password once,
+and the uninstaller removes it). Or turn off Steam Input for that kind of controller in
+Steam → Settings → Controller.
+
+If a pad's buttons come out wrong, **Tools → Check the button layout** teaches it.
 
 ## Reporting a problem
 
