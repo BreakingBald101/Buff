@@ -29,9 +29,19 @@ SIDETONE = "Headset Playback Volume"
 SIDETONE_SWITCH = "Headset Playback Switch"
 
 
+def plain_env() -> dict[str, str]:
+    """The environment for commands whose answers Buff reads: untranslated, so "Mute: yes"
+    is never "Mute: ja" or "Mute: oui" (which read as unmuted, and the mic could never be
+    switched back on from the controller)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("LANGUAGE", "LC_MESSAGES")}
+    env["LC_ALL"] = "C.UTF-8"  # untranslated, but device names keep their accents
+    return env
+
+
 def _run(*args: str, timeout: float = 5) -> str | None:
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                           env=plain_env(), errors="replace")
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -140,10 +150,8 @@ def remember(defaults_now: tuple[str | None, str | None]) -> None:
         del keep["sink"]  # muted speakers aren't what anyone listens to
     if not keep:
         return
-    try:
-        old = json.loads(REMEMBERED.read_text())
-    except (OSError, ValueError):
-        old = {}
+    from buff.files import read_json
+    old = read_json(REMEMBERED)
     if all(old.get(k) == v for k, v in keep.items()):
         return
     old.update(keep)
@@ -154,13 +162,45 @@ def remember(defaults_now: tuple[str | None, str | None]) -> None:
         pass
 
 
+def parse_list(text: str) -> list[dict]:
+    """`pactl list sinks` (or sources, sink-inputs, source-outputs) as plain text, in the
+    shape `pactl -f json` gives: [{"index", "name", "sink"/"source", "properties"}].
+    PulseAudio's tools before version 16 (Ubuntu 22.04) have no JSON."""
+    items: list[dict] = []
+    for line in text.splitlines():
+        head = re.match(r"^(Sink|Source|Sink Input|Source Output) #(\d+)", line)
+        if head:
+            items.append({"index": int(head.group(2)), "properties": {}})
+            continue
+        if not items:
+            continue
+        prop = re.match(r'^\t\t([\w.\-]+) = "(.*)"$', line)
+        if prop:
+            items[-1]["properties"][prop.group(1)] = prop.group(2)
+            continue
+        field = re.match(r"^\t(Name|Sink|Source): (.*)$", line)
+        if field:
+            key, value = field.group(1).lower(), field.group(2).strip()
+            items[-1][key] = int(value) if key != "name" and value.isdigit() else value
+    return items
+
+
+def _list(kind: str) -> list[dict]:
+    """Sound devices or streams with their properties: JSON where pactl has it, else its
+    plain text."""
+    out = _run("pactl", "-f", "json", "list", kind)
+    if out is not None:
+        try:
+            data = json.loads(out)
+            return data if isinstance(data, list) else []
+        except ValueError:
+            pass
+    return parse_list(_run("pactl", "list", kind) or "")
+
+
 def _best(kind: str) -> str | None:
     """The device the sound system ranks highest, leaving out the controller and Buff's."""
-    out = _run("pactl", "-f", "json", "list", kind)
-    try:
-        devices = json.loads(out) if out else []
-    except ValueError:
-        return None
+    devices = _list(kind)
     best, best_p = None, -1
     for d in devices:
         name, props = d.get("name", ""), d.get("properties", {})
@@ -199,10 +239,8 @@ def to_restore(before: tuple[str | None, str | None]) -> tuple[str | None, str |
     """What to put back: what was default before, unless that was the controller (as it
     can be after a restart); then the speakers and mic Buff remembers, then the newest
     the sound system's own history has, then the one it ranks highest."""
-    try:
-        saved = json.loads(REMEMBERED.read_text())
-    except (OSError, ValueError):
-        saved = {}
+    from buff.files import read_json
+    saved = read_json(REMEMBERED)
     picked = []
     for value, key, kind in ((before[0], "sink", "sinks"), (before[1], "source", "sources")):
         if value and not is_ours(value) and not (kind == "sinks" and muted("sink", value)):
@@ -320,14 +358,12 @@ def move_streams(from_sink: str | None, to_sink: str | None, kind: str = "sink")
     Returns how many moved."""
     if not (from_sink and to_sink):
         return 0
-    import json
     stream = "sink-input" if kind == "sink" else "source-output"
-    try:
-        devices = json.loads(_run("pactl", "-f", "json", "list", f"{kind}s", "short") or "[]")
-        streams = json.loads(_run("pactl", "-f", "json", "list", f"{stream}s") or "[]")
-    except ValueError:
+    devices = _list(f"{kind}s")
+    streams = _list(f"{stream}s")
+    index = next((d.get("index") for d in devices if d.get("name") == from_sink), None)
+    if index is None:
         return 0
-    index = next((d["index"] for d in devices if d.get("name") == from_sink), None)
     moved = 0
     for i in streams:
         props = i.get("properties") or {}

@@ -143,6 +143,57 @@ class Tray:
                          start_new_session=True)
 
 
+class OverlayKeeper:
+    """Runs the overlay program (Quick Menu, pop-ups) and starts it again if it stops:
+    without it the controller's menu button does nothing. A few restarts at most in ten
+    minutes, so an overlay that can't start on this desktop doesn't loop forever."""
+
+    LIMIT, WINDOW = 5, 600.0
+
+    def __init__(self, launch=None, clock=None) -> None:
+        import time
+        self.launch = launch or (lambda: subprocess.Popen(
+            [sys.executable, "-m", "buff.overlay"], env=os.environ.copy()))
+        self.clock = clock or time.monotonic
+        self.proc = None
+        self.starts: list[float] = []
+        self.stopped = False
+        self.timer = None
+
+    def start(self) -> None:
+        self._launch()
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.check)
+        self.timer.start(2000)
+
+    def _launch(self) -> None:
+        now = self.clock()
+        self.starts = [t for t in self.starts if now - t < self.WINDOW] + [now]
+        self.proc = self.launch()
+
+    def check(self) -> bool:
+        """Start it again if it has stopped; True if it was started again."""
+        if self.stopped or self.proc is None or self.proc.poll() is None:
+            return False
+        import signal
+        if self.proc.returncode in (0, -signal.SIGTERM):
+            return False  # it ended on purpose (another copy runs, or Buff is restarting)
+        now = self.clock()
+        if len([t for t in self.starts if now - t < self.WINDOW]) >= self.LIMIT:
+            if self.timer:
+                self.timer.stop()
+            print("Buff's Quick Menu Overlay keeps stopping; not starting it again",
+                  file=sys.stderr)
+            return False
+        self._launch()
+        return True
+
+    def stop(self) -> None:
+        self.stopped = True
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+
+
 def main() -> int:
     from buff import diagnose
     diagnose.install_crash_log()
@@ -155,8 +206,10 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(False)
     # the Quick Menu Overlay and pop-ups: their own program, so they can be overlay windows
     # without turning the tray's own menus into overlays too
-    app.overlay = subprocess.Popen([sys.executable, "-m", "buff.overlay"], env=os.environ.copy())
-    app.aboutToQuit.connect(app.overlay.terminate)
+    keeper = OverlayKeeper()
+    keeper.start()
+    app.overlay_keeper = keeper  # kept alive for the app's lifetime
+    app.aboutToQuit.connect(keeper.stop)
     if not QSystemTrayIcon.isSystemTrayAvailable():
         print("No system tray here (GNOME needs the 'AppIndicator' extension). "
               "Buff works without it.", file=sys.stderr)

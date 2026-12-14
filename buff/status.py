@@ -68,10 +68,9 @@ def write(data: dict, path: Path = STATUS_PATH) -> None:
 
 
 def read(path: Path = STATUS_PATH) -> dict:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
+    """The driver's note; {} if there's none, or it's damaged."""
+    from buff.files import read_json
+    return read_json(path)
 
 
 def clear(path: Path = STATUS_PATH) -> None:
@@ -88,7 +87,11 @@ def _choice_lines(path: Path) -> list[str]:
 def choice(path: Path = CHOICE_PATH) -> str:
     """AUTO, DEFAULT, or a profile's Steam app id."""
     lines = _choice_lines(path)
-    return (lines[0].strip() if lines else "") or AUTO
+    value = (lines[0].strip() if lines else "") or AUTO
+    # only the choices there are: a damaged or hand-made file mustn't name a path
+    # ("../../somewhere") that the driver would then read settings from
+    from buff.profiles import is_id
+    return value if value in (AUTO, DEFAULT) or is_id(value) else AUTO
 
 
 def choice_game(path: Path = CHOICE_PATH) -> str | None:

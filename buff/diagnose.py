@@ -56,7 +56,9 @@ SAMPLE_SECONDS = 0.6
 
 def _run(*cmd: str) -> str:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip()
+        from buff.audio import plain_env  # reports read the same in every language
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5, env=plain_env(),
+                              errors="replace").stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 

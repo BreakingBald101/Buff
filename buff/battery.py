@@ -19,12 +19,13 @@ class Drain:
     def __init__(self, path: Path = STATE) -> None:
         self.path = path
         self.samples: list[tuple[float, int]] = []
+        from buff.files import read_json
+        data = read_json(path, list)
         try:
-            data = json.loads(path.read_text())
-            if data and time.time() - data[-1][0] < STALE:
+            if data and time.time() - float(data[-1][0]) < STALE:
                 self.samples = [(float(t), int(v)) for t, v in data]
-        except (OSError, ValueError, TypeError, IndexError):
-            pass
+        except (ValueError, TypeError, IndexError, KeyError):
+            self.samples = []  # damaged: learn afresh
 
     def add(self, level: int | None, charging: bool, now: float | None = None) -> None:
         now = time.time() if now is None else now

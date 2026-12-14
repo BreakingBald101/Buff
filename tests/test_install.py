@@ -54,7 +54,7 @@ def test_going_back_to_an_older_version_keeps_it(tmp_path):
     kept = sorted(p.name for p in versions.iterdir() if p.name != "current")
     assert kept == ["0.13.2", "0.13.4"]  # the one installed, and the newest to go back to
     unit = (tmp_path / "home/.config/systemd/user/buff.service").read_text()
-    path = re.search(r"PYTHONPATH=(\S+)", unit).group(1)
+    path = re.search(r"PYTHONPATH=([^\"\n]+)", unit).group(1)
     assert Path(path, "buff", "driver.py").exists()  # the service runs files that exist
     assert not (tmp_path / "home/sudo.log").exists()  # an update never asks for a password
 
@@ -64,3 +64,27 @@ def test_updates_keep_two_versions(tmp_path):
     for v in ("1.0.0", "1.1.0", "1.2.0", "1.10.0"):
         assert _install(tmp_path, v).returncode == 0
     assert sorted(p.name for p in versions.iterdir() if p.name != "current") == ["1.10.0", "1.2.0"]
+
+
+def test_a_home_folder_with_a_space_still_works(tmp_path):
+    """systemd units and menu entries split an unquoted "/home/Jo Smith/..." in two."""
+    spaced = tmp_path / "Jo Smith"
+    spaced.mkdir()
+    r = _install(spaced, "1.0.0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    home = spaced / "home"
+    unit = (home / ".config/systemd/user/buff.service").read_text()
+    assert 'Environment="PYTHONPATH=' in unit and 'ExecStart="' in unit
+    for desktop in (home / ".local/share/applications/buff.desktop",
+                    home / ".config/autostart/buff-tray.desktop"):
+        if desktop.exists():
+            exec_line = next(l for l in desktop.read_text().splitlines() if l.startswith("Exec="))
+            assert exec_line.startswith('Exec="') and exec_line.endswith('"')
+    if shutil.which("systemd-analyze"):
+        units = home / ".config/systemd/user"
+        out = subprocess.run(["systemd-analyze", "--user", "verify", str(units / "buff.service"),
+                              str(units / "buff-update.service")],
+                             capture_output=True, text=True, timeout=60)
+        bad = [l for l in out.stderr.splitlines() if "buff" in l and "Unit buff" not in l
+               and ("Neither a valid executable" in l or "not absolute" in l or "Invalid" in l)]
+        assert not bad, out.stderr

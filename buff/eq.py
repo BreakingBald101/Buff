@@ -218,7 +218,9 @@ context.modules = [
 
 def _run(*args: str, timeout: float = 5) -> str | None:
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        from buff.audio import plain_env
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                           env=plain_env(), errors="replace")
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None

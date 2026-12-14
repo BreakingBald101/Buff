@@ -245,7 +245,7 @@ cat > "$DATA/applications/buff.desktop" <<DESKTOP
 Type=Application
 Name=Buff
 Comment=SCUF Envision Pro V2 controller: test, settings and driver
-Exec=$BIN/buff-setup
+Exec="$BIN/buff-setup"
 Icon=buff
 Categories=Game;Settings;
 DESKTOP
@@ -258,7 +258,7 @@ if "$APP_PY" -c 'import PySide6' 2>/dev/null; then
 Type=Application
 Name=Buff tray icon
 Comment=SCUF controller battery and quick profile switch
-Exec=$BIN/buff-tray
+Exec="$BIN/buff-tray"
 Icon=buff
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
@@ -280,8 +280,8 @@ Type=notify
 NotifyAccess=main
 # Holds the virtual pad open across driver restarts, so games never lose it.
 FileDescriptorStoreMax=8
-Environment=PYTHONPATH=$PYPATH
-ExecStart=$PY -m buff.driver
+Environment="PYTHONPATH=$PYPATH"
+ExecStart="$PY" -m buff.driver
 Restart=on-failure
 RestartSec=3
 
@@ -296,8 +296,8 @@ Description=Buff: automatic update (only if switched on in the app)
 
 [Service]
 Type=oneshot
-Environment=PYTHONPATH=$PYPATH
-ExecStart=$PY -m buff.autoupdate
+Environment="PYTHONPATH=$PYPATH"
+ExecStart="$PY" -m buff.autoupdate
 UNIT
 cat > "$UNITS/buff-update.timer" <<UNIT
 [Unit]

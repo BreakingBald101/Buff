@@ -101,3 +101,61 @@ def test_never_puts_the_controller_back_as_the_speakers(monkeypatch, tmp_path):
         "[default-nodes]\ndefault.configured.audio.sink=" + scuf + "\n"
         "default.configured.audio.sink.1=hdmi\ndefault.configured.audio.sink.0=onboard\n")
     assert audio.to_restore((scuf, None))[0] == "onboard"
+
+
+def test_sound_commands_answer_untranslated(monkeypatch):
+    """pactl says "Mute: ja" in German, "Mute: non" in French: read that way, a muted mic
+    looked unmuted and couldn't be switched back on from the controller."""
+    import subprocess
+    from buff import audio, eq
+    seen = []
+
+    def fake(args, **kw):
+        seen.append(kw.get("env") or {})
+        return subprocess.CompletedProcess(args, 0, "Mute: yes\n", "")
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de:en")
+    monkeypatch.setenv("LC_MESSAGES", "de_DE.UTF-8")
+    assert audio.muted("source", "mic") is True
+    eq._run("pactl", "info")
+    for env in seen:
+        assert env.get("LC_ALL") == "C.UTF-8"
+        assert "LANGUAGE" not in env and "LC_MESSAGES" not in env
+
+
+OLD_PACTL = {  # pactl before version 16 (Ubuntu 22.04): no "-f json"
+    ("list", "sinks"): "Sink #41\n\tState: RUNNING\n\tName: alsa_output.usb-Scuf_Gaming_x\n"
+                       "\tProperties:\n\t\tpriority.session = \"1009\"\n"
+                       "Sink #42\n\tName: buff_eq\n",
+    ("list", "sink-inputs"): "Sink Input #7\n\tDriver: protocol-native.c\n\tSink: 41\n"
+                             "\tProperties:\n\t\tmedia.name = \"Playback\"\n"
+                             "\t\tnode.name = \"game\"\n"
+                             "Sink Input #8\n\tSink: 41\n\tProperties:\n"
+                             "\t\tmedia.name = \"buff-sidetone\"\n"
+                             "Sink Input #9\n\tSink: 3\n\tProperties:\n\t\tmedia.name = \"Music\"\n",
+}
+
+
+def test_streams_move_without_json_from_pactl(monkeypatch):
+    from buff import audio
+    moved = []
+
+    def old_pactl(*args, timeout=5):
+        if "-f" in args:
+            return None  # "pactl: unrecognized option '-f'"
+        if args[1].startswith("move-"):
+            moved.append(args[2:])
+            return ""
+        return OLD_PACTL.get(args[1:])
+    monkeypatch.setattr(audio, "_run", old_pactl)
+    n = audio.move_streams("alsa_output.usb-Scuf_Gaming_x", "buff_eq")
+    assert n == 1 and moved == [("7", "buff_eq")]  # the game's; not Buff's own, not elsewhere
+
+
+def test_plain_text_list_reads_like_json():
+    from buff import audio
+    items = audio.parse_list(OLD_PACTL[("list", "sink-inputs")])
+    assert items[0] == {"index": 7, "sink": 41,
+                        "properties": {"media.name": "Playback", "node.name": "game"}}
+    assert [i["index"] for i in items] == [7, 8, 9]

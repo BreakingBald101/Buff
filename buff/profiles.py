@@ -57,8 +57,8 @@ def profiles(folder: Path = PROFILES_DIR) -> dict[str, str]:
     for p in sorted(folder.glob("*.toml")) if folder.is_dir() else []:
         if not is_id(p.stem):
             continue
-        try:
-            first = p.read_text().split("\n", 1)[0]
+        try:  # (a file saved in another encoding mustn't stop the driver)
+            first = p.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
         except OSError:
             continue
         out[p.stem] = first[len(NAME_LINE):].strip() if first.startswith(NAME_LINE) else f"App {p.stem}"

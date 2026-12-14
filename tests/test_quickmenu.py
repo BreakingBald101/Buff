@@ -360,3 +360,49 @@ def test_overlay_skips_layer_shell_where_the_desktop_has_none():
     assert overlay_mode({**wl, "XDG_CURRENT_DESKTOP": "KDE"}, False) == "xcb"
     assert overlay_mode({"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "GNOME"}, True) == "plain"
     assert overlay_mode({"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "XFCE"}, True) == "xcb"  # X11
+
+
+def test_menu_gives_the_game_its_input_back_when_the_overlay_dies(monkeypatch):
+    """With the menu open the game gets no input; if the overlay crashed meanwhile, the
+    game stayed without its controller until the menu's time-out, or for good with
+    close_after = 0."""
+    from buff import driver, quickmenu
+    from buff import report
+    se = driver.Session.__new__(driver.Session)
+    se.menu_open, se.menu_last, se.nav_down, se.nav_next = True, 0.0, set(), {}
+    se.apply_lights = lambda: None
+    monkeypatch.setitem(driver._MENU, "close_after", 0)  # never closes by itself
+    monkeypatch.setitem(driver._MENU, "checked", 1e18)
+    alive = [True]
+    monkeypatch.setattr(quickmenu, "send", lambda m, path=None: alive[0])
+    st = report.State()
+    assert se.menu_step(st, 10.0) is True  # the overlay answers: the menu has the input
+    alive[0] = False
+    assert se.menu_step(st, 12.0) is False and not se.menu_open
+
+
+def test_tray_starts_a_crashed_overlay_again_but_not_forever():
+    from types import SimpleNamespace
+    pytest = __import__("pytest")
+    tray = pytest.importorskip("buff.tray")
+    t = [0.0]
+    procs = []
+
+    def launch():
+        p = SimpleNamespace(code=None)
+        p.poll = lambda: p.code
+        p.returncode = None
+        procs.append(p)
+        return p
+    keeper = tray.OverlayKeeper(launch=launch, clock=lambda: t[0])
+    keeper._launch()
+    assert not keeper.check()  # running: nothing to do
+    procs[-1].code = procs[-1].returncode = 0  # ended on purpose (another copy runs)
+    assert not keeper.check()
+    for _ in range(4):  # crashes
+        procs[-1].code = procs[-1].returncode = 1
+        t[0] += 10
+        assert keeper.check()
+    procs[-1].code = procs[-1].returncode = -11
+    assert not keeper.check()  # fifth start in ten minutes: gives up
+    assert len(procs) == 5

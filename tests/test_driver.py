@@ -475,8 +475,9 @@ def test_shared_keyboard_holds_every_players_keys():
     assert kbd.down == {E.KEY_R}
 
 
-def run_players(monkeypatch, schedule, look_at, stop_at):
-    """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}."""
+def run_players(monkeypatch, schedule, look_at, stop_at, bugs=()):
+    """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}.
+    bugs: parts that raise a surprise error every time ("battery", "render", "game")."""
     import types
     pipes = []
 
@@ -520,11 +521,15 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
         def find_tick(self, now): pass
         def find(self, now): pass
         def apply_lights(self): pass
-        def poll_battery(self, now): pass
+        def poll_battery(self, now):
+            if "battery" in bugs:
+                raise KeyError(-1)
         def check_signal(self, now): pass
         def idle_check(self, now): pass
-        def busy(self): return False
-        def render(self, now): pass
+        def busy(self): return "render" in bugs
+        def render(self, now):
+            if "render" in bugs:
+                raise ValueError("surprise")
         def rumble(self, level): pass
         def close(self, wait=True): self.closed = True
 
@@ -563,9 +568,15 @@ def run_players(monkeypatch, schedule, look_at, stop_at):
     monkeypatch.setattr(driver, "Session", FakeSession)
     monkeypatch.setattr(driver.device, "controllers", lambda: [
         types.SimpleNamespace(node=n, decoder=True) for n in nodes])
-    monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0],
+                                                               sleep=lambda s: None))
     monkeypatch.setattr(driver, "load_config", lambda path=None: tuning.Config())
-    monkeypatch.setattr(driver.profiles, "running_appid", lambda proc=None: None)
+    def game(proc=None):
+        if "game" in bugs:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    monkeypatch.setattr(driver.profiles, "running_appid", game)
+    from buff import programs
+    monkeypatch.setattr(programs, "only_one", lambda name, folder=None: True)
     monkeypatch.setattr(driver.status, "write", lambda note: notes.append(note))
     monkeypatch.setattr(driver.status, "clear", lambda: None)
     monkeypatch.setattr(driver.status, "choice", lambda path=None: driver.status.AUTO)
@@ -1126,3 +1137,128 @@ def test_half_made_session_closes_what_it_opened(monkeypatch, tmp_path):
     for fd in opened:
         with pytest.raises(OSError):
             os.fstat(fd)  # closed again
+
+
+def test_driver_keeps_running_through_unexpected_errors(monkeypatch):
+    """A bug in a side feature (battery estimate, a damaged profile, drawing the pad)
+    used to stop the driver; systemd restarted it into the same error every few seconds,
+    and with the hide rule games had no controller at all."""
+    monkeypatch.setattr(driver, "_TROUBLE", {"told": False})
+    told = []
+    monkeypatch.setattr(driver.status, "notify", lambda title, body, urgent=False: told.append(title))
+    seen, made, during, first, pads = run_players(monkeypatch, {
+        3: [("add", "/dev/hidrawB")]}, look_at=99, stop_at=12,
+        bugs=("battery", "render", "game"))
+    assert {1, 2} in seen  # both controllers still came and were served
+    assert not made["/dev/hidrawA"].closed or seen[-1]  # never torn down by the bug
+    assert told == ["Buff hit a problem"]  # said once, not every loop
+
+
+def test_trouble_is_logged_once_a_minute_per_place(monkeypatch, caplog):
+    monkeypatch.setattr(driver, "_TROUBLE", {"told": True})
+    import logging
+    with caplog.at_level(logging.ERROR, logger="buff"):
+        for t in (0, 10, 30, 59):
+            try:
+                raise ValueError("x")
+            except ValueError:
+                driver.trouble("player 1", now=1000 + t)
+        try:
+            raise ValueError("x")
+        except ValueError:
+            driver.trouble("player 1", now=1061)
+            driver.trouble("main loop", now=1061)
+    assert len(caplog.records) == 3
+
+
+def test_a_second_driver_refuses_to_start(monkeypatch):
+    """Two drivers (the service and one started by hand) would fight over the controller
+    and make two virtual pads. The second fails, so systemd retries until it's free."""
+    from buff import programs
+    monkeypatch.setattr(programs, "only_one", lambda name, folder=None: name != "driver")
+    made = []
+    monkeypatch.setattr(driver, "make_devices", lambda m: made.append(1))
+    assert driver.main() == 1 and not made
+
+
+class ModeCommands:
+    """The controller's command channel, as far as its mode goes."""
+
+    def __init__(self, mode):
+        self.mode_now, self.log = mode, []
+
+    def mode(self):
+        return self.mode_now
+
+    def software_mode(self):
+        self.mode_now = 2
+        self.log.append("software")
+
+    def hardware_mode(self):
+        self.mode_now = 1
+        self.log.append("hardware")
+
+    def open_lights(self):
+        self.log.append("open")
+
+    def write_lights(self, frame):
+        self.log.append("write")
+
+
+def test_light_comes_back_after_the_controller_resets_to_hardware_mode():
+    """After a suspend and resume the controller is back in hardware mode while Buff
+    still thinks it shows Buff's light: it must notice and set it again."""
+    s = _session_with(tuning.Config(light_mode="colour", light_colour="#ff0000"))
+    s.commands = ModeCommands(1)
+    s.soft, s.shown_light = True, ((255, 0, 0),)  # what Buff believes
+    s.check_mode(100.0, resumed=True)
+    assert s.commands.log == ["software", "open", "write"] and s.soft
+    s.commands.log.clear()
+    s.check_mode(110.0)  # within 30 s: not asked again
+    assert s.commands.log == []
+
+
+def test_controller_left_in_software_mode_gets_its_own_light_back():
+    s = _session_with(tuning.Config(light_mode="controller"))
+    s.commands = ModeCommands(2)  # left there by another program, or a crash
+    s.soft = False
+    s.check_mode(100.0)
+    assert s.commands.log == ["hardware"] and not s.soft
+
+
+def test_waking_from_sleep_is_noticed_once(monkeypatch):
+    clocks = {"boot": 1000.0, "mono": 900.0}
+    monkeypatch.setattr(driver.time, "clock_gettime",
+                        lambda c: clocks["boot"] if c == driver.time.CLOCK_BOOTTIME else clocks["mono"])
+    monkeypatch.setitem(driver._CLOCKS, "gap", None)
+    assert not driver.woke_up()
+    clocks["boot"] += 1; clocks["mono"] += 1
+    assert not driver.woke_up()
+    clocks["boot"] += 3600; clocks["mono"] += 5  # an hour asleep
+    assert driver.woke_up()
+    assert not driver.woke_up()
+
+
+def test_a_failing_checks_stage_leaves_the_status_note_and_input_working(monkeypatch):
+    """Each stage of the loop runs on what was set before the loop, never on a name only
+    an earlier (failed) stage sets: otherwise one bug becomes a second one in every pass."""
+    import types
+    where = []
+    monkeypatch.setattr(driver, "trouble", lambda w, now=None: where.append(w))
+
+    def broken():
+        raise RuntimeError("surprise in the checks")
+    monkeypatch.setattr(driver.status, "FIND_PATH", types.SimpleNamespace(exists=broken))
+    seen, made, during, first, pads = run_players(monkeypatch, {}, look_at=99, stop_at=8)
+    assert where and set(where) == {"checks"}  # not "status note", not "input"
+    assert seen  # the status note still went out
+
+
+def test_mode_check_waits_while_the_controller_is_in_use():
+    s = _session_with(tuning.Config(light_mode="colour", light_colour="#ff0000"))
+    s.commands = ModeCommands(1)
+    s.soft, s.shown_light, s.last_input = True, ((255, 0, 0),), 99.5
+    s.check_mode(100.0)  # pressed half a second ago: don't ask now
+    assert s.commands.log == []
+    s.check_mode(103.0)  # a quiet moment
+    assert s.commands.log[0] == "software"

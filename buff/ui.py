@@ -3047,10 +3047,16 @@ class SettingsPage(QWidget):
             self.say("Sticks: 'Full tilt' must be above the dead zone.", T.bad)
             return
         appid = self.profile.currentData()
-        if appid:
-            profiles.save(c, appid, self.profile.currentText())
-        else:
-            tuning.save(c)
+        try:
+            if appid:
+                profiles.save(c, appid, self.profile.currentText())
+            else:
+                tuning.save(c)
+        except OSError as e:  # a full disk, a read-only folder: say so, keep the changes
+            self.say(f"Couldn't save: {e.strerror or e}. Your changes are still here; free "
+                     "some space (or check ~/.config/buff can be written) and press Save again.",
+                     T.bad)
+            return
         self.baseline = self.gather()
         self.was_dirty = True  # so the bar's colour resets
         running = driver_active()
@@ -3603,10 +3609,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Buff")
         self.resize(1040, 860)
         try:  # the size and place it had last time
-            import json
-            g = json.loads(theme.WINDOW_PATH.read_text())
-            self.resize(int(g["w"]), int(g["h"]))
-        except (OSError, ValueError, KeyError, TypeError):
+            from buff.files import read_json
+            g = read_json(theme.WINDOW_PATH)
+            self.resize(max(640, min(4000, int(g["w"]))), max(480, min(3000, int(g["h"]))))
+        except (ValueError, KeyError, TypeError):
             pass
         self.driver_label = QLabel()
         self.driver_button = QPushButton()
@@ -3745,10 +3751,10 @@ class MainWindow(QMainWindow):
 
     def restore(self) -> None:
         """Back where it was before reopening by itself."""
-        try:
-            state = json.loads(REOPEN_STATE.read_text())
-            REOPEN_STATE.unlink()
-        except (OSError, ValueError):
+        from buff.files import read_json
+        state = read_json(REOPEN_STATE)
+        REOPEN_STATE.unlink(missing_ok=True)
+        if not state:  # not reopening by itself (or the note was damaged)
             return
         try:
             if state.get("profile") is not None:

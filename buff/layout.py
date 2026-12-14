@@ -9,7 +9,6 @@ that moves things around keeps working.
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,11 +105,14 @@ def learned_path(vendor: int, product: int) -> Path:
 
 
 def learned(vendor: int, product: int) -> Layout | None:
-    try:
-        with open(learned_path(vendor, product)) as f:
-            return from_map(json.load(f))
-    except (OSError, ValueError):
+    from buff.files import read_json
+    data = read_json(learned_path(vendor, product))
+    if not data:
         return None
+    try:
+        return from_map(data)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return None  # damaged: as if never learned
 
 
 class Decoder:

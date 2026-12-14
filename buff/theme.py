@@ -111,10 +111,8 @@ class Appearance:
     @classmethod
     def load(cls, path: Path = PATH) -> Appearance:
         a = cls()
-        try:
-            raw = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return a
+        from buff.files import read_json
+        raw = read_json(path)
         if raw.get("theme") in THEMES:
             a.theme = raw["theme"]
         if raw.get("shell") in SHELLS:
