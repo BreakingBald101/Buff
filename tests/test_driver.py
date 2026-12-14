@@ -1505,3 +1505,52 @@ def test_background_work_runs_50_times_a_second_not_on_every_message(monkeypatch
     monkeypatch.setattr(driver, "woke_up", lambda: looks.append(1) or False)  # every pass of it
     run_players(monkeypatch, {}, look_at=999, stop_at=1000, step=0.001)  # 1000 passes, 1 s
     assert 40 <= len(looks) <= 55, len(looks)
+
+
+def test_a_mouse_click_is_let_go_when_the_controller_goes(monkeypatch):
+    """Keyboard-and-mouse mode clicks the virtual mouse too, but only desktop mode's
+    mouse was let go of: a controller lost mid-click left the left button held down on
+    the desktop. (Found by a stress test: once in 12,000 random setups.)"""
+    import types
+    s = _session_with(tuning.Config(kbm=True))
+    released = []
+    s.mouse = types.SimpleNamespace(release=lambda: released.append("mouse"))
+    s.desktop, s.kbd, s.link_watch, s.motors, s.hidden, s.commands = None, None, None, None, None, None
+    s.kbm_on = True
+    s.pad = types.SimpleNamespace(neutral=lambda: None)
+    s.menu_close = lambda: None
+    s._close_sound = lambda wait=True: None
+    monkeypatch.setattr(driver.os, "close", lambda fd: None)
+    s.fd = 12345
+    s.close(wait=False)
+    assert released == ["mouse"]
+
+
+def test_a_too_short_reply_counts_as_no_reply():
+    """Every command reads up to 8 bytes into its reply; a shorter one used to raise
+    IndexError, which no caller expects (starting a session would fail, again and
+    again). Found by a stress test with a badly answering controller."""
+    import socket
+    import threading
+    from buff import control
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    ours.setblocking(False)
+
+    def answer():
+        while True:
+            try:
+                req = theirs.recv(128)
+            except OSError:
+                return
+            if not req:
+                return
+            theirs.send(bytes([1, 0, req[2], 0, 7]))  # status ok, then too little
+    threading.Thread(target=answer, daemon=True).start()
+    c = control.Commands.__new__(control.Commands)
+    c.fd, c.link, c.events = ours.fileno(), 0x09, []
+    try:
+        assert c.charge_state(0.1) is None
+        with pytest.raises(control.CommandError):
+            c.request([control.GET, control.PROP_FIRMWARE, 0], timeout=0.1)
+    finally:
+        ours.close(); theirs.close()

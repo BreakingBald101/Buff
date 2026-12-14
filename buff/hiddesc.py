@@ -54,6 +54,9 @@ def _value(data: bytes, signed: bool) -> int:
     return v
 
 
+MAX_COUNT = 4096  # more controls than this in one report: a damaged description
+
+
 def parse(desc: bytes) -> dict[int, Report]:
     """Input reports by report id (0 when the device doesn't use ids)."""
     globals_ = {"page": 0, "lmin": 0, "lmax": 0, "size": 0, "count": 0, "id": 0}
@@ -62,11 +65,12 @@ def parse(desc: bytes) -> dict[int, Report]:
     umin: tuple[int, int] | None = None
     apps: list[int] = []
     reports: dict[int, Report] = {}
+    broken: set[int] = set()
     i = 0
     while i < len(desc):
         prefix = desc[i]
         if prefix == 0xFE:  # long item: skip it
-            i += 3 + desc[i + 1]
+            i += 3 + (desc[i + 1] if i + 1 < len(desc) else 0)
             continue
         size = (0, 1, 2, 4)[prefix & 3]
         data = desc[i + 1:i + 1 + size]
@@ -110,10 +114,14 @@ def parse(desc: bytes) -> dict[int, Report]:
             elif tag == 8:  # input
                 flags = _value(data, False)
                 rid = globals_["id"]
-                rep = reports.setdefault(rid, Report(rid, apps[-1] if apps else 0, []))
                 n, bits = globals_["count"], globals_["size"]
+                if not 0 <= rid <= 255 or not 0 <= bits <= 32 or not 0 <= n <= MAX_COUNT:
+                    broken.add(rid)  # impossible for a real controller: a damaged description
+                    usages = []
+                    continue
+                rep = reports.setdefault(rid, Report(rid, apps[-1] if apps else 0, []))
                 constant, variable = flags & 1, flags >> 1 & 1
-                if not constant and variable:
+                if not constant and variable and bits:  # (a 0-bit control holds nothing)
                     for k in range(n):
                         if not usages:
                             break
@@ -125,7 +133,7 @@ def parse(desc: bytes) -> dict[int, Report]:
                 usages = []
             elif tag in (9, 11):  # output, feature: not needed
                 usages = []
-    return reports
+    return {rid: rep for rid, rep in reports.items() if rid not in broken}
 
 
 def gamepad_report(desc: bytes) -> Report | None:

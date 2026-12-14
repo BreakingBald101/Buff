@@ -69,19 +69,84 @@ def write(data: dict, path: Path = STATUS_PATH) -> None:
 
 
 def read(path: Path = STATUS_PATH) -> dict:
-    """The driver's note; {} if there's none, or it's damaged."""
+    """The driver's note; {} if there's none, or it's damaged. A field of the wrong kind
+    (a damaged file, or one from a much older or newer driver) is left out, so the app,
+    tray and overlay only ever see what they expect, or nothing."""
     from buff.files import read_json
-    return read_json(path)
+    return tidy(read_json(path))
+
+
+_NUM, _TEXT, _FLAG = (int, float), (str,), (bool,)
+_PLAYER = {"player": (int,), "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
+           "connection": _TEXT, "battery": _NUM, "charging": (int,), "hours_left": _NUM,
+           "power": (list,), "signal": (dict,), "dropouts": (int,), "sleep": _TEXT + _NUM}
+_NOTE = {"connected": _FLAG, "connection": _TEXT, "battery": _NUM, "charging": (int,),
+         "controllers": (list,), "unrecognised": (list,), "profile": _TEXT,
+         "profile_name": _TEXT, "choice": _TEXT, "game": _TEXT + (int,), "version": _TEXT,
+         "playing": _FLAG, "desktop": _FLAG, "light": _TEXT, "power": (list,),
+         "hours_left": _NUM}
+_SIGNAL = {"bars": (int,), "words": _TEXT, "ms": _NUM, "missed": (int,), "of": (int,)}
+_STRANGER = {"name": _TEXT, "ids": _TEXT, "how": _TEXT, "reason": _TEXT}
+
+
+def _fits(value, kinds) -> bool:
+    if isinstance(value, bool) and bool not in kinds:
+        return False  # (True is an int to Python, but not a battery level)
+    if isinstance(value, float) and value != value:
+        return False  # NaN
+    return isinstance(value, kinds)
+
+
+def _keep(d: dict, schema: dict) -> dict:
+    """d's known fields that have the right kind; others pass through only if unknown
+    (a newer driver's extras), and None always passes (it means 'not known')."""
+    return {k: v for k, v in d.items() if v is None or k not in schema or _fits(v, schema[k])}
+
+
+def _good_power(d: dict) -> dict:
+    """'power' is [state, sentence]: anything else is left out."""
+    power = d.get("power")
+    if power is not None and not (len(power) >= 2 and all(isinstance(x, str) for x in power[:2])):
+        del d["power"]
+    return d
+
+
+def tidy(note) -> dict:
+    if not isinstance(note, dict):
+        return {}
+    note = _good_power(_keep(note, _NOTE))
+    players = []
+    for c in note.get("controllers") or []:
+        if not isinstance(c, dict):
+            continue
+        c = _keep(c, _PLAYER)
+        c.setdefault("player", len(players) + 1)
+        c = _good_power(c)
+        if isinstance(c.get("signal"), dict):
+            sig = _keep(c["signal"], _SIGNAL)  # all of it or none of it ('ms' may be None)
+            whole = all(sig.get(k) is not None for k in ("bars", "words", "missed", "of"))
+            c["signal"] = sig if whole and "ms" in sig else None
+        players.append(c)
+    if "controllers" in note:
+        note["controllers"] = players
+    if "unrecognised" in note:
+        note["unrecognised"] = [_keep(m, _STRANGER) | {"name": m["name"]}
+                                for m in note["unrecognised"] or []
+                                if isinstance(m, dict) and isinstance(m.get("name"), str)]
+    return note
 
 
 def clear(path: Path = STATUS_PATH) -> None:
-    path.unlink(missing_ok=True)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:  # (a read-only or broken disk: the stopping driver mustn't fail on it)
+        pass
 
 
 def _choice_lines(path: Path) -> list[str]:
     try:
         return path.read_text().split("\n")
-    except OSError:
+    except (OSError, ValueError):  # (ValueError: a damaged file, not UTF-8)
         return []
 
 
@@ -120,8 +185,11 @@ def notify(title: str, body: str, urgent: bool = False, wait: bool = False) -> N
     programs."""
     if wait:
         _notify(title, body, urgent)
-    else:
+        return
+    try:
         threading.Thread(target=_notify, args=(title, body, urgent), daemon=True).start()
+    except RuntimeError:  # no threads left (the system is struggling): skip it
+        pass
 
 
 def _notify(title: str, body: str, urgent: bool) -> None:

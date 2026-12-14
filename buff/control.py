@@ -30,6 +30,7 @@ PROP_FIRMWARE = 0x13
 PROP_SLEEP_ON, PROP_SLEEP_MS = 0x0D, 0x0E  # the controller's own sleep timer
 PROP_BATTERY, PROP_CHARGE = 0x0F, 0x10  # battery in tenths of a percent; charging state
 HARDWARE, SOFTWARE = 1, 2
+REPLY_MIN = 8  # the furthest any command reads into a reply
 LINK = {"wired": 0x08, "wireless": 0x09}
 
 
@@ -102,7 +103,9 @@ class Commands:
             if reply and reply[0] == EVENT:
                 self.events.append(reply)
                 continue
-            if len(reply) >= 4 and reply[0] == 0x01 and reply[2] == body[0]:
+            # (too short to hold an answer: passed over, so every caller can read up to
+            # byte 8 without checking; real replies are 64 bytes)
+            if len(reply) >= REPLY_MIN and reply[0] == 0x01 and reply[2] == body[0]:
                 return reply
         raise CommandError(f"no reply to command {body[0]:#04x}")
 

@@ -28,11 +28,14 @@ def notify(message: str, fds: list[int] | None = None) -> bool:
     addr = _socket_address()
     if addr is None:
         return False
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
-        ancillary = []
-        if fds:
-            ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
-        s.sendmsg([message.encode()], ancillary, 0, addr)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            ancillary = []
+            if fds:
+                ancillary = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
+            s.sendmsg([message.encode()], ancillary, 0, addr)
+    except OSError:  # systemd's socket gone or busy, no files left: as if not under systemd
+        return False
     return True
 
 

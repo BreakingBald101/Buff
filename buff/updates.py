@@ -54,9 +54,10 @@ def latest(fetch=None, now: float | None = None) -> str | None:
     now = time.time() if now is None else now
     try:
         cached = json.loads(CACHE.read_text())
-        if now - cached["checked"] < DAY:
+        # (a check "in the future" means the clock was wrong then, or is now: check again)
+        if 0 <= now - cached["checked"] < DAY:
             tag = cached.get("tag")
-            return tag if tag and newer(tag) else None
+            return tag if isinstance(tag, str) and newer(tag) else None
     except (OSError, ValueError, KeyError, TypeError):
         pass
     tag = None
@@ -85,8 +86,9 @@ def sponsor_page(fetch=None, now: float | None = None) -> str | None:
     now = time.time() if now is None else now
     try:
         cached = json.loads(SPONSOR_CACHE.read_text())
-        if now - cached["checked"] < DAY:
-            return cached.get("page")
+        if 0 <= now - cached["checked"] < DAY:  # (as in latest: a wrong clock checks again)
+            page = cached.get("page")
+            return page if isinstance(page, str) else None
     except (OSError, ValueError, KeyError, TypeError):
         pass
     page = None

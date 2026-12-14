@@ -53,7 +53,7 @@ class Tray:
         if players_text(note):
             parts = ["Buff", players_text(note)]
         else:
-            parts = ["Buff", "cable" if note.get("connection") == "wired" else "wireless"]
+            parts = ["Buff", "wired" if note.get("connection") == "wired" else "wireless"]
             if battery_text(note):
                 parts.append(f"battery {battery_text(note)}")
             sig = ((note.get("controllers") or [{}])[0]).get("signal")

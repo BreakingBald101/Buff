@@ -18,6 +18,7 @@ from buff.status import RUNTIME as _RUNTIME
 RUNTIME = str(_RUNTIME)
 START_PATH = os.path.join(RUNTIME, "buff-capture")
 RECORD_PATH = os.path.join(RUNTIME, "buff-capture.jsonl")
+LONGEST = 60  # seconds a recording may still have to run
 MAX_LINES = 40000  # about 30 s of busy play; plenty
 
 
@@ -36,6 +37,8 @@ class Capture:
                 until = float(f.read().strip() or 0)
         except (OSError, ValueError):
             until = 0.0
+        if until - now_wall > LONGEST:
+            until = 0.0  # the app asks for 30 s: the clock was moved back, so stop
         if until > now_wall and not self.file:
             self.file = open(RECORD_PATH, "w")
             self.lines = 0

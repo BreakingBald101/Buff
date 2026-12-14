@@ -148,7 +148,10 @@ def chosen_path(appid: str | None) -> Path:
     if pick != status.AUTO and made_in and made_in != appid:
         # picked while a game ran, and that game has closed: follow the game again
         log.info("the game the settings were picked in has closed: following the game again")
-        status.choose(status.AUTO)
+        try:
+            status.choose(status.AUTO)
+        except OSError as e:  # (a full or read-only disk: follow the game all the same)
+            log.warning("couldn't forget the settings picked by hand: %s", e)
         pick = status.AUTO
     if pick == status.DEFAULT:
         return tuning.CONFIG_PATH
@@ -1119,8 +1122,9 @@ class Session:
             except Exception:  # noqa: BLE001 - the remaining steps matter more
                 log.exception("couldn't %s while letting go of the controller", what)
         step("let go of the pad", self.pad.neutral)
-        if self.desktop:
-            step("let go of the mouse", self.desktop.mouse.release)
+        mouse = getattr(self, "mouse", None) or (self.desktop.mouse if self.desktop else None)
+        if mouse:  # desktop mode and keyboard-and-mouse mode both click it
+            step("let go of the mouse", mouse.release)
         if self.kbd:
             step("let go of the keys", self.kbd.release_all)
         if getattr(self, "link_watch", None):
@@ -1529,7 +1533,11 @@ def main() -> int:
             slots[n] = Slot(n, make_pad(n, m, kept, True), m)
             slots[n].gone_at = time.monotonic()
     appid = running_game()
-    path = chosen_path(appid)
+    try:
+        path = chosen_path(appid)
+    except Exception:  # noqa: BLE001 - start anyway, on the normal settings
+        trouble("picking the settings", time.monotonic())
+        path = tuning.CONFIG_PATH
     ACTIVE["path"] = path
     cfg = load_config(path)
     shown: dict = {}
@@ -1845,10 +1853,15 @@ def main() -> int:
                         drop(sl, now)
                     except Exception:  # noqa: BLE001 - a bug mustn't stop the driver
                         trouble(f"player {sl.player}")
-                        try:
-                            sl.pad.neutral()  # never leave a button held down
-                        except OSError:
-                            pass
+                        se = sl.session  # (None if the error came after it was dropped)
+                        for let_go in (sl.pad.neutral,  # never leave anything held down
+                                       getattr(getattr(se, "kbd", None), "release_all", None),
+                                       getattr(getattr(se, "mouse", None), "release", None)):
+                            try:
+                                if let_go:
+                                    let_go()
+                            except Exception:  # noqa: BLE001
+                                pass
             except Exception:  # noqa: BLE001 - a bug in one part mustn't stop the driver
                 trouble("input")
                 time.sleep(0.1)  # and never spin on a repeating one

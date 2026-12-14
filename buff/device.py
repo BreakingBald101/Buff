@@ -50,7 +50,7 @@ class Match:
 
 def _ids(h: str) -> tuple[int, int] | None:
     try:
-        with open(os.path.join(h, "device", "uevent")) as f:
+        with open(os.path.join(h, "device", "uevent"), errors="replace") as f:
             for line in f:
                 if line.startswith("HID_ID="):
                     _bus, vid, pid = line.strip().split("=", 1)[1].split(":")
@@ -61,11 +61,11 @@ def _ids(h: str) -> tuple[int, int] | None:
 
 
 def _name(h: str) -> str:
-    try:
-        with open(os.path.join(h, "device", "uevent")) as f:
+    try:  # (a name with odd bytes, from a firmware glitch, shows them as �)
+        with open(os.path.join(h, "device", "uevent"), errors="replace") as f:
             for line in f:
                 if line.startswith("HID_NAME="):
-                    return line.strip().split("=", 1)[1]
+                    return line.strip().split("=", 1)[1] or "SCUF controller"
     except OSError:
         pass
     return "SCUF controller"
@@ -184,9 +184,9 @@ def private_gamepad(root: str = "/sys/class/input") -> bool:
     has nothing to hide, and the layout check has nothing to read."""
     for n in glob.glob(f"{root}/event*"):
         try:
-            with open(f"{n}/device/id/vendor") as f:
+            with open(f"{n}/device/id/vendor", errors="replace") as f:
                 vendor = f.read().strip().lower()
-            with open(f"{n}/device/id/product") as f:
+            with open(f"{n}/device/id/product", errors="replace") as f:
                 product = f.read().strip().lower()
         except OSError:
             continue
