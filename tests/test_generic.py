@@ -413,26 +413,30 @@ def test_a_controller_can_keep_its_own_settings(tmp_path, monkeypatch):
     assert driver.pinned_path(se) is None
 
 
-def test_the_test_tab_gets_presses_only_while_it_asks(tmp_path, monkeypatch):
-    import json
+def test_the_app_gets_presses_only_while_it_listens(tmp_path):
     import socket
-    from buff import driver
-    monkeypatch.setattr(driver.LiveFeed, "WANT", tmp_path / "want")
-    monkeypatch.setattr(driver.LiveFeed, "SOCKET", tmp_path / "live.sock")
-    feed = driver.LiveFeed()
+    from buff import livefeed
+    feed = livefeed.Feed(tmp_path)
     assert not feed.wanted(0.0)
-    (tmp_path / "want").touch()
+    test_tab, recorder = (socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) for _ in range(2))
+    test_tab.bind(str(tmp_path / "buff-live-test.sock"))
+    recorder.bind(str(tmp_path / "buff-live-macro.sock"))
     assert not feed.wanted(0.1)  # looked only twice a second
     assert feed.wanted(0.6)
-    feed.send(1, report.State(lx=5, pressed={"A"}))  # nobody listening: no trouble
-    app = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    app.bind(str(tmp_path / "live.sock"))
-    feed.send(1, report.State(lx=5, pressed={"A"}))
-    m = json.loads(app.recv(4096))
-    assert m["pressed"] == ["A"] and m["sticks"][0] == 5
-    os.utime(tmp_path / "want", (1, 1))  # the tab stopped asking long ago
-    assert not feed.wanted(2.0)
-    app.close()
+    feed.send(1, report.State(lx=5, rt=1023, pressed={"A"}))
+    for s in (test_tab, recorder):  # both listening: both get it
+        st = livefeed.parse(s.recv(4096))
+        assert st.pressed == {"A"} and st.lx == 5 and st.rt == 1023
+    os.utime(tmp_path / "buff-live-test.sock", (1, 1))  # the Test tab stopped poking long ago
+    os.utime(tmp_path / "buff-live-macro.sock", (1, 1))
+    assert not feed.wanted(1.2)
+    test_tab.close()
+    recorder.close()
+    os.unlink(tmp_path / "buff-live-test.sock")
+    feed.targets = [str(tmp_path / "buff-live-test.sock")]
+    feed.send(1, report.State())  # gone: no trouble
+    assert livefeed.parse(b"{damaged") is None
+    assert livefeed.parse(b'{"sticks": [99999, 0, 0, 0], "triggers": [0, 0], "pressed": []}').lx == 32767
 
 
 def test_buttons_are_named_as_each_make_prints_them():
@@ -445,3 +449,16 @@ def test_buttons_are_named_as_each_make_prints_them():
     assert caps.family_of(m) == "playstation"
     assert caps.combined({"controllers": [{"can": {"buttons": ["A"], "features": [],
                                                    "family": "playstation"}}]})["family"] == "playstation"
+
+
+def test_the_lowest_numbered_scuf_looks_after_the_sound(monkeypatch):
+    from buff import driver
+    monkeypatch.setattr(driver.Session, "OPEN", set())
+    ps = object.__new__(driver.GenericSession)
+    scuf2, scuf3 = object.__new__(driver.Session), object.__new__(driver.Session)
+    ps.player_no, scuf2.player_no, scuf3.player_no = 1, 2, 3
+    driver.Session.OPEN.update({ps, scuf2, scuf3})
+    assert not ps.sound_lead()        # another make never touches the sound
+    assert scuf2.sound_lead() and not scuf3.sound_lead()
+    driver.Session.OPEN.discard(scuf2)
+    assert scuf3.sound_lead()

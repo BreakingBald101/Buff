@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import __version__, caps, device, generic, profiles, status, tuning, updates
-from buff import control, presets, report, rumble
+from buff import control, livefeed, presets, rumble
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -228,6 +228,7 @@ class TestPage(QWidget):
         self.cfg_cache: tuple[float, object, tuning.Config] | None = None
         self.fd: int | None = None
         self.notifier: QSocketNotifier | None = None
+        self.live: livefeed.Listener | None = None
         self.last = b""
         timer = QTimer(self)
         timer.timeout.connect(self.connect)
@@ -295,9 +296,6 @@ class TestPage(QWidget):
         self.show_state(st)
 
     # -- another make's pad: the driver holds it, so it passes the presses on -----------------
-    LIVE_WANT = status.RUNTIME / "buff-live-wanted"
-    LIVE_SOCKET = status.RUNTIME / "buff-live.sock"
-
     def live_listen(self) -> bool:
         """With no SCUF on: show what the driver says another make's pad sends. True while
         a driven controller is there to show."""
@@ -305,57 +303,20 @@ class TestPage(QWidget):
         if not any(isinstance(c, dict) and c.get("connection") for c in note.get("controllers") or []):
             self.live_stop()
             return False
-        if self.isVisible():
-            try:
-                self.LIVE_WANT.touch()
-            except OSError:
+        if self.live is None:
+            self.live = livefeed.Listener("test", self.show_state, self)
+        if not self.live.on:
+            if not self.live.start():
                 return False
-        if getattr(self, "live_sock", None) is None:
-            import socket
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            try:
-                self.LIVE_SOCKET.unlink(missing_ok=True)
-                s.bind(str(self.LIVE_SOCKET))
-            except OSError:
-                s.close()
-                return False
-            s.setblocking(False)
-            self.live_sock = s
-            self.live_notifier = QSocketNotifier(s.fileno(), QSocketNotifier.Type.Read, self)
-            self.live_notifier.activated.connect(lambda *_: self.live_read())
             self.note.setText("Press anything: it lights up. This shows what the controller "
                               "sends, before your settings.")
+        if self.isVisible():
+            self.live.poke()
         return True
 
-    def live_read(self) -> None:
-        import json
-        msg = None
-        while True:
-            try:
-                data = self.live_sock.recv(4096)
-            except (BlockingIOError, OSError):
-                break
-            msg = data
-        if msg is None:
-            return
-        try:
-            m = json.loads(msg)
-            st = report.State(*(int(v) for v in m["sticks"]), *(int(v) for v in m["triggers"]),
-                              {str(b) for b in m["pressed"]})
-        except (ValueError, KeyError, TypeError):
-            return
-        self.show_state(st)
-
     def live_stop(self) -> None:
-        if getattr(self, "live_sock", None) is not None:
-            self.live_notifier.setEnabled(False)
-            self.live_notifier.deleteLater()
-            self.live_sock.close()
-            self.live_sock = None
-            try:
-                self.LIVE_SOCKET.unlink(missing_ok=True)
-            except OSError:
-                pass
+        if self.live is not None:
+            self.live.stop()
 
     def show_state(self, st) -> None:
         v = self.view
@@ -4182,10 +4143,11 @@ class MainWindow(QMainWindow):
                              "Overlay changes this.")
             except OSError:
                 pass
-        if "playstation" in m["name"].lower() or "dualsense" in m["name"].lower():
-            lines.append("Steam can also read PlayStation controllers directly. If a Steam game "
-                         "sees every press twice, turn off <i>PlayStation Controller Support</i> "
-                         "in Steam → Settings → Controller.")
+        steam = {"054c": "Steam Input for PlayStation controllers", "057e": "Steam Input for Switch Pro controllers"}
+        if m["ids"][:4] in steam:
+            lines.append("Steam can also read these controllers itself. If a Steam game sees "
+                         f"every press twice, turn off <i>{steam[m['ids'][:4]]}</i> in Steam → "
+                         "Settings → Controller (Buff's pad is an Xbox one to Steam).")
         QMessageBox.information(self, "Buff", "<p>" + "</p><p>".join(lines) + "</p>")
 
     def adapt(self, found: dict | None) -> None:

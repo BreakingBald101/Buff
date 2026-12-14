@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from buff import device, macros, tuning
+from buff import device, livefeed, macros, status, tuning
 
 NOTHING = "—"
 CHOOSE_KEY = "__key__"
@@ -218,26 +218,35 @@ class MacroDialog(QDialog):
         return macros.to_text([row.step() for row in self.rows])
 
     # ---- recording ------------------------------------------------------------------
+    def recording(self) -> bool:
+        return self.fd is not None or (getattr(self, "live", None) is not None and self.live.on)
+
     def toggle_record(self) -> None:
-        if self.fd is None:
+        if not self.recording():
             self.start_record()
         else:
             self.stop_record()
 
     def start_record(self) -> None:
         node = device.gamepad_hidraw()
-        if node is None:
-            self.note.setText("The controller is off or asleep: switch it on, then Record.")
-            return
-        try:
-            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
-            self.decoder = device.decoder_for(node)
-        except OSError as e:
-            self.note.setText(f"Can't read the controller ({e.strerror}).")
-            return
+        if node is None:  # another make's pad, if one is on: the driver passes it on
+            here = any(isinstance(c, dict) and c.get("connection")
+                       for c in status.read().get("controllers") or [])
+            self.live = livefeed.Listener("macro", self.take, self)
+            if not here or not self.live.start():
+                self.note.setText("The controller is off or asleep: switch it on, then Record.")
+                return
+            self.live.poke()
+        else:
+            try:
+                self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+                self.decoder = device.decoder_for(node)
+            except OSError as e:
+                self.note.setText(f"Can't read the controller ({e.strerror}).")
+                return
+            self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Type.Read, self)
+            self.notifier.activated.connect(lambda *_: self.read())
         self.frames, self.last_held, self.last_change = [], frozenset(), time.monotonic()
-        self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Type.Read, self)
-        self.notifier.activated.connect(lambda *_: self.read())
         self.watch.start(100)
         self.record_button.setText("■ Stop recording")
         self.note.setText("Recording: press the buttons on the controller, with the timing "
@@ -256,20 +265,25 @@ class MacroDialog(QDialog):
             if not chunk:
                 break
             st = self.decoder.parse(chunk)
-            if st is None:
-                continue
-            held = set(st.pressed)
-            if st.lt > 512:
-                held.add("LT")
-            if st.rt > 512:
-                held.add("RT")
-            held = frozenset(n for n in held if n in macros.RECORDABLE)
-            if held != self.last_held:
-                now = time.monotonic()
-                self.frames.append((now, held))
-                self.last_held, self.last_change = held, now
+            if st is not None:
+                self.take(st)
+
+    def take(self, st) -> None:
+        held = set(st.pressed)
+        if st.lt > 512:
+            held.add("LT")
+        if st.rt > 512:
+            held.add("RT")
+        held = frozenset(n for n in held if n in macros.RECORDABLE)
+        if held != self.last_held:
+            now = time.monotonic()
+            self.frames.append((now, held))
+            self.last_held, self.last_change = held, now
 
     def check_quiet(self) -> None:
+        live = getattr(self, "live", None)
+        if live is not None and live.on:
+            live.poke()  # (cheap: a file's time)
         started = any(h for _t, h in self.frames)
         if started and not self.last_held and time.monotonic() - self.last_change > QUIET_STOP:
             self.stop_record()
@@ -283,6 +297,8 @@ class MacroDialog(QDialog):
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+        if getattr(self, "live", None) is not None:
+            self.live.stop()
         self.record_button.setText("● Record from the controller")
         steps = macros.from_recording(self.frames, time.monotonic())
         if not steps:
@@ -296,6 +312,6 @@ class MacroDialog(QDialog):
                           f"record again.")
 
     def done(self, result: int) -> None:  # closing by any route stops a recording
-        if self.fd is not None:
+        if self.recording():
             self.stop_record()
         super().done(result)

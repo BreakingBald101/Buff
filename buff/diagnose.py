@@ -81,6 +81,24 @@ def _run(*cmd: str) -> str:
         return ""
 
 
+def _other_gamepads() -> list[str]:
+    """Other makes' pads Linux sees: what Buff makes of each (its driver decides how the
+    buttons come in)."""
+    from buff import generic
+    try:
+        found = generic.find()
+    except Exception as e:  # noqa: BLE001 - a report must still come out
+        return ["", f"Other gamepads: couldn't look ({e})"]
+    out = []
+    for m in found:
+        driver = generic.driver_of(m.node) or "?"
+        how = {"generic": "Buff drives it", "taught": "Buff drives it (taught layout)",
+               "ask": "not asked yet", "left": "left as Linux sees it"}.get(m.how, m.how)
+        out.append(f"- {m.name} ({m.vendor:04x}:{m.product:04x}), {m.connection}, "
+                   f"Linux driver {driver}, {os.path.basename(m.node)}: {how}")
+    return ["", "### Other gamepads", *(out or ["- none"])]
+
+
 def _distro() -> str:
     try:
         for line in open("/etc/os-release"):
@@ -157,6 +175,7 @@ def report() -> str:
             lines.append("- Sample messages: " + " ".join(f"`{s}`" for s in _samples(node)))
     if not seen_any:
         lines += ["", "No SCUF or Corsair devices found."]
+    lines += _other_gamepads()
     log = _run("journalctl", "--user", "-u", "buff", "-n", "60", "--no-pager", "-o", "cat")
     lines += ["", "### Driver log (last 60 lines)", "```", log or "(none)", "```"]
     if CRASH_LOG.exists():

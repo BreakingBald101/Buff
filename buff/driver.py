@@ -20,7 +20,7 @@ import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, caps, control, generic, layout, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
+from buff import audio, battery, caps, control, generic, layout, livefeed, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -277,8 +277,21 @@ class Session:
                 self.hidden = None
         self._ready(mouse)
 
+    OPEN: "set[Session]" = set()  # every session now open (for which one leads the sound)
+    IS_SCUF = True  # (GenericSession: False) Buff knows a SCUF's sound devices and battery
+
+    def sound_lead(self) -> bool:
+        """Does this controller look after the computer's sound (the headset as default,
+        the equalizer, the mic)? The lowest-numbered SCUF does; other makes never do."""
+        if not self.IS_SCUF:
+            return False
+        me = getattr(self, "player_no", 1)
+        return not any(o is not self and o.IS_SCUF and getattr(o, "player_no", 1) < me
+                       for o in list(Session.OPEN))
+
     def _ready(self, mouse) -> None:
         """What every session starts with, whatever the controller (see GenericSession)."""
+        Session.OPEN.add(self)
         self.g5_down = False
         self.last = b""
         self.state: report.State | None = None
@@ -359,7 +372,8 @@ class Session:
         self.battery, self.charge = level, charge
         if changed and self.cfg.light_mode == "battery":
             self.apply_lights()
-        if getattr(self, "player_no", 1) == 1:  # one controller's drain is learned
+        if getattr(self, "player_no", 1) == 1 and self.IS_SCUF:  # one SCUF's drain is learned
+            # (its saved history gives the SCUF's time left: another make's would muddle it)
             if not hasattr(self, "drain"):
                 self.drain = battery.Drain()
             self.drain.add(level, charge in (status.CHARGING, status.FULL) or self.kind == "wired")
@@ -994,7 +1008,7 @@ class Session:
     def apply_audio(self) -> None:
         """On connecting: the sidetone setting, and the headset as the default device if
         the settings ask (remembering what was default, to put it back)."""
-        cfg, first = self.cfg, getattr(self, "player_no", 1) == 1
+        cfg, first = self.cfg, self.sound_lead()
         def run() -> None:
             if first:
                 apply_eq(cfg)
@@ -1049,11 +1063,11 @@ class Session:
             return
         self.headset_plugged = now_in
         if before is None:  # the first word on it since connecting
-            if now_in and self.cfg.switch_audio and getattr(self, "player_no", 1) == 1:
+            if now_in and self.cfg.switch_audio and self.sound_lead():
                 audio.serial(self.switch_to_headset)
             return
         log.info("headset plugged in" if now_in else "headset unplugged")
-        if not self.cfg.switch_audio or getattr(self, "player_no", 1) != 1:
+        if not self.cfg.switch_audio or not self.sound_lead():
             return
         if now_in:
             self.apply_audio()
@@ -1178,6 +1192,8 @@ class Session:
         so the other players' pads never stall while it does.
         Every step runs whatever happened in the one before: first of all, nothing the
         game sees may stay held down (a trigger, a stick, a macro's key)."""
+        Session.OPEN.discard(self)
+
         def step(what: str, job) -> None:
             try:
                 job()
@@ -1206,7 +1222,7 @@ class Session:
         step("close the controller", lambda: os.close(self.fd))
 
     def _close_sound(self, wait: bool = True) -> None:
-        if getattr(self, "player_no", 1) == 1:
+        if self.sound_lead():
             self.restore_audio()
             ptt = _PTT["on"]
             _PTT["on"] = False  # don't leave the mic muted once Buff lets go of it
@@ -1224,40 +1240,7 @@ class Session:
 
 
 
-class LiveFeed:
-    """The app's Test tab reads a SCUF itself, but another make's pad is held by the
-    driver (grabbed), so the driver passes its presses on, only while the tab asks (it
-    touches WANT about once a second while it's showing)."""
-    WANT = status.RUNTIME / "buff-live-wanted"
-    SOCKET = status.RUNTIME / "buff-live.sock"
-
-    def __init__(self) -> None:
-        self.checked, self.on = -9.0, False
-        self.sock = None
-
-    def wanted(self, now: float) -> bool:
-        if now - self.checked >= 0.5:
-            self.checked = now
-            try:
-                self.on = time.time() - self.WANT.stat().st_mtime < 3
-            except OSError:
-                self.on = False
-        return self.on
-
-    def send(self, player: int, st: report.State) -> None:
-        import socket
-        if self.sock is None:
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            self.sock.setblocking(False)
-        msg = {"p": player, "pressed": sorted(st.pressed), "sticks": [st.lx, st.ly, st.rx, st.ry],
-               "triggers": [st.lt, st.rt]}
-        try:
-            self.sock.sendto(json.dumps(msg).encode(), str(self.SOCKET))
-        except OSError:
-            pass  # the app isn't listening (or is busy): nothing to do
-
-
-LIVE = LiveFeed()
+LIVE = livefeed.Feed()  # presses for the app's Test tab and macro recorder
 
 
 class _NoCopies:
@@ -1271,6 +1254,13 @@ class GenericSession(Session):
     """Any other gamepad (Xbox, PlayStation, Switch Pro…), read through the input device
     Linux makes for it, once the person chose to use it with Buff (see generic). Everything
     after reading is the same as for a SCUF: settings, macros, menus, profiles."""
+    # Buff's sound features (headset as default, equalizer, mic chain, sidetone) work on
+    # the SCUF's own sound devices; another make's jack (a PS4 pad's, over USB) shows up
+    # as an ordinary sound card the desktop already offers. So these leave sound alone.
+    IS_SCUF = False
+
+    def apply_audio(self) -> None:
+        pass
 
     BATTERY_EVERY = 5.0  # a file Linux keeps up to date: cheap to look at often
 
@@ -1307,7 +1297,7 @@ class GenericSession(Session):
             if generic.FF_RUMBLE in found.get(ecodes.EV_FF, []):
                 self.motors = EvdevMotors(dev)
             self.supply = generic.battery_supply(node)
-            self.sound_jack = generic.has_sound(node)
+            self.sound_jack = False  # (see IS_SCUF)
             self.private = False
             self.pad, self.cfg, self.kbd = pad, cfg, kbd
             self.decopier = _NoCopies()
