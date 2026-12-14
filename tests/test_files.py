@@ -54,3 +54,29 @@ def test_driver_restart_survives_damaged_rumble_effects(tmp_path, monkeypatch, d
     (tmp_path / "buff-effects.json").write_bytes(data)
     monkeypatch.setattr(driver.VirtualPad, "adopt", classmethod(lambda cls, fd: ("pad", fd)))
     assert driver.make_pad(1, Mixer(), {"pad": 3}, True) == ("pad", 3)
+
+
+def test_driver_problems_reach_the_problem_report(tmp_path, monkeypatch):
+    """The error behind "Buff hit a problem" must be in the report that notice asks for,
+    even after it has scrolled out of the system log."""
+    from buff import diagnose
+    monkeypatch.setattr(diagnose, "DRIVER_PROBLEMS", tmp_path / "driver-problems.log")
+    monkeypatch.setattr(diagnose, "_run", lambda *a, **k: "")
+    monkeypatch.setattr(diagnose.glob, "glob", lambda pattern: [])  # not this machine's devices
+    monkeypatch.setattr(driver, "_TROUBLE", {"told": True})
+    try:
+        {}["missing"]
+    except KeyError:
+        driver.trouble("player 1's poll_battery", now=5.0)
+    text = diagnose.report()
+    assert "player 1's poll_battery" in text and "KeyError: 'missing'" in text
+
+
+def test_problem_file_stays_small(tmp_path, monkeypatch):
+    from buff import diagnose
+    monkeypatch.setattr(diagnose, "PROBLEMS_MAX", 2000)
+    f = tmp_path / "p.log"
+    for i in range(200):
+        diagnose.note_problem(f"place {i}", "Traceback\n  boom\n", f)
+    text = f.read_text()
+    assert f.stat().st_size < 2200 and text.startswith("--- ") and "place 199" in text

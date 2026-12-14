@@ -43,4 +43,15 @@ for look in (theme.Appearance(theme="light", shell="white", size="larger"),
     theme.apply(app)
     w.test.view.grab()
     app.processEvents()
-print(f"app OK: {tabs.count()} tabs, macro editor, tray icon, themes, unsaved changes")
+# the overlay passes over odd messages and keeps working
+from buff import overlay  # noqa: E402
+o = overlay.Overlay()
+for data in (b"[1]", b"null", b"{", b"\xff", b"[" * 5000, b'{"menu": "open"}',
+             b'{"menu": "preview", "look": {"size": 5, "position": [], "accent": "#zz"}}',
+             b'{"osd": "volume", "value": 100000000000000000000000}',
+             b'{"osd": "text", "text": 7}', b'{"history": "input", "new": 5, "held": null}',
+             b'{"menu": "nav", "button": {"x": 1}}', b'{"menu": "close"}'):
+    o.take(data)
+    app.processEvents()
+o.close()
+print(f"app OK: {tabs.count()} tabs, macro editor, tray icon, themes, unsaved changes, overlay")

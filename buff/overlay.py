@@ -835,12 +835,24 @@ class Overlay:
                     data = self.sock.recv(4096)
                 except (BlockingIOError, OSError):
                     return
-                try:
-                    self.handle(json.loads(data))
-                except (ValueError, TypeError, AttributeError):
-                    continue
+                self.take(data)
         finally:
             self.notifier.setEnabled(True)
+
+    def take(self, data: bytes) -> None:
+        """One message from the driver or app. Anything odd is passed over: one strange
+        message mustn't stop the menu working for the rest of the session."""
+        try:
+            m = json.loads(data)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(m, dict):
+            return
+        try:
+            self.handle(m)
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()  # into the tray's log, for a report
 
     def handle(self, m: dict) -> None:
         if m.get("history") == "on":

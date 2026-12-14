@@ -1015,10 +1015,36 @@ class Session:
     def close(self, wait: bool = True) -> None:
         """Let go of the controller. `wait`: finish the sound clean-up before returning
         (when the driver stops); otherwise it runs in its turn on the sound jobs' thread,
-        so the other players' pads never stall while it does."""
+        so the other players' pads never stall while it does.
+        Every step runs whatever happened in the one before: first of all, nothing the
+        game sees may stay held down (a trigger, a stick, a macro's key)."""
+        def step(what: str, job) -> None:
+            try:
+                job()
+            except (OSError, control.CommandError) as e:  # usual once it's unplugged
+                log.debug("couldn't %s: %s", what, e)
+            except Exception:  # noqa: BLE001 - the remaining steps matter more
+                log.exception("couldn't %s while letting go of the controller", what)
+        step("let go of the pad", self.pad.neutral)
+        if self.desktop:
+            step("let go of the mouse", self.desktop.mouse.release)
+        if self.kbd:
+            step("let go of the keys", self.kbd.release_all)
         if getattr(self, "link_watch", None):
-            self.link_watch.stop()
-        self.menu_close()
+            step("stop the signal watch", self.link_watch.stop)
+        step("close the Quick Menu", self.menu_close)
+        step("put the sound back", lambda: self._close_sound(wait))
+        if self.motors:
+            step("stop the rumble", self.motors.close)
+        if self.commands:
+            if self.soft:
+                step("give the controller its own light back", self.commands.hardware_mode)
+            step("close the command channel", self.commands.close)
+        if self.hidden:
+            step("give back the hidden device", lambda: (self.hidden.ungrab(), self.hidden.close()))
+        step("close the controller", lambda: os.close(self.fd))
+
+    def _close_sound(self, wait: bool = True) -> None:
         if getattr(self, "player_no", 1) == 1:
             self.restore_audio()
             ptt = _PTT["on"]
@@ -1034,30 +1060,6 @@ class Session:
             audio.serial(tidy, wait=10 if wait else 0)
         else:
             self.restore_audio()
-        self.pad.neutral()
-        if self.desktop:
-            self.desktop.mouse.release()
-        if self.kbd:
-            self.kbd.release_all()
-        if self.motors:
-            self.motors.close()
-        if self.commands:
-            if self.soft:
-                try:
-                    self.commands.hardware_mode()
-                except (OSError, control.CommandError):
-                    pass
-            self.commands.close()
-        if self.hidden:
-            try:
-                self.hidden.ungrab()
-                self.hidden.close()
-            except OSError:
-                pass
-        try:
-            os.close(self.fd)
-        except OSError:
-            pass
 
 
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
@@ -1263,6 +1265,9 @@ def trouble(where: str, now: float | None = None) -> None:
     if now - _TROUBLE.get(where, -1e9) >= 60:
         _TROUBLE[where] = now
         log.exception("unexpected problem in the %s; Buff carries on", where)
+        import traceback
+        from buff import diagnose
+        diagnose.note_problem(where, traceback.format_exc())
     if not _TROUBLE["told"]:
         _TROUBLE["told"] = True
         status.notify("Buff hit a problem",
@@ -1354,6 +1359,8 @@ def apply_mic_filter(cfg: tuning.Config) -> None:
         micfilter.stop()
         log.info("mic chain off")
 
+
+IDLE_WAIT = 0.5  # seconds between looks round the loop with no controller connected
 
 _CLOCKS = {"gap": None}
 
@@ -1449,9 +1456,11 @@ def main() -> int:
         log.info("player %d's controller disconnected", sl.player)
         if sl.session.kind == "wireless" and now - sl.session.last_input < 5:
             dropout(now)  # it was in use a moment ago: the link dropped, it wasn't switched off
-        sl.session.close(wait=False)
-        sl.session = None
-        sl.mixer.stop_all()
+        se, sl.session = sl.session, None  # forgotten whatever the clean-up does
+        try:
+            se.close(wait=False)
+        finally:
+            sl.mixer.stop_all()
         if sl.player > 1:
             sl.gone_at = now
         else:
@@ -1682,8 +1691,12 @@ def main() -> int:
                         if sl.session and getattr(sl.session, "commands", None)
                         and getattr(sl.session, "soft", False)}
                 busy = {sl.player for sl in slots.values() if sl.session and sl.session.busy()}
+                # Fast while something plays (turbo, a macro); 20 times a second with a
+                # controller; with none, twice a second is plenty to notice one arriving
+                # (and spares a laptop's battery). A game's rumble wakes it at once anyway.
+                wait = 0.008 if busy else 0.05 if reading else IDLE_WAIT
                 ready, _, _ = select.select(list(pads) + list(reading) + list(key_fds), [], [],
-                                            0.008 if busy else 0.05)
+                                            wait)
                 for fd in ready:
                     if fd in pads:
                         try:

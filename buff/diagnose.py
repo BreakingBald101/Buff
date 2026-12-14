@@ -22,6 +22,24 @@ from buff import __version__, capture, device, hiddesc, status
 
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "buff"
 CRASH_LOG = STATE / "app-crash.log"
+DRIVER_PROBLEMS = STATE / "driver-problems.log"  # errors the driver carried on through
+PROBLEMS_MAX = 256 * 1024
+
+
+def note_problem(where: str, text: str, path: Path | None = None) -> None:
+    """Keep the driver's unexpected errors for problem reports: the system log may not
+    keep them, and they scroll out of its last lines. Never grows past 256 KB."""
+    path = path or DRIVER_PROBLEMS
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > PROBLEMS_MAX:
+            keep = path.read_bytes()[-PROBLEMS_MAX // 2:]
+            path.write_bytes(keep[keep.find(b"\n--- ") + 1:] if b"\n--- " in keep else b"")
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} Buff {__version__}, {where}\n")
+            f.write(text if text.endswith("\n") else text + "\n")
+    except OSError:
+        pass  # a full disk: the system log still has it
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "buff"
 
 
@@ -144,6 +162,9 @@ def report() -> str:
     if CRASH_LOG.exists():
         tail = CRASH_LOG.read_text(errors="replace").splitlines()[-40:]
         lines += ["", "### App crashes (latest)", "```", *tail, "```"]
+    if DRIVER_PROBLEMS.exists():
+        tail = DRIVER_PROBLEMS.read_text(errors="replace").splitlines()[-60:]
+        lines += ["", "### Driver problems it carried on through (latest)", "```", *tail, "```"]
     return scrub("\n".join(lines))
 
 
@@ -171,6 +192,8 @@ def bundle(folder: Path | None = None) -> Path:
             add("settings/" + str(f.relative_to(CONFIG)), read(f))
         if CRASH_LOG.exists():
             add("app-crash.log", read(CRASH_LOG))
+        if DRIVER_PROBLEMS.exists():
+            add("driver-problems.log", read(DRIVER_PROBLEMS))
         note = status.read()
         if note:
             import json

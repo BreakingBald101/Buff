@@ -1,5 +1,7 @@
 import types
 import os
+
+import pytest
 import select as _select
 import signal
 
@@ -475,7 +477,7 @@ def test_shared_keyboard_holds_every_players_keys():
     assert kbd.down == {E.KEY_R}
 
 
-def run_players(monkeypatch, schedule, look_at, stop_at, bugs=()):
+def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None):
     """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}.
     bugs: parts that raise a surprise error every time ("battery", "render", "game")."""
     import types
@@ -531,7 +533,10 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=()):
             if "render" in bugs:
                 raise ValueError("surprise")
         def rumble(self, level): pass
-        def close(self, wait=True): self.closed = True
+        def close(self, wait=True):
+            self.closed = True
+            if "close" in bugs:
+                raise RuntimeError("surprise while letting go")
 
         def read(self):
             os.read(self.fd, 1)
@@ -546,6 +551,8 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=()):
     def fake_select(r, w, x, timeout):
         clock[0] += 1.1
         steps.append(1)
+        if waits is not None:
+            waits.append(timeout)
         n = len(steps)
         for what, node in schedule.get(n, []):
             if what == "add":
@@ -1262,3 +1269,52 @@ def test_mode_check_waits_while_the_controller_is_in_use():
     assert s.commands.log == []
     s.check_mode(103.0)  # a quiet moment
     assert s.commands.log[0] == "software"
+
+
+def test_nothing_stays_held_when_the_clean_up_goes_wrong(monkeypatch):
+    """Unplugged mid-game with a trigger held: if an early clean-up step failed (the
+    sound, the menu), the pad was never reset and the game kept seeing the trigger."""
+    import types
+    s = _session_with(tuning.Config())
+    done = []
+    s.pad = types.SimpleNamespace(neutral=lambda: done.append("pad"))
+    s.kbd = types.SimpleNamespace(release_all=lambda: done.append("keys"))
+    s.desktop = types.SimpleNamespace(mouse=types.SimpleNamespace(
+        release=lambda: done.append("mouse")))
+    s.link_watch, s.motors, s.hidden = None, None, None
+
+    def broken():
+        raise RuntimeError("surprise")
+
+    def gone():
+        raise OSError(19, "No such device")
+    s.menu_close = broken
+    s._close_sound = lambda wait=True: broken()
+    s.commands = types.SimpleNamespace(hardware_mode=gone, close=lambda: done.append("commands"))
+    s.soft = True
+    r, w = os.pipe()
+    os.close(w)
+    s.fd = r
+    s.close(wait=False)
+    assert done[:3] == ["pad", "mouse", "keys"]  # before anything that could fail
+    assert "commands" in done
+    with pytest.raises(OSError):
+        os.fstat(r)  # and the controller itself was let go of
+
+
+def test_a_failing_clean_up_still_forgets_the_controller(monkeypatch):
+    """Otherwise every pass reads the dead controller and fails again, for ever."""
+    where = []
+    monkeypatch.setattr(driver, "trouble", lambda w, now=None: where.append(w))
+    seen, made, during, first, pads = run_players(monkeypatch, {
+        3: [("remove", "/dev/hidrawA")]}, look_at=99, stop_at=10, bugs=("close",))
+    assert where == ["input"]  # once, when it went; not on every pass after
+
+
+def test_the_driver_rests_while_no_controller_is_connected(monkeypatch):
+    """20 wake-ups a second with nothing connected cost a laptop battery for nothing."""
+    waits = []
+    run_players(monkeypatch, {3: [("remove", "/dev/hidrawA")]}, look_at=99, stop_at=9,
+                waits=waits)
+    assert waits[1] == 0.05  # a controller: quick to answer it
+    assert waits[-1] == driver.IDLE_WAIT == 0.5  # none: rests
