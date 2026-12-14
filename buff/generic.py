@@ -138,6 +138,8 @@ class Decoder:
     buttons: dict[int, str]                     # key code -> Buff's name
     ranges: dict[int, Axis]
     hat: bool = False
+    flipped: set = field(default_factory=set)   # trigger axes whose value falls as it's pulled
+    hat_map: dict = field(default_factory=dict)  # taught: (axis, sign) -> d-pad direction
     state: report.State = field(default_factory=report.State)
     # (the same shape as layout.Decoder where caps looks at it)
     hat_buttons: list = field(default_factory=list)
@@ -149,6 +151,7 @@ class Decoder:
         out = set(self.buttons.values()) | set(self.triggers.values())
         if self.hat:
             out |= {"DUP", "DDOWN", "DLEFT", "DRIGHT"}
+        out |= set(self.hat_map.values())
         return sorted(out - {"LT", "RT"})
 
     def event(self, etype: int, code: int, value: int) -> report.State | None:
@@ -169,8 +172,12 @@ class Decoder:
                 v = self.ranges[code].stick(value) if code in self.ranges else 0
                 setattr(st, name.lower(), max(-32768, min(32767, v * sign)))
             elif code in self.triggers:
-                setattr(st, self.triggers[code].lower(),
-                        self.ranges[code].trigger(value) if code in self.ranges else 0)
+                v = self.ranges[code].trigger(value) if code in self.ranges else 0
+                setattr(st, self.triggers[code].lower(), 1023 - v if code in self.flipped else v)
+            elif any(c == code for c, _s in self.hat_map):
+                for (c, sign), name in self.hat_map.items():
+                    if c == code:
+                        (st.pressed.add if value and (value > 0) == (sign > 0) else st.pressed.discard)(name)
             elif self.hat and code == ABS_HAT0X:
                 st.pressed -= {"DLEFT", "DRIGHT"}
                 if value:
@@ -230,6 +237,12 @@ def decoder_for(keys: set[int], absinfo: dict[int, tuple[int, int]], driver: str
     return Decoder(sticks, triggers, buttons, ranges, hat=ABS_HAT0X in absinfo)
 
 
+def taught_ok(saved: dict) -> bool:
+    """Has the layout check taught everything Buff needs to drive another make's pad?"""
+    d = _from_taught(saved, {})
+    return d is not None and {"A", "B", "X", "Y"} <= set(d.buttons.values())
+
+
 def _from_taught(saved: dict, ranges: dict[int, Axis]) -> Decoder | None:
     """A layout the person taught with the layout check (Linux's codes, by Buff's name)."""
     c = saved.get("controls")
@@ -240,19 +253,20 @@ def _from_taught(saved: dict, ranges: dict[int, Axis]) -> Decoder | None:
         for axis in ("LX", "LY", "RX", "RY"):
             plus = c[axis + "+"]
             sticks[int(plus["code"])] = (axis, 1 if plus["sign"] > 0 else -1)
-        triggers, buttons = {}, {}
+        triggers, buttons, flipped, hat_map = {}, {}, set(), {}
         for t in ("LT", "RT"):
             if c[t].get("type") == "key":
                 buttons[int(c[t]["code"])] = t
             else:
                 triggers[int(c[t]["code"])] = t
+                if (c[t].get("sign") or 1) < 0:  # its value falls as it's pulled
+                    flipped.add(int(c[t]["code"]))
         for name in ("A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS"):
             if name in c:
                 buttons[int(c[name]["code"])] = name
-        hat = False
         for d in ("DUP", "DDOWN", "DLEFT", "DRIGHT"):
-            if d in c and c[d].get("type") == "hat":
-                hat = True
+            if d in c and c[d].get("type") in ("hat", "axis"):  # on an axis: where it was seen
+                hat_map[(int(c[d]["code"]), 1 if c[d]["sign"] > 0 else -1)] = d
             elif d in c:
                 buttons[int(c[d]["code"])] = d
         from buff.layout import LEARNED_EXTRAS
@@ -261,7 +275,7 @@ def _from_taught(saved: dict, ranges: dict[int, Axis]) -> Decoder | None:
             buttons[int(c[k]["code"])] = LEARNED_EXTRAS[i]
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
-    return Decoder(sticks, triggers, buttons, ranges, hat=hat)
+    return Decoder(sticks, triggers, buttons, ranges, flipped=flipped, hat_map=hat_map)
 
 
 # ---- what Linux says about it -----------------------------------------------------------

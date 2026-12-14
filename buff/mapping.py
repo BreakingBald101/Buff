@@ -62,6 +62,7 @@ STEPS: list[Step] = [
 ]
 
 ACCEPTS = {"button": ("key", "hat"), "trigger": ("axis",), "stick": ("axis",)}
+DIGITAL_TRIGGERS = {0x138, 0x139}  # BTN_TL2 / BTN_TR2: triggers that are only on or off (Switch)
 
 
 def hit_key(hit: tuple) -> str:
@@ -159,7 +160,8 @@ class Session:
         step = self.step
         if step is None:
             return "ignored", ""
-        if hit[0] not in ACCEPTS[step.kind]:
+        digital_trigger = step.kind == "trigger" and hit[0] == "key" and hit[1] in DIGITAL_TRIGGERS
+        if hit[0] not in ACCEPTS[step.kind] and not digital_trigger:
             return "wrong", step.kind
         if owner:
             return "taken", owner

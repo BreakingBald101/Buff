@@ -92,21 +92,65 @@ def test_elite_paddles_are_the_extra_buttons():
     assert {"PADDLE_L1", "PADDLE_R1", "PADDLE_L2", "PADDLE_R2"} <= set(d.names())
 
 
-def test_a_taught_layout_wins():
-    taught = {"controls": {
-        "LX+": {"code": 0, "sign": 1}, "LY+": {"code": 1, "sign": 1},
-        "RX+": {"code": 2, "sign": 1}, "RY+": {"code": 5, "sign": -1},
-        "LT": {"type": "abs", "code": 3}, "RT": {"type": "abs", "code": 4},
-        **{n: {"type": "key", "code": 0x120 + i} for i, n in enumerate(
-            ("A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS"))},
-        **{d: {"type": "hat"} for d in ("DUP", "DDOWN", "DLEFT", "DRIGHT")},
-        "P1": {"type": "key", "code": 0x12B}}}
-    d = generic.decoder_for({0x120}, {c: (0, 255) for c in range(6)}, "hid-generic", taught)
+def teach(answers, extras=()):
+    """Run the layout check's own steps with these hits (by step id), and save as it does."""
+    from buff import mapping
+    se = mapping.Session()
+    for step in mapping.STEPS:
+        kind, result = answers[step.id], None
+        result = se.offer(kind)
+        assert result[0] == "ok", (step.id, result)
+    for hit in extras:
+        assert se.offer(hit)[0] == "ok"
+    ranges = {c: (0, 255) for c in range(6)} | {0x10: (-1, 1), 0x11: (-1, 1)}
+    return mapping.to_map(se, {"vendor": "2dc8", "product": "6001"}, ranges)
+
+
+def a_cheap_pads_answers(triggers):
+    """A pad Linux knows nothing about: buttons from 0x120 up, odd axes, the d-pad on a hat."""
+    names = ("A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS")
+    out = {n: ("key", 0x120 + i) for i, n in enumerate(names)}
+    out |= {"LX+": ("axis", 0, 1), "LY+": ("axis", 1, 1), "RX+": ("axis", 2, 1), "RY+": ("axis", 5, -1),
+            "LX-": ("axis", 0, -1), "LY-": ("axis", 1, -1), "RX-": ("axis", 2, -1), "RY-": ("axis", 5, 1),
+            "DUP": ("hat", 0x11, -1), "DDOWN": ("hat", 0x11, 1), "DLEFT": ("hat", 0x10, -1),
+            "DRIGHT": ("hat", 0x10, 1)}
+    out |= triggers
+    return out
+
+
+def test_a_layout_taught_with_the_layout_check_drives_the_pad():
+    from buff import mapping
+    answers = a_cheap_pads_answers({"LT": ("axis", 3, -1), "RT": ("axis", 4, 1)})
+    answers = {s.id: answers[s.id] for s in mapping.STEPS}  # (every step the check asks)
+    saved = teach(answers, extras=[("key", 0x12B)])
+    assert generic.taught_ok(saved)
+    d = generic.decoder_for({0x120}, {c: (0, 255) for c in range(6)} | {0x10: (-1, 1), 0x11: (-1, 1)},
+                            "hid-generic", saved)
     assert d.buttons[0x120] == "A" and d.buttons[0x12B] == "PADDLE_L1"
-    assert d.sticks[5] == ("RY", -1) and d.triggers[3] == "LT"
-    # damaged: Linux's own names instead
+    st = snapshot(d, (3, 3, 255), (3, 4, 255), (3, 5, 0), (3, 0x11, -1), (1, 0x123, 1))
+    assert st.lt == 0      # its left trigger's value falls as it's pulled: at rest, not pulled
+    assert st.rt == 1023 and st.ry == 32767 and st.pressed == {"DUP", "Y"}
+    st = snapshot(d, (3, 3, 0), (3, 0x11, 0))
+    assert st.lt == 1023 and "DUP" not in st.pressed
+    # damaged or half-taught: not enough to drive it, and Linux's own names are used
+    assert not generic.taught_ok({"controls": {"LX+": 5}})
     d = generic.decoder_for(PAD_KEYS, XBOX_AXES, "xpad", {"controls": {"LX+": 5}})
     assert d.buttons[A] == "A"
+
+
+def test_on_off_triggers_can_be_taught():
+    from buff import mapping
+    answers = a_cheap_pads_answers({"LT": ("key", 0x138), "RT": ("key", 0x139)})
+    answers = {s.id: answers[s.id] for s in mapping.STEPS}
+    saved = teach(answers)
+    assert generic.taught_ok(saved)
+    d = generic.decoder_for({0x120}, {c: (0, 255) for c in range(6)}, "hid-generic", saved)
+    assert snapshot(d, (1, 0x138, 1)).lt == 1023
+    # but an ordinary button isn't taken for a trigger
+    se = mapping.Session()
+    while mapping.STEPS[se.index].kind != "trigger":
+        se.offer(answers[mapping.STEPS[se.index].id])
+    assert se.offer(("key", 0x125))[0] == "wrong"
 
 
 def test_lost_events_are_read_back_from_the_device():

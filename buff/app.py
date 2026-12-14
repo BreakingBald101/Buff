@@ -325,18 +325,19 @@ class Window(QMainWindow):
         if not self.dev:
             self.say(f"Saved to {path}", T.good)
             return
-        from buff import layout
+        from buff import generic, layout
         ids = (self.dev.info.vendor, self.dev.info.product)
+        complete = (layout.from_map(data) is not None if ids[0] in device.VENDORS
+                    else generic.taught_ok(data))  # (another make is read by generic)
         if ids in device.MODELS and device.MODELS[ids].layout:
             self.say(f"Saved to {path}. Buff already knows this model, so this is a check: "
                      "nothing about the driver changes.", T.good)
-        elif layout.from_map(data) is None:
+        elif not complete:
             self.say("Saved, but the layout is missing something Buff needs (all four stick "
                      "directions, both triggers and the main buttons). Run it again.", T.bad)
         else:
             mapping.save(data, layout.learned_path(*ids))
             if ids[0] not in device.VENDORS:  # another make: taught means "use it"
-                from buff import generic
                 generic.choose(*ids, True)
             self.say("Learned. Buff now drives this controller: it takes over within a "
                      "second once the driver runs again.", T.good)
