@@ -909,7 +909,7 @@ def main() -> int:
     from buff import programs
     if not programs.only_one("overlay"):
         print("Buff's quick menu is already running.", file=sys.stderr)
-        return 0
+        return programs.ALREADY_RUNNING
     app = QApplication(sys.argv)
     app.setApplicationName("Buff overlay")
     app.setQuitOnLastWindowClosed(False)
@@ -917,7 +917,7 @@ def main() -> int:
         overlay = Overlay()
     except OSError as e:
         print(f"Buff overlay: already running ({e})", file=sys.stderr)
-        return 0
+        return programs.ALREADY_RUNNING
     app.aboutToQuit.connect(overlay.close)
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
     parent = os.getppid()

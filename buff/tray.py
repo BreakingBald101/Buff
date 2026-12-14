@@ -179,12 +179,13 @@ class OverlayKeeper:
         if self.stopped or self.proc is None or self.proc.poll() is None:
             return False
         import signal
-        if self.proc.returncode == 0:
-            return False  # it ended on purpose (another copy was already running)
-        if self.proc.returncode == -signal.SIGTERM:
-            # Asked to stop. Buff only does that along with the tray (quitting, restarting,
-            # updating), so give it a moment: if this tray is still here after it, it was
-            # something else (a crash handler, a stray kill), and the menu is needed.
+        from buff import programs
+        if self.proc.returncode == programs.ALREADY_RUNNING:
+            return False  # another copy runs: that one is the menu
+        if self.proc.returncode in (0, -signal.SIGTERM):
+            # Asked to stop (it closes neatly, so usually 0). Buff only does that along with
+            # the tray (quitting, restarting, updating), so give it a moment: if this tray is
+            # still here after it, something else stopped it, and the menu is needed.
             now = self.clock()
             if self.term_seen is None:
                 self.term_seen = now

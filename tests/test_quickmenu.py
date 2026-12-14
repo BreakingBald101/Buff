@@ -399,9 +399,12 @@ def test_tray_starts_a_crashed_overlay_again_but_not_forever():
     keeper = tray.OverlayKeeper(launch=launch, clock=lambda: t[0])
     keeper._launch()
     assert not keeper.check()  # running: nothing to do
-    procs[-1].code = procs[-1].returncode = 0  # ended on purpose (another copy runs)
+    procs[-1].code = procs[-1].returncode = 3  # another copy runs
     assert not keeper.check()
-    for _ in range(4):  # crashes
+    t[0] += 10
+    assert not keeper.check()  # and stays that way
+    keeper._launch()  # started again by hand: two starts so far
+    for _ in range(3):  # crashes
         procs[-1].code = procs[-1].returncode = 1
         t[0] += 10
         assert keeper.check()
@@ -425,10 +428,12 @@ def test_tray_starts_an_overlay_that_was_told_to_stop_while_the_tray_stays():
         procs.append(p)
         return p
     keeper = tray.OverlayKeeper(launch=launch, clock=lambda: t[0])
-    keeper._launch()
-    procs[-1].code = procs[-1].returncode = -signal.SIGTERM
-    assert not keeper.check()  # just now: wait, the tray may be stopping too
-    t[0] += 2
-    assert not keeper.check()
-    t[0] += 2
-    assert keeper.check() and len(procs) == 2
+    for stopped in (-signal.SIGTERM, 0):  # killed outright, or closed neatly on the signal
+        keeper._launch()
+        procs[-1].code = procs[-1].returncode = stopped
+        assert not keeper.check()  # just now: wait, the tray may be stopping too
+        t[0] += 2
+        assert not keeper.check()
+        t[0] += 2
+        n = len(procs)
+        assert keeper.check() and len(procs) == n + 1

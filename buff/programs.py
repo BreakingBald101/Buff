@@ -59,6 +59,9 @@ def start_tray(delay: float = 0.0) -> None:
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+ALREADY_RUNNING = 3  # the overlay's exit when another copy runs: the tray leaves it at that
+
+
 def stop_tray(wait: float = 3.0) -> None:
     """Ask the tray (and any overlay, even one left behind) to quit."""
     for pattern in (TRAY, OVERLAY):
