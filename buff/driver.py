@@ -914,19 +914,8 @@ class Session:
             # through Buff, hear the voice as others do (filtered, changed)
             heard = micfilter.NODE if micfilter.running() else None
             audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
-            if cfg.switch_audio and first and getattr(self, "headset_plugged", None) is not False:
-                headset, mic = audio.sink(), audio.source()
-                out = eq.NODE if headset and eq.running() else headset
-                mic = micfilter.NODE if mic and micfilter.running() else mic
-                if out or mic:
-                    if not getattr(self, "audio_before", None):
-                        self.audio_before = audio.defaults()
-                        audio.remember(self.audio_before)
-                        log.info("headset and mic are now the default sound devices")
-                    audio.set_defaults(out, mic)
-                    if getattr(self, "headset_plugged", None) is False:
-                        # pulled out (or found out) while this was switching: undo it
-                        self.restore_audio()
+            if cfg.switch_audio and first and self.headset_there():
+                self.switch_to_headset()
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 # as it picks the headset up: set it again a little later, in its turn
                 again = threading.Timer(3, audio.serial, args=(
@@ -934,6 +923,33 @@ class Session:
                 again.daemon = True
                 again.start()
         audio.serial(run)
+
+    def headset_there(self) -> bool:
+        """Is a headset plugged into the controller, as far as Buff can tell? A controller
+        that reports its jack says so in its first message; until then it isn't taken as
+        plugged in (or the sound would jump to the controller and back on every connect).
+        One that never reports it is taken as plugged in, as before."""
+        plugged = getattr(self, "headset_plugged", None)
+        if plugged is None:
+            return getattr(self.decoder, "headset_bit", None) is None
+        return plugged
+
+    def switch_to_headset(self) -> None:
+        """Make the headset and mic the default sound devices, remembering what was
+        default to put it back. Runs on the sound jobs' thread."""
+        headset, mic = audio.sink(), audio.source()
+        out = eq.NODE if headset and eq.running() else headset
+        mic = micfilter.NODE if mic and micfilter.running() else mic
+        if not (out or mic):
+            return
+        if not getattr(self, "audio_before", None):
+            self.audio_before = audio.defaults()
+            audio.remember(self.audio_before)
+            log.info("headset and mic are now the default sound devices")
+        audio.set_defaults(out, mic)
+        if getattr(self, "headset_plugged", None) is False:
+            # pulled out while this was switching: undo it
+            self.restore_audio()
 
     def watch_headset(self, data: bytes) -> None:
         """The controller says when a headset goes into its jack or comes out. With
@@ -944,8 +960,10 @@ class Session:
         if now_in is None or now_in == before:
             return
         self.headset_plugged = now_in
-        if before is None and now_in:
-            return  # as expected on connecting: apply_audio has it in hand
+        if before is None:  # the first word on it since connecting
+            if now_in and self.cfg.switch_audio and getattr(self, "player_no", 1) == 1:
+                audio.serial(self.switch_to_headset)
+            return
         log.info("headset plugged in" if now_in else "headset unplugged")
         if not self.cfg.switch_audio or getattr(self, "player_no", 1) != 1:
             return

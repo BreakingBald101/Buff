@@ -933,26 +933,31 @@ def test_a_pick_made_in_a_game_ends_when_it_closes(tmp_path, monkeypatch):
     assert status.choice() == status.DEFAULT and status.choice_game() is None
 
 
-def test_sound_follows_the_headset_jack():
+def test_sound_follows_the_headset_jack(monkeypatch):
+    from buff import audio
+    monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
     s = _session_with(tuning.Config(switch_audio=True))
     calls = []
+    s.switch_to_headset = lambda: calls.append("headset (connected)")
     s.apply_audio = lambda: calls.append("headset")
     s.restore_audio = lambda wait=False: calls.append("speakers")
     out = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
     plugged = out[:15] + bytes([0x80])
-    s.watch_headset(plugged)       # connecting with it in: nothing extra to do
+    s.watch_headset(plugged)       # connecting with it in: switched once it's known
     s.watch_headset(plugged)
     s.watch_headset(out)           # pulled out: back to the speakers
     s.watch_headset(out)
     s.watch_headset(plugged)       # back in: the headset again
-    assert calls == ["speakers", "headset"]
+    assert calls == ["headset (connected)", "speakers", "headset"]
     s.cfg = tuning.Config(switch_audio=False)
     s.watch_headset(out)
-    assert calls == ["speakers", "headset"]  # the setting is off: leave sound alone
+    assert calls[-1] == "headset"  # the setting is off: leave sound alone
     s2 = _session_with(tuning.Config(switch_audio=True))
+    s2.switch_to_headset = lambda: calls.append("headset (connected)")
     s2.restore_audio = lambda wait=False: calls.append("speakers")
-    s2.watch_headset(out)          # connecting with nothing plugged in
-    assert calls[-1] == "speakers" and s2.headset_plugged is False
+    calls.clear()
+    s2.watch_headset(out)          # connecting with nothing plugged in: nothing at all
+    assert calls == [] and s2.headset_plugged is False
 
 
 def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
@@ -974,8 +979,56 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
     monkeypatch.setattr(audio, "set_defaults", switch)
     s.restore_audio = lambda wait=False: calls.append("speakers")
     s.cfg = tuning.Config(switch_audio=True, sidetone=-1)
+    s.headset_plugged = True  # in when it connected, pulled out while switching
     s.apply_audio()
     assert calls == [audio.SINK_PREFIX + "x", "speakers"]
+
+
+def _audio_fakes(monkeypatch, calls):
+    from buff import audio
+    monkeypatch.setattr(driver, "apply_eq", lambda cfg: None)
+    monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
+    monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
+    monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)
+    monkeypatch.setattr(audio, "sink", lambda: audio.SINK_PREFIX + "x")
+    monkeypatch.setattr(audio, "source", lambda: None)
+    monkeypatch.setattr(audio, "defaults", lambda: ("speakers", "desk_mic"))
+    monkeypatch.setattr(audio, "remember", lambda d: None)
+    monkeypatch.setattr(audio, "set_defaults", lambda out, mic: calls.append(out))
+
+
+def test_connecting_without_a_headset_leaves_the_sound_alone(monkeypatch):
+    """It used to switch to the controller's headset as it connected, then hear "nothing
+    plugged in" a moment later and switch back: the sound jumped on every connect."""
+    calls = []
+    _audio_fakes(monkeypatch, calls)
+    s = _session_with(tuning.Config(switch_audio=True, sidetone=-1))
+    s.apply_audio()  # connecting: the jack isn't known yet
+    out = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(4)
+    s.watch_headset(out)  # first message: nothing plugged in
+    assert calls == [] and not getattr(s, "audio_before", None)
+
+
+def test_connecting_with_a_headset_switches_once_it_is_known(monkeypatch):
+    from buff import audio
+    calls = []
+    _audio_fakes(monkeypatch, calls)
+    s = _session_with(tuning.Config(switch_audio=True, sidetone=-1))
+    s.apply_audio()
+    assert calls == []
+    plugged = bytes([6]) + bytes(10) + bytes([0x80]) + bytes(3) + bytes([0x80])
+    s.watch_headset(plugged)
+    assert calls == [audio.SINK_PREFIX + "x"]
+
+
+def test_a_controller_that_never_reports_its_jack_switches_on_connecting(monkeypatch):
+    from buff import audio
+    calls = []
+    _audio_fakes(monkeypatch, calls)
+    s = _session_with(tuning.Config(switch_audio=True, sidetone=-1))
+    s.decoder.headset_bit = None
+    s.apply_audio()
+    assert calls == [audio.SINK_PREFIX + "x"]
 
 
 def test_dropouts_warn_once_after_several(monkeypatch):
