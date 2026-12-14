@@ -1211,7 +1211,8 @@ def test_driver_keeps_running_through_unexpected_errors(monkeypatch):
         bugs=("battery", "render", "game"))
     assert {1, 2} in seen  # both controllers still came and were served
     assert not made["/dev/hidrawA"].closed or seen[-1]  # never torn down by the bug
-    assert told == ["Buff hit a problem"]  # said once, not every loop
+    # said once, not every loop (other notices, like a missing sound command, may come too)
+    assert told.count("Buff hit a problem") == 1
 
 
 def test_trouble_is_logged_once_a_minute_per_place(monkeypatch, caplog):
