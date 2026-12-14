@@ -1442,3 +1442,57 @@ def test_a_saved_timer_is_put_back_sensibly(tmp_path, monkeypatch, saved, back):
     driver.SLEEP_RESTORE.write_text(saved)
     s.apply_sleep()
     assert s.commands.timer == back and not driver.SLEEP_RESTORE.exists()
+
+
+class ChargeCommands:
+    def __init__(self, code):
+        self.code, self.asked, self.reads = code, [], 0
+
+    def charge_state(self, timeout=1.0):
+        self.asked.append(timeout)
+        return self.code
+
+    def battery(self):
+        self.reads += 1
+        return 50, self.code
+
+
+def _charging_session(code=2):
+    s = _session_with(tuning.Config())
+    s.kind, s.commands = "wireless", ChargeCommands(code)
+    s.next_battery, s.many, s.warned = 0.0, False, False
+    s.battery, s.charge = None, 0  # as a session starts
+    s.busy = lambda: False
+    s.player_no = 2  # (player 1 also learns the drain rate: not what's tested here)
+    s.poll_battery(0.0)  # the first read, on connecting
+    return s
+
+
+def test_plugging_in_while_wireless_shows_charging_within_seconds():
+    """The cable doesn't reconnect a wireless controller, so the once-a-minute read
+    could take up to a minute to show charging."""
+    s = _charging_session(code=2)
+    assert s.commands.reads == 1 and s.charge == 2
+    s.commands.code = 1  # the cable goes in
+    s.watch_charge(3.0)
+    assert s.commands.reads == 2 and s.charge == 1  # read in full at once
+    assert s.commands.asked == [driver.Session.CHARGE_WAIT]  # and never waited long
+    s.watch_charge(4.0)  # within 3 s: not asked again
+    assert len(s.commands.asked) == 1
+    s.watch_charge(6.5)  # same state: no full read
+    assert s.commands.reads == 2
+
+
+def test_charging_check_stays_out_of_the_way():
+    s = _charging_session(code=2)
+    s.busy = lambda: True  # a macro or turbo playing
+    s.watch_charge(3.0)
+    assert s.commands.asked == []
+    s.busy = lambda: False
+    s.kind = "wired"  # on the cable it reconnects anyway
+    s.watch_charge(6.0)
+    assert s.commands.asked == []
+    s.kind = "wireless"
+    s.commands.code = None  # no answer in time (a weak signal): nothing changes
+    s.watch_charge(9.0)
+    assert s.commands.reads == 1 and s.charge == 2

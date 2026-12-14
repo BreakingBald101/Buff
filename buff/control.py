@@ -133,6 +133,15 @@ class Commands:
         r = self.request([GET, PROP_CHARGE, 0x00])
         return max(0, min(100, level)), (r[4] if r[3] == 0 else 0)
 
+    def charge_state(self, timeout: float = 1.0) -> int | None:
+        """Just the charging state (see status.CHARGING / ON_BATTERY / FULL); None if
+        the controller didn't answer in time."""
+        try:
+            r = self.request([GET, PROP_CHARGE, 0x00], timeout)
+        except CommandError:
+            return None
+        return r[4] if r[3] == 0 else None
+
     def mode(self) -> int:
         return self.get(PROP_MODE)
 

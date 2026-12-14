@@ -290,6 +290,27 @@ class Session:
         self.warned: int | None = None
         self.next_battery = 0.0
 
+    CHARGE_EVERY = 3.0  # seconds between quick "charging?" checks, wireless
+    CHARGE_WAIT = 0.06  # at most this long: it answers in a few ms; never hold up the input
+
+    def watch_charge(self, now: float) -> None:
+        """A cable plugged in (or out) while wireless doesn't reconnect the controller, so
+        the once-a-minute battery read was slow to show it. Ask just "charging?" every few
+        seconds, and read the whole battery at once when that changes."""
+        if not self.commands or getattr(self, "kind", "") != "wireless" \
+                or now < getattr(self, "next_charge", 0.0) or self.busy():
+            return
+        self.next_charge = now + self.CHARGE_EVERY
+        try:
+            code = self.commands.charge_state(self.CHARGE_WAIT)
+        except OSError:
+            return
+        if code is not None and getattr(self, "charge", None) is not None and code != self.charge:
+            log.info("charging %s", "started" if code == status.CHARGING else
+                     "finished" if code == status.FULL else "stopped")
+            self.next_battery = 0.0  # read it all now: level, notices, the app's display
+            self.poll_battery(now)
+
     def poll_battery(self, now: float) -> bool:
         """Read the battery once a minute; True if it changed. Warns when it runs low."""
         if not self.commands or now < self.next_battery:
@@ -1705,7 +1726,8 @@ def main() -> int:
                             se.check_mode(now, resumed)
                         except Exception:  # noqa: BLE001
                             trouble(f"player {getattr(se, 'player_no', 1)}'s check_mode")
-                    for job in (se.poll_battery, se.check_signal, se.idle_check,
+                    for job in (se.poll_battery, getattr(se, "watch_charge", lambda now: None),
+                                se.check_signal, se.idle_check,
                                 getattr(se, "off_check", lambda now: None)):
                         try:  # one failing check mustn't stop the others, or the input
                             job(now)
