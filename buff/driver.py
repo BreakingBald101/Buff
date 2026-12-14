@@ -1458,6 +1458,7 @@ SLEEP_RESTORE = STATE / "sleep-before-off.json"  # the real timer while a switch
 OFF_TIMER_MS = 5000  # the controller switches off this long after it's put down
 OFF_WAIT = 30.0  # still on after this: it was picked up again; put the timer back
 
+TICK = 0.02  # seconds between the main loop's background checks
 IDLE_WAIT = 0.5  # seconds between looks round the loop with no controller connected
 
 _CLOCKS = {"gap": None}
@@ -1546,6 +1547,7 @@ def main() -> int:
     announced: set[tuple] = set()
     appeared: dict[str, float] = {}  # newcomers waiting to see if they're player 1 switching
     strangers: list = []
+    next_tick = 0.0
 
     def sessions() -> list[Session]:
         return [sl.session for sl in slots.values() if sl.session]
@@ -1570,224 +1572,229 @@ def main() -> int:
             # Set before any stage that can fail, so every later stage always has it. (The
             # others they read, path, appid, strangers, shown, are all set before the loop.)
             now = time.monotonic()
-            try:
-                if now >= next_game or not path.exists():  # profile game started/quit/deleted?
-                    next_game = now + 2
-                    was, appid = appid, running_game()
-                    if was and not appid:
-                        charge_nudge(sessions())
-                    if chosen_path(appid) != path:
-                        path = chosen_path(appid)
-                        ACTIVE["path"] = path
-                        stamp = None
-                        if path == tuning.CONFIG_PATH:
-                            log.info("back to the normal settings")
-                            popup("Using the all-games settings")
-                        else:
-                            name = profiles.profiles().get(path.stem, f"game {appid}")
-                            log.info("%s started: using its profile", name)
-                            popup(f"Using your {name} settings")
-                if now >= next_check:  # settings changed?
-                    next_check = now + 1
-                    was = CAPTURE.active
-                    CAPTURE.check()
-                    if CAPTURE.active and not was:
-                        log.info("recording for a problem report (settings %s, %d controller(s))",
-                                 path.name, len(sessions()))
-                    if config_stamp(path) != stamp:
-                        stamp = config_stamp(path)
-                        cfg = load_config(path)
-                        for sl in slots.values():
-                            tune_mixer(sl.mixer, cfg)
-                        for se in sessions():
-                            se.cfg = cfg
+            # The background work (settings, devices, battery, the status note) runs at
+            # most 50 times a second: the controller repeats its state about 1000 times a
+            # second, and doing it all on every one of those was most of the driver's CPU.
+            if now >= next_tick:
+                next_tick = now + TICK
+                try:
+                    if now >= next_game or not path.exists():  # profile game started/quit/deleted?
+                        next_game = now + 2
+                        was, appid = appid, running_game()
+                        if was and not appid:
+                            charge_nudge(sessions())
+                        if chosen_path(appid) != path:
+                            path = chosen_path(appid)
+                            ACTIVE["path"] = path
+                            stamp = None
+                            if path == tuning.CONFIG_PATH:
+                                log.info("back to the normal settings")
+                                popup("Using the all-games settings")
+                            else:
+                                name = profiles.profiles().get(path.stem, f"game {appid}")
+                                log.info("%s started: using its profile", name)
+                                popup(f"Using your {name} settings")
+                    if now >= next_check:  # settings changed?
+                        next_check = now + 1
+                        was = CAPTURE.active
+                        CAPTURE.check()
+                        if CAPTURE.active and not was:
+                            log.info("recording for a problem report (settings %s, %d controller(s))",
+                                     path.name, len(sessions()))
+                        if config_stamp(path) != stamp:
+                            stamp = config_stamp(path)
+                            cfg = load_config(path)
+                            for sl in slots.values():
+                                tune_mixer(sl.mixer, cfg)
+                            for se in sessions():
+                                se.cfg = cfg
+                                se.check_eco()
+                                se.apply_sleep()
+                                se.apply_lights()
+                                se.apply_audio()
+                                if not cfg.switch_audio:
+                                    se.restore_audio()
+                            apply_levels(cfg, path)
+                            apply_ptt(cfg)
+                            log.info("settings reloaded")
+                    if now >= next_remember:  # the speakers and mic the person uses without the headset
+                        next_remember = now + 15
+                        audio.background(lambda: audio.remember(audio.defaults()))
+                    if now >= next_look:  # a controller switched on or plugged in?
+                        next_look = now + 1
+                        open_nodes = {se.node for se in sessions()}
+                        found = device.controllers()
+                        new = [m.node for m in found if m.decoder and m.node not in open_nodes]
+                        for node in list(appeared):
+                            if node not in new:
+                                del appeared[node]
+                        strangers = [m for m in found if m.decoder is None]
+                        for m in strangers:  # say once per controller; never take it over
+                            key = (m.vendor, m.product, m.how)
+                            if key not in announced:
+                                announced.add(key)
+                                log.warning("%s (%04x:%04x) left as Linux sees it: %s", m.name,
+                                            m.vendor, m.product, m.reason)
+                                status.notify("Buff: new controller",
+                                              f"{m.name}: {m.reason}. It works as Linux sees it. To "
+                                              "use it with Buff, open Buff → Tools → Check the "
+                                              "button layout.")
+                        if not new and not open_nodes and not waiting_said:
+                            log.info("controller off or asleep; waiting")
+                            waiting_said = True
+                        for node in new:
+                            free = [n for n in range(1, MAX_PLAYERS + 1)
+                                    if n not in slots or slots[n].session is None]
+                            if not free:
+                                log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
+                                continue
+                            n = free[0]
+                            if n > 1 and now - appeared.setdefault(node, now) < JOIN_WAIT:
+                                continue  # maybe player 1 switching connection: wait for it to go
+                            try:  # the pad is made only once the controller opens, never in vain
+                                se = Session(node, slots[n].pad if n in slots else None, cfg,
+                                             keys.view(n), mouse, others=bool(open_nodes))
+                            except PermissionError as e:
+                                # Normal for a second after the controller appears, while the
+                                # permission rule is applied; only worth a word if it lasts.
+                                denied += 1
+                                if denied == 5:
+                                    log.warning("still can't open %s (%s): is the permission rule "
+                                                "installed? Run install.sh, or see the README", node, e)
+                                continue
+                            except (OSError, ValueError) as e:
+                                log.warning("couldn't open %s: %s", node, e)
+                                next_look = now + 2
+                                continue
+                            if n not in slots:
+                                m = Mixer()
+                                tune_mixer(m, cfg)
+                                slots[n] = Slot(n, make_pad(n, m, {}, held), m)
+                                se.pad = slots[n].pad
+                            sl = slots[n]
+                            appeared.pop(node, None)
+                            se.player_no = n
+                            sl.session, sl.gone_at = se, None
+                            open_nodes.add(node)
+                            waiting_said = False
+                            denied = 0
+                            log.info("player %d's controller connected: %s%s, %s (%s)%s%s", n,
+                                     se.match.name, f" (firmware {se.firmware})" if se.firmware else "",
+                                     se.kind, node,
+                                     " with a learned layout" if se.match.how == "learned" else "",
+                                     "" if se.hidden else (" - its own gamepad is kept private by Buff's rule"
+                                                           if getattr(se, "private", False)
+                                                           else " - its own gamepad is NOT hidden"))
                             se.check_eco()
                             se.apply_sleep()
                             se.apply_lights()
                             se.apply_audio()
-                            if not cfg.switch_audio:
-                                se.restore_audio()
-                        apply_levels(cfg, path)
-                        apply_ptt(cfg)
-                        log.info("settings reloaded")
-                if now >= next_remember:  # the speakers and mic the person uses without the headset
-                    next_remember = now + 15
-                    audio.background(lambda: audio.remember(audio.defaults()))
-                if now >= next_look:  # a controller switched on or plugged in?
-                    next_look = now + 1
-                    open_nodes = {se.node for se in sessions()}
-                    found = device.controllers()
-                    new = [m.node for m in found if m.decoder and m.node not in open_nodes]
-                    for node in list(appeared):
-                        if node not in new:
-                            del appeared[node]
-                    strangers = [m for m in found if m.decoder is None]
-                    for m in strangers:  # say once per controller; never take it over
-                        key = (m.vendor, m.product, m.how)
-                        if key not in announced:
-                            announced.add(key)
-                            log.warning("%s (%04x:%04x) left as Linux sees it: %s", m.name,
-                                        m.vendor, m.product, m.reason)
-                            status.notify("Buff: new controller",
-                                          f"{m.name}: {m.reason}. It works as Linux sees it. To "
-                                          "use it with Buff, open Buff → Tools → Check the "
-                                          "button layout.")
-                    if not new and not open_nodes and not waiting_said:
-                        log.info("controller off or asleep; waiting")
-                        waiting_said = True
-                    for node in new:
-                        free = [n for n in range(1, MAX_PLAYERS + 1)
-                                if n not in slots or slots[n].session is None]
-                        if not free:
-                            log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
-                            continue
-                        n = free[0]
-                        if n > 1 and now - appeared.setdefault(node, now) < JOIN_WAIT:
-                            continue  # maybe player 1 switching connection: wait for it to go
-                        try:  # the pad is made only once the controller opens, never in vain
-                            se = Session(node, slots[n].pad if n in slots else None, cfg,
-                                         keys.view(n), mouse, others=bool(open_nodes))
-                        except PermissionError as e:
-                            # Normal for a second after the controller appears, while the
-                            # permission rule is applied; only worth a word if it lasts.
-                            denied += 1
-                            if denied == 5:
-                                log.warning("still can't open %s (%s): is the permission rule "
-                                            "installed? Run install.sh, or see the README", node, e)
-                            continue
-                        except (OSError, ValueError) as e:
-                            log.warning("couldn't open %s: %s", node, e)
-                            next_look = now + 2
-                            continue
-                        if n not in slots:
-                            m = Mixer()
-                            tune_mixer(m, cfg)
-                            slots[n] = Slot(n, make_pad(n, m, {}, held), m)
-                            se.pad = slots[n].pad
-                        sl = slots[n]
-                        appeared.pop(node, None)
-                        se.player_no = n
-                        sl.session, sl.gone_at = se, None
-                        open_nodes.add(node)
-                        waiting_said = False
-                        denied = 0
-                        log.info("player %d's controller connected: %s%s, %s (%s)%s%s", n,
-                                 se.match.name, f" (firmware {se.firmware})" if se.firmware else "",
-                                 se.kind, node,
-                                 " with a learned layout" if se.match.how == "learned" else "",
-                                 "" if se.hidden else (" - its own gamepad is kept private by Buff's rule"
-                                                       if getattr(se, "private", False)
-                                                       else " - its own gamepad is NOT hidden"))
-                        se.check_eco()
-                        se.apply_sleep()
-                        se.apply_lights()
-                        se.apply_audio()
-                        if n == 1:
-                            apply_levels(cfg, path, force=True)
-                            ptt_on_connect(cfg)
-                        popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
-                               else "Controller") + f" connected ({se.kind})")
-                        if n in desktop_players() and se.mouse:  # kept across a driver restart
-                            se.desktop = extras.Desktop(se.mouse)
-                            log.info("player %d: desktop mode still on", n)
-                for n in [n for n, sl in slots.items()  # players 2-4 gone for good: unplug pad
-                          if n > 1 and sl.session is None and sl.gone_at is not None
-                          and now - sl.gone_at > GONE_GRACE]:
-                    sl = slots.pop(n)
-                    sdnotify.remove_fd(fd_name(n))
-                    sl.pad.close()
-                    try:
-                        os.remove(effects_path(n))
-                    except OSError:
-                        pass
-                many = len(sessions()) > 1
-                if now >= next_find and status.FIND_PATH.exists():  # the app's "find my controller"
-                    status.FIND_PATH.unlink(missing_ok=True)
+                            if n == 1:
+                                apply_levels(cfg, path, force=True)
+                                ptt_on_connect(cfg)
+                            popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
+                                   else "Controller") + f" connected ({se.kind})")
+                            if n in desktop_players() and se.mouse:  # kept across a driver restart
+                                se.desktop = extras.Desktop(se.mouse)
+                                log.info("player %d: desktop mode still on", n)
+                    for n in [n for n, sl in slots.items()  # players 2-4 gone for good: unplug pad
+                              if n > 1 and sl.session is None and sl.gone_at is not None
+                              and now - sl.gone_at > GONE_GRACE]:
+                        sl = slots.pop(n)
+                        sdnotify.remove_fd(fd_name(n))
+                        sl.pad.close()
+                        try:
+                            os.remove(effects_path(n))
+                        except OSError:
+                            pass
+                    many = len(sessions()) > 1
+                    if now >= next_find and status.FIND_PATH.exists():  # the app's "find my controller"
+                        status.FIND_PATH.unlink(missing_ok=True)
+                        for se in sessions():
+                            se.find(now)
+                        log.info("finding the controller: buzzing and flashing")
+                    if now >= next_find and status.POWER_OFF_PATH.exists():  # the app's Switch off
+                        status.POWER_OFF_PATH.unlink(missing_ok=True)
+                        if not [se for se in sessions() if se.power_off(now)]:
+                            log.info("asked to switch off, but no wireless controller is connected")
+                    if now >= next_find and status.DESKTOP_ASK_PATH.exists():  # menu, app or tray
+                        status.DESKTOP_ASK_PATH.unlink(missing_ok=True)
+                        if sessions():
+                            min(sessions(), key=lambda se: getattr(se, "player_no", 1)).toggle_desktop()
+                    if now >= next_find:
+                        next_find = now + 0.5
+                    resumed = woke_up()
+                    if resumed:
+                        log.info("the computer woke from sleep: checking the controllers")
                     for se in sessions():
-                        se.find(now)
-                    log.info("finding the controller: buzzing and flashing")
-                if now >= next_find and status.POWER_OFF_PATH.exists():  # the app's Switch off
-                    status.POWER_OFF_PATH.unlink(missing_ok=True)
-                    if not [se for se in sessions() if se.power_off(now)]:
-                        log.info("asked to switch off, but no wireless controller is connected")
-                if now >= next_find and status.DESKTOP_ASK_PATH.exists():  # menu, app or tray
-                    status.DESKTOP_ASK_PATH.unlink(missing_ok=True)
-                    if sessions():
-                        min(sessions(), key=lambda se: getattr(se, "player_no", 1)).toggle_desktop()
-                if now >= next_find:
-                    next_find = now + 0.5
-                resumed = woke_up()
-                if resumed:
-                    log.info("the computer woke from sleep: checking the controllers")
-                for se in sessions():
-                    se.many = many
-                    if hasattr(se, "check_mode"):
-                        try:
-                            se.check_mode(now, resumed)
-                        except Exception:  # noqa: BLE001
-                            trouble(f"player {getattr(se, 'player_no', 1)}'s check_mode")
-                    for job in (se.poll_battery, getattr(se, "watch_charge", lambda now: None),
-                                se.check_signal, se.idle_check,
-                                getattr(se, "off_check", lambda now: None)):
-                        try:  # one failing check mustn't stop the others, or the input
-                            job(now)
-                        except Exception:  # noqa: BLE001
-                            trouble(f"player {getattr(se, 'player_no', 1)}'s {job.__name__}")
-                    se.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
-                    if se.wake:  # a Player + G shortcut changed the choice
-                        se.wake = False
-                        next_game = next_note = 0.0
-            except Exception:  # noqa: BLE001 - the input below must still be read
-                trouble("checks")
-            try:
-                if now >= next_note:  # tell the app and tray what changed
-                    next_note = now + 1
-                    players = [{
-                        "player": sl.player,
-                        "name": sl.session.match.name,
-                        "firmware": sl.session.firmware,
-                        "ids": f"{sl.session.match.vendor:04x}:{sl.session.match.product:04x}",
-                        "layout": sl.session.match.how,
-                        "connection": sl.session.kind,
-                        "battery": sl.session.battery,
-                        "charging": sl.session.charge,
-                        "hours_left": (sl.session.drain.hours_left()
-                                       if hasattr(sl.session, "drain") else None),
-                        "power": (sl.session.charge_watch.state()
-                                  if hasattr(sl.session, "charge_watch") else None),
-                        "signal": (sl.session.link_watch.summary()
-                                   if getattr(sl.session, "link_watch", None) else None),
-                        "dropouts": len([t for t in DROPOUTS if now - t <= DROPOUT_WINDOW]),
-                        "sleep": getattr(sl.session, "sleep_now", "unknown"),
-                    } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
-                    first = players[0] if players else {}
-                    lead = sessions()[0] if sessions() else None
-                    note = {
-                        "connected": bool(players),
-                        "connection": first.get("connection"),
-                        "battery": first.get("battery"),
-                        "charging": first.get("charging"),
-                        "controllers": players,
-                        "unrecognised": [{"name": m.name, "ids": f"{m.vendor:04x}:{m.product:04x}",
-                                          "how": m.how, "reason": m.reason} for m in strangers],
-                        "profile": None if path == tuning.CONFIG_PATH else path.stem,
-                        "profile_name": ("All games (default)" if path == tuning.CONFIG_PATH else
-                                         profiles.profiles().get(path.stem, path.stem)),
-                        "choice": status.choice(),
-                        "game": appid,
-                        "version": __version__,
-                        "playing": any(now - se.last_input < 120 for se in sessions()),
-                        "desktop": any(se.desktop for se in sessions()),
-                        "light": light_hex(lead.shown_light) if lead and lead.soft else None,
-                    }
-                    if note != shown:
-                        shown = note
-                        try:
-                            status.write(note)
-                        except OSError as e:
-                            log.debug("couldn't write the status note: %s", e)
-            except Exception:  # noqa: BLE001
-                trouble("status note")
+                        se.many = many
+                        if hasattr(se, "check_mode"):
+                            try:
+                                se.check_mode(now, resumed)
+                            except Exception:  # noqa: BLE001
+                                trouble(f"player {getattr(se, 'player_no', 1)}'s check_mode")
+                        for job in (se.poll_battery, getattr(se, "watch_charge", lambda now: None),
+                                    se.check_signal, se.idle_check,
+                                    getattr(se, "off_check", lambda now: None)):
+                            try:  # one failing check mustn't stop the others, or the input
+                                job(now)
+                            except Exception:  # noqa: BLE001
+                                trouble(f"player {getattr(se, 'player_no', 1)}'s {job.__name__}")
+                        se.active = path.stem if path != tuning.CONFIG_PATH else status.DEFAULT
+                        if se.wake:  # a Player + G shortcut changed the choice
+                            se.wake = False
+                            next_game = next_note = 0.0
+                except Exception:  # noqa: BLE001 - the input below must still be read
+                    trouble("checks")
+                try:
+                    if now >= next_note:  # tell the app and tray what changed
+                        next_note = now + 1
+                        players = [{
+                            "player": sl.player,
+                            "name": sl.session.match.name,
+                            "firmware": sl.session.firmware,
+                            "ids": f"{sl.session.match.vendor:04x}:{sl.session.match.product:04x}",
+                            "layout": sl.session.match.how,
+                            "connection": sl.session.kind,
+                            "battery": sl.session.battery,
+                            "charging": sl.session.charge,
+                            "hours_left": (sl.session.drain.hours_left()
+                                           if hasattr(sl.session, "drain") else None),
+                            "power": (sl.session.charge_watch.state()
+                                      if hasattr(sl.session, "charge_watch") else None),
+                            "signal": (sl.session.link_watch.summary()
+                                       if getattr(sl.session, "link_watch", None) else None),
+                            "dropouts": len([t for t in DROPOUTS if now - t <= DROPOUT_WINDOW]),
+                            "sleep": getattr(sl.session, "sleep_now", "unknown"),
+                        } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
+                        first = players[0] if players else {}
+                        lead = sessions()[0] if sessions() else None
+                        note = {
+                            "connected": bool(players),
+                            "connection": first.get("connection"),
+                            "battery": first.get("battery"),
+                            "charging": first.get("charging"),
+                            "controllers": players,
+                            "unrecognised": [{"name": m.name, "ids": f"{m.vendor:04x}:{m.product:04x}",
+                                              "how": m.how, "reason": m.reason} for m in strangers],
+                            "profile": None if path == tuning.CONFIG_PATH else path.stem,
+                            "profile_name": ("All games (default)" if path == tuning.CONFIG_PATH else
+                                             profiles.profiles().get(path.stem, path.stem)),
+                            "choice": status.choice(),
+                            "game": appid,
+                            "version": __version__,
+                            "playing": any(now - se.last_input < 120 for se in sessions()),
+                            "desktop": any(se.desktop for se in sessions()),
+                            "light": light_hex(lead.shown_light) if lead and lead.soft else None,
+                        }
+                        if note != shown:
+                            shown = note
+                            try:
+                                status.write(note)
+                            except OSError as e:
+                                log.debug("couldn't write the status note: %s", e)
+                except Exception:  # noqa: BLE001
+                    trouble("status note")
             try:  # the controllers' input: always reached, whatever failed above
                 pads = {sl.pad.fd: sl for sl in slots.values()}
                 reading = {sl.session.fd: sl for sl in slots.values() if sl.session}

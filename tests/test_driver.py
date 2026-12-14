@@ -477,7 +477,7 @@ def test_shared_keyboard_holds_every_players_keys():
     assert kbd.down == {E.KEY_R}
 
 
-def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None):
+def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, step=1.1):
     """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}.
     bugs: parts that raise a surprise error every time ("battery", "render", "game")."""
     import types
@@ -549,7 +549,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None):
     during = []
 
     def fake_select(r, w, x, timeout):
-        clock[0] += 1.1
+        clock[0] += step
         steps.append(1)
         if waits is not None:
             waits.append(timeout)
@@ -1496,3 +1496,12 @@ def test_charging_check_stays_out_of_the_way():
     s.commands.code = None  # no answer in time (a weak signal): nothing changes
     s.watch_charge(9.0)
     assert s.commands.reads == 1 and s.charge == 2
+
+
+def test_background_work_runs_50_times_a_second_not_on_every_message(monkeypatch):
+    """The controller repeats its state about 1000 times a second; running the settings,
+    device and battery checks on each of those passes was most of the driver's CPU."""
+    looks = []
+    monkeypatch.setattr(driver, "woke_up", lambda: looks.append(1) or False)  # every pass of it
+    run_players(monkeypatch, {}, look_at=999, stop_at=1000, step=0.001)  # 1000 passes, 1 s
+    assert 40 <= len(looks) <= 55, len(looks)
