@@ -20,7 +20,7 @@ import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
+from buff import audio, battery, caps, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -219,6 +219,15 @@ class Session:
             self._let_go()  # retried every few seconds: never leave files or a thread open
             raise
 
+    def capabilities(self) -> dict:
+        """What this controller can do (see caps): for the app, tray and Quick Menu."""
+        if "caps_cache" not in self.__dict__ or self.caps_cache[0] != (self.commands is None,
+                                                                       self.motors is None):
+            found = caps.of_session(self.decoder, self.commands, self.motors,
+                                    getattr(self, "match", None), getattr(self, "sound_jack", False))
+            self.caps_cache = ((self.commands is None, self.motors is None), found)
+        return self.caps_cache[1]
+
     def _let_go(self) -> None:
         """Close what a half-made session opened."""
         if self.link_watch:
@@ -251,6 +260,10 @@ class Session:
         if cmd_node and self.kind == "wireless":
             self.link_watch = linkwatch.LinkWatch(cmd_node)
             self.link_watch.start()
+        try:  # (looked at once: the app, tray and Quick Menu adapt to it)
+            self.sound_jack = caps.has_sound(hidraw)
+        except OSError:
+            self.sound_jack = False
         self.hidden = device.find_gamepad(hidraw) or (None if others else device.find_gamepad())
         self.private = self.hidden is None and device.private_gamepad()
         if self.hidden:
@@ -1774,6 +1787,7 @@ def main() -> int:
                                        if getattr(sl.session, "link_watch", None) else None),
                             "dropouts": len([t for t in DROPOUTS if now - t <= DROPOUT_WINDOW]),
                             "sleep": getattr(sl.session, "sleep_now", "unknown"),
+                            "can": sl.session.capabilities(),
                         } for sl in sorted(slots.values(), key=lambda sl: sl.player) if sl.session]
                         first = players[0] if players else {}
                         lead = sessions()[0] if sessions() else None

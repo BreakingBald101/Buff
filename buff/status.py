@@ -79,7 +79,7 @@ def read(path: Path = STATUS_PATH) -> dict:
 _NUM, _TEXT, _FLAG = (int, float), (str,), (bool,)
 _PLAYER = {"player": (int,), "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
            "connection": _TEXT, "battery": _NUM, "charging": (int,), "hours_left": _NUM,
-           "power": (list,), "signal": (dict,), "dropouts": (int,), "sleep": _TEXT + _NUM}
+           "power": (list,), "signal": (dict,), "dropouts": (int,), "sleep": _TEXT + _NUM, "can": (dict,)}
 _NOTE = {"connected": _FLAG, "connection": _TEXT, "battery": _NUM, "charging": (int,),
          "controllers": (list,), "unrecognised": (list,), "profile": _TEXT,
          "profile_name": _TEXT, "choice": _TEXT, "game": _TEXT + (int,), "version": _TEXT,
@@ -122,6 +122,10 @@ def tidy(note) -> dict:
         c = _keep(c, _PLAYER)
         c.setdefault("player", len(players) + 1)
         c = _good_power(c)
+        can = c.get("can")
+        if can is not None and not (isinstance(can.get("buttons"), list)
+                                    and isinstance(can.get("features"), list)):
+            del c["can"]
         if isinstance(c.get("signal"), dict):
             sig = _keep(c["signal"], _SIGNAL)  # all of it or none of it ('ms' may be None)
             whole = all(sig.get(k) is not None for k in ("bars", "words", "missed", "of"))

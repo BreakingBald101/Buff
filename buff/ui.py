@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import __version__, device, profiles, status, tuning, updates
+from buff import __version__, caps, device, profiles, status, tuning, updates
 from buff import control, presets, rumble
 from buff.view import ControllerView
 from buff import theme
@@ -599,6 +599,7 @@ def backup_box() -> QGroupBox:
 
 def find_box() -> QGroupBox:
     box = QGroupBox("Find my controller")
+    box.setProperty("needs_grey", "rumble")
     row = QHBoxLayout(box)
     text = QLabel("Lost in the couch? It buzzes hard and flashes its light for 10 seconds. "
                   "It has to be switched on.")
@@ -621,6 +622,7 @@ def quick_menu_box() -> QGroupBox:
     box = QGroupBox("Quick Menu Overlay")
     f = QFormLayout(box)
     combo = QComboBox()
+    combo.setObjectName("button_pick")
     for b in tuning.MENU_BUTTONS:
         combo.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
     current = tuning.load(tuning.CONFIG_PATH).menu_button
@@ -650,6 +652,8 @@ def quick_menu_box() -> QGroupBox:
 
     def switch(attr: str, label: str, hint: str) -> None:
         check = QCheckBox(label)
+        if attr == "menu_light":
+            check.setProperty("needs", "lights")  # hidden for a controller without lights
         check.setToolTip(tip_text(hint))
         check.setChecked(getattr(tuning.load(tuning.CONFIG_PATH), attr))
 
@@ -938,6 +942,7 @@ def history_box() -> QGroupBox:
     text.setWordWrap(True)
     f.addRow(text)
     history = QComboBox()
+    history.setObjectName("button_pick")
     for b in tuning.MENU_BUTTONS:
         history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
     history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
@@ -1721,6 +1726,37 @@ def reset_fields(c: tuning.Config, page: str) -> None:
             setattr(c, name, copy.deepcopy(getattr(base, name)))
 
 
+SHORTCUTS_TEXT = (
+    "Hold the <b>Player</b> button and press: <b>G1</b> follow the running game's "
+    "profile · <b>G2 / G3</b> previous / next profile · <b>G4</b> desktop mode on/off. "
+    "A short buzz confirms.<br>")
+NO_SHORTCUTS_TEXT = (
+    "This controller has no Player button and G keys, so it has no shortcuts: switch "
+    "desktop mode with the button below, the Quick Menu Overlay or the tray icon's menu.<br>")
+DESKTOP_TEXT = (
+    "In <b>desktop mode</b> the left stick moves the mouse, the right stick scrolls, A or RT "
+    "clicks, B right-clicks, X middle-clicks, the d-pad is the arrow keys, Menu is Enter "
+    "and View is Escape. Games get no input while it's on.")
+NO_PICK_TEXT = "This controller has no spare button to open it with."
+
+
+def fit_button_pick(combo: QComboBox, found: dict | None) -> bool:
+    """Offer only buttons the controller has (the one already chosen stays). True if any
+    button is left to pick."""
+    view = combo.view()
+    left = False
+    for i in range(combo.count()):
+        b = combo.itemData(i)
+        there = b == "none" or caps.has(found, b)
+        left |= there and b != "none"
+        if hasattr(view, "setRowHidden"):
+            view.setRowHidden(i, not there and i != combo.currentIndex())
+    none_at = combo.findData("none")
+    if none_at >= 0:
+        combo.setItemText(none_at, "No button" if left else "No button: " + NO_PICK_TEXT[0].lower() + NO_PICK_TEXT[1:].rstrip("."))
+    return left
+
+
 class SettingsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -1842,6 +1878,7 @@ class SettingsPage(QWidget):
         grid = QGridLayout()
         col.addLayout(grid)
         self.hold_combos: dict[str, QComboBox] = {}
+        self.extra_rows: dict[str, tuple[QWidget, ...]] = {}  # hidden if the controller lacks it
         for c_, head in enumerate(("", "When pressed", "When held", "", "When pressed", "When held")):
             if head:
                 grid.addWidget(theme.muted(QLabel(head)), 0, c_)
@@ -1852,15 +1889,25 @@ class SettingsPage(QWidget):
             self.combos[name] = combo
             self.hold_combos[name] = hold
             row, base = 1 + i // 2, (i % 2) * 3
-            grid.addWidget(QLabel(EXTRA_NAMES[name]), row, base)
+            label = QLabel(EXTRA_NAMES[name])
+            grid.addWidget(label, row, base)
             grid.addWidget(combo, row, base + 1)
             grid.addWidget(hold, row, base + 2)
+            self.extra_rows[name] = (label, combo, hold)
         own = theme.muted(QLabel(
             "Giving G2, G3 or G4 another job stops their own one (headset volume and mute). "
             "To do that Buff has to run the controller's light, so its own lighting is "
             "copied: a fading rainbow, unless you pick another on the Lights page."))
         own.setWordWrap(True)
         col.addWidget(own)
+        self.own_jobs_note = own
+        self.extras_box = buttons
+        self.no_extras = theme.muted(QLabel(
+            "This controller has no extra buttons Buff knows about. If it has some, "
+            "Tools → Check the button layout teaches Buff where they are."))
+        self.no_extras.setWordWrap(True)
+        self.no_extras.setVisible(False)
+        col.insertWidget(0, self.no_extras)
         main_box = self.main_buttons_box()
         shift_box = self.shift_box()
         sniper_box = self.sniper_box()
@@ -1924,6 +1971,15 @@ class SettingsPage(QWidget):
         timer.timeout.connect(self.show_playing)
         timer.start(3000)
 
+        self.rumble_box = rum
+        self.audio_boxes = [AudioLive(), self.audio_box(), headset_volume_box(),
+                            self.eq_box(), self.effects_box()]
+        self.light_group, self.sleep_group = self.lights_box(), self.sleep_box()
+        # what each needs from the controller: greyed out, with the reason, when it can't
+        self.needs = [(rum, "rumble"), (self.light_group, "lights"), (self.sleep_group, "sleep"),
+                      *((b, "headset") for b in self.audio_boxes)]
+        self.reasons: dict[int, QLabel] = {}
+        self.caps: dict | None = None
         groups = [
             ("Buttons and sticks", [
                 ("Sticks and triggers", [sticks, trig]),
@@ -1933,13 +1989,13 @@ class SettingsPage(QWidget):
                 ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ]),
             ("Sound", [
-                ("Headset and mic", [AudioLive(), self.audio_box(), headset_volume_box()]),
-                ("Equalizer and effects", [self.eq_box(), self.effects_box()]),
+                ("Headset and mic", self.audio_boxes[:3]),
+                ("Equalizer and effects", self.audio_boxes[3:]),
             ]),
             ("Controller", [
                 ("Rumble", [rum]),
-                ("Lights", [self.lights_box()]),
-                ("Sleep", [self.sleep_box()]),
+                ("Lights", [self.light_group]),
+                ("Sleep", [self.sleep_group]),
             ]),
             ("Other ways to play", [
                 ("Keyboard and mouse games", [self.kbm_box()]),
@@ -1972,6 +2028,7 @@ class SettingsPage(QWidget):
                 self.nav_page[self.nav.count() - 1] = len(sections)
                 self.nav_group[self.nav.count() - 1] = head_row
                 sections.append((title, boxes))
+        self.page_boxes = [boxes for _t, boxes in sections]
         for title, boxes in sections:
             inner = QWidget()
             lay = QVBoxLayout(inner)
@@ -2048,6 +2105,61 @@ class SettingsPage(QWidget):
         dirty_timer.timeout.connect(self.check_dirty)
         dirty_timer.start(400)
         self.check_dirty()
+
+    # ---- following the connected controller -------------------------------------------------
+    def adapt(self, found: dict | None) -> None:
+        """Offer only what the controller can do: hide buttons it doesn't have, grey out
+        sections it can't take, with the reason. None: not known, so offer everything."""
+        if found == self.caps and self.reasons:
+            return
+        self.caps = found
+        for name, row in self.extra_rows.items():
+            for w in row:
+                w.setVisible(caps.has(found, name))
+        any_extras = any(caps.has(found, b) for b in tuning.EXTRA_BUTTONS)
+        rows = {w for row in self.extra_rows.values() for w in row}
+        for w in self.extras_box.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if w not in rows and w is not self.no_extras:
+                w.setVisible(any_extras)
+        self.no_extras.setVisible(not any_extras)
+        self.own_jobs_note.setVisible(any_extras and caps.can(found, "own_jobs"))
+        self.keep_eco_off.setVisible(caps.can(found, "eco"))
+        g_keys = caps.has(found, "PROFILE") and all(caps.has(found, g) for g in ("G1", "G2", "G3", "G4"))
+        self.desktop_note.setText((SHORTCUTS_TEXT if g_keys else NO_SHORTCUTS_TEXT) + DESKTOP_TEXT)
+        for combo in self.findChildren(QComboBox, "button_pick"):
+            left = fit_button_pick(combo, found)
+            combo.setToolTip("" if left else NO_PICK_TEXT)
+            combo.setEnabled(left or combo.currentData() != "none")
+        said = set()  # pages that already give the reason
+        for box, feature in self.needs:
+            why = caps.why_not(found, feature)
+            box.setEnabled(not why)
+            page_no = next((k for k, boxes in enumerate(self.page_boxes) if box in boxes), None)
+            show = bool(why) and page_no not in said
+            if show:
+                said.add(page_no)
+            note = self.reasons.get(id(box))
+            if note is None and why:
+                parent = box.parentWidget()
+                lay = parent.layout() if parent else None
+                if lay is None:
+                    continue
+                note = QLabel()
+                note.setObjectName("caps_reason")
+                note.setWordWrap(True)
+                lay.insertWidget(lay.indexOf(box), note)
+                self.reasons[id(box)] = note
+            if note is not None:
+                note.setText(f"{why} The settings below are kept for controllers that can.")
+                note.setVisible(show)
+        # sidebar: a page with nothing this controller can use is shown dimmed
+        for row, k in self.nav_page.items():
+            boxes = self.page_boxes[k]
+            off = bool(boxes) and all(not b.isEnabled() for b in boxes)
+            item = self.nav.item(row)
+            item.setForeground(self.palette().color(QPalette.ColorRole.PlaceholderText) if off
+                               else self.palette().color(QPalette.ColorRole.Text))
+            item.setToolTip(caps.why_not(found, *{f for b, f in self.needs if b in boxes}) if off else "")
 
     # ---- unsaved changes ------------------------------------------------------------------
     @staticmethod
@@ -2528,14 +2640,9 @@ class SettingsPage(QWidget):
     def desktop_box(self) -> QGroupBox:
         box = QGroupBox("Shortcuts and desktop mode")
         f = QFormLayout(box)
-        note = QLabel(
-            "Hold the <b>Player</b> button and press: <b>G1</b> follow the running game's "
-            "profile · <b>G2 / G3</b> previous / next profile · <b>G4</b> desktop mode on/off. "
-            "A short buzz confirms.<br>In <b>desktop mode</b> the left stick moves the mouse, "
-            "the right stick scrolls, A or RT clicks, B right-clicks, X middle-clicks, the "
-            "d-pad is the arrow keys, Menu is Enter and View is Escape. Games get no input "
-            "while it's on.")
+        note = QLabel(SHORTCUTS_TEXT + DESKTOP_TEXT)
         note.setWordWrap(True)
+        self.desktop_note = note
         f.addRow(note)
         self.desktop_switch = QPushButton("Turn desktop mode on")
         self.desktop_switch.setToolTip(tip_text(
@@ -3554,6 +3661,7 @@ class AdvancedPage(QWidget):
 
     def rumble_box(self) -> QGroupBox:
         box = QGroupBox("Rumble")
+        box.setProperty("needs_grey", "rumble")
         col = QVBoxLayout(box)
         intro = QLabel("A half-second test buzz. The heavy motor is the deep rumble, the light "
                        "one the fine buzz. Nothing buzzes while the controller's eco mode is "
@@ -3825,6 +3933,24 @@ class MainWindow(QMainWindow):
                 "get it and run install.sh again. Your settings are kept.")
             self.update_label.setVisible(True)
 
+    def adapt(self, found: dict | None) -> None:
+        """Follow the connected controller everywhere (see SettingsPage.adapt)."""
+        if getattr(self, "adapted", "unset") == found:
+            return
+        self.adapted = found
+        self.settings.adapt(found)
+        for w in self.findChildren(QWidget):
+            need = w.property("needs")
+            if need:
+                w.setVisible(caps.can(found, need))
+            need = w.property("needs_grey")
+            if need and isinstance(w, QGroupBox):
+                title = w.property("own_title") or w.title()
+                w.setProperty("own_title", title)
+                why = caps.why_not(found, need)
+                w.setEnabled(not why)
+                w.setTitle(f"{title}: {why[0].lower()}{why[1:].rstrip('.')}" if why else title)
+
     def show_driver(self) -> None:
         if not driver_installed():
             self.driver_label.setText(f"{theme.dot(T.warn)} Driver not installed "
@@ -3837,6 +3963,7 @@ class MainWindow(QMainWindow):
         self.show_power(status.read() if on else {})
         note = status.read() if on else {}
         self.show_connection(note)
+        self.adapt(caps.current(note))
         self.off_button.setVisible(bool(note.get("connected")) and any(
             c.get("connection") == "wireless" for c in note.get("controllers") or []))
         self.driver_label.setText(

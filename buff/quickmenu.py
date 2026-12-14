@@ -19,7 +19,7 @@ import json
 import socket
 from pathlib import Path
 
-from buff import audio, eq, micfilter, presets, profiles, programs, status, tuning
+from buff import audio, caps, eq, micfilter, presets, profiles, programs, status, tuning
 
 SOCKET = status.RUNTIME / "buff-menu.sock"
 IDLE_CLOSE = 30.0  # seconds without a press before the menu closes by itself
@@ -211,6 +211,22 @@ def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
     return (("back",) if "back" in default else ()) + tuple(shown)
 
 
+# What a row needs from the controller (see caps); rows not listed work with any.
+ROW_NEEDS = {**{r: "headset" for r in ("volume", "mic", "changer", "mic_level", "noise", "pitch",
+                                       "eq", "surround", "night", "voice")},
+             **{r: "rumble" for r in ("rumble_preset", "rumble", "heavy", "light_motor")},
+             "light": "lights"}
+PADDLES = ("PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2")
+
+
+def usable(row: str, found: dict | None) -> bool:
+    if row.startswith("btn:"):
+        return caps.has(found, row[4:])
+    if row == "paddle_preset":
+        return any(caps.has(found, p) for p in PADDLES)
+    return caps.can(found, ROW_NEEDS.get(row, ""))
+
+
 def row_label(row: str) -> str:
     """A row's name for the app's layout editor."""
     if row.startswith("btn:"):
@@ -243,7 +259,15 @@ class Menu:
         return self.rows(self.page)
 
     def rows(self, page: str) -> tuple[str, ...]:
-        return page_rows(page, self.look.menu_order, self.look.menu_hidden)
+        """The page's rows, without those the connected controller can't use (and links
+        to pages left with nothing on them)."""
+        found = caps.combined(self.note)
+        rows = page_rows(page, self.look.menu_order, self.look.menu_hidden)
+        out = tuple(r for r in rows if usable(r, found))
+        if page != "main":
+            return out
+        return tuple(r for r in out if not r.startswith("go:")
+                     or any(x != "back" for x in self.rows(r[3:])))
 
     def go(self, page: str) -> None:
         came_from = self.page
@@ -424,6 +448,7 @@ class Menu:
     def press(self, button: str) -> None:
         """up / down / left / right / a / b (closing from the first page is the driver's)."""
         self.message = ""
+        self.row = min(self.row, len(self.ROWS) - 1)  # (rows can go when a controller does)
         row = self.ROWS[self.row]
         if not (button == "a" and row == "restart"):
             self.confirm_restart = False

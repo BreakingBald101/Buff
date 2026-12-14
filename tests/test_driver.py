@@ -518,6 +518,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
             made[node] = self
 
         def check_eco(self): pass
+        def capabilities(self): return {"buttons": ["A"], "features": []}
         def apply_sleep(self): pass
         def apply_audio(self): pass
         def find_tick(self, now): pass

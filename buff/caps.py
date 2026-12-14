@@ -1,0 +1,122 @@
+"""What a controller can do, so the app, tray and Quick Menu only offer what works with it.
+
+The driver works it out when a controller connects (`of_session`) and puts it in the
+status note; the others read it back (`combined`). With no controller connected the app
+uses the last one it saw, and with none ever seen it offers everything."""
+
+from __future__ import annotations
+
+import glob
+import os
+from pathlib import Path
+
+# Things a controller may or may not let Buff do, and why not, in the app's words.
+FEATURES = {
+    "lights": "Buff can't set this controller's lights.",
+    "sleep": "Buff can't change when this controller switches itself off.",
+    "eco": "This controller has no eco mode Buff can change.",
+    "battery": "This controller doesn't tell Buff its battery level.",
+    "rumble": "Buff can't make this controller rumble.",
+    "headset": "This controller has no headset jack of its own.",
+    "own_jobs": "",  # G2–G4 work the headset by themselves (the Envision Pro V2)
+}
+D_PAD = ["DUP", "DDOWN", "DLEFT", "DRIGHT"]
+LAST = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "buff" / "last-controller.json"
+
+
+def has_sound(hidraw: str, root: str = "/sys/class") -> bool:
+    """Whether the controller (or its receiver) is also a sound card: its headset jack."""
+    from buff import device
+    parent = device._usb_parent(hidraw)
+    if not parent or parent == "/":
+        return False
+    for card in glob.glob(f"{root}/sound/card*"):
+        if os.path.dirname(os.path.realpath(f"{card}/device")) == parent:
+            return True
+    return False
+
+
+def buttons_of(decoder) -> list[str]:
+    """Every button Buff's names give this controller (main and extra)."""
+    names = {name for _f, name in decoder.buttons}
+    names |= {name for _f, name in decoder.hat_buttons}
+    names |= {name for _bit, name in decoder.extras}
+    if decoder.hat is not None:
+        names |= set(D_PAD)
+    return sorted(names)
+
+
+def of_session(decoder, commands=None, motors=None, match=None, sound: bool = False) -> dict:
+    """What one connected controller can do, from what its session opened."""
+    features = set()
+    if commands is not None:  # the settings channel (Corsair's): lights, sleep, eco, battery
+        features |= {"lights", "sleep", "eco", "battery"}
+    if motors is not None:
+        features.add("rumble")
+    if sound:
+        features.add("headset")
+    if match is not None and (match.vendor, match.product) in OWN_JOBS_MODELS:
+        features.add("own_jobs")
+    return {"buttons": buttons_of(decoder), "features": sorted(features)}
+
+
+OWN_JOBS_MODELS = {(0x1B1C, 0x3A08), (0x1B1C, 0x3A05)}
+
+
+def combined(note: dict) -> dict | None:
+    """Everything any connected controller can do; None if no controller says (none
+    connected, or a driver from before this was added)."""
+    known = [c["can"] for c in note.get("controllers") or []
+             if isinstance(c, dict) and isinstance(c.get("can"), dict)]
+    if not known:
+        return None
+    return {"buttons": sorted({b for k in known for b in k.get("buttons") or []}),
+            "features": sorted({f for k in known for f in k.get("features") or []})}
+
+
+def remember(caps: dict, path: Path = LAST) -> None:
+    import json
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(caps))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def last(path: Path = LAST) -> dict | None:
+    """The controller seen last, so the app looks right while it's switched off."""
+    from buff.files import read_json
+    saved = read_json(path)
+    if isinstance(saved.get("buttons"), list) and isinstance(saved.get("features"), list):
+        return saved
+    return None
+
+
+def current(note: dict) -> dict | None:
+    """What to adapt the app to: the connected controllers, else the last one seen,
+    else None (offer everything)."""
+    now = combined(note)
+    if now is not None:
+        if now != last():
+            remember(now)
+        return now
+    return last()
+
+
+def can(caps: dict | None, feature: str) -> bool:
+    """Whether the controller can do this ('' or None: needs nothing, so yes)."""
+    return not feature or caps is None or feature in caps.get("features", [])
+
+
+def has(caps: dict | None, button: str) -> bool:
+    return caps is None or button in caps.get("buttons", [])
+
+
+def why_not(caps: dict | None, *features: str) -> str:
+    """'' if every feature is there; otherwise the reason for the first that isn't."""
+    for f in features:
+        if not can(caps, f):
+            return FEATURES.get(f) or "This controller can't do this."
+    return ""
