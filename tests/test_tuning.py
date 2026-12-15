@@ -39,21 +39,36 @@ def test_battery_saving_lights():
 
 def test_separate_left_right_and_up_down_speed():
     c = tuning.Config(x_speed=0.5, y_speed=2.0)
-    assert tuning.stick(20000, 10000, c) == (10000, 20000)
-    assert tuning.stick(32767, 32767, c) == (16384, 32767)  # above 100% tops out at full
+    x, y = tuning.stick(20000, 10000, c)
+    assert x < 20000 * 0.75 and y == 20000  # slower part way; above 100%: sooner
+    assert tuning.stick(32767, 32767, c) == (32767, 32767)  # full push: full, either way
     assert tuning.stick(0, 0, c) == (0, 0)
     # with a dead zone and curve, speed is applied after the shaping
     shaped = tuning.stick(30000, 0, tuning.Config(deadzone=0.1))
     slowed = tuning.stick(30000, 0, tuning.Config(deadzone=0.1, x_speed=0.5))
-    assert abs(slowed[0] - shaped[0] / 2) <= 1
+    assert slowed[0] < shaped[0]
+
+
+def test_a_slower_stick_still_reaches_full_tilt():
+    """Speed 0.85 capped the stick at 85%: Red Dead Redemption 2's weapon wheel, which
+    selects near the edge, ignored the right stick. Below 1 now slows the middle only."""
+    c = tuning.Config(x_speed=0.85, y_speed=0.85)
+    assert tuning.stick(32767, 0, c) == (32767, 0)
+    assert tuning.stick(-32768, 0, c)[0] <= -32767
+    outs = [tuning.speed(v / 100, 0.5) for v in range(0, 101)]
+    assert all(b > a for a, b in zip(outs, outs[1:]))  # always further for a further push
+    assert abs(tuning.speed(0.1, 0.5) - 0.05) < 0.01  # half as fast near the centre
+    assert tuning.speed(-0.5, 0.5) == -tuning.speed(0.5, 0.5)
 
 
 def test_right_stick_speed_only_when_separate():
     c = tuning.Config(right_same=False, r_x_speed=1.0, r_y_speed=0.5, x_speed=0.25)
-    assert tuning.stick(0, 20000, c, right=True) == (0, 10000)
-    assert tuning.stick(20000, 0, c) == (5000, 0)
+    slow_r = tuning.stick(0, 20000, c, right=True)[1]
+    assert slow_r < 20000 and tuning.stick(20000, 0, c, right=True) == (20000, 0)
+    slow_l = tuning.stick(20000, 0, c)[0]
+    assert slow_l < slow_r  # the left stick's own, slower speed
     c.right_same = True
-    assert tuning.stick(20000, 0, c, right=True) == (5000, 0)
+    assert tuning.stick(20000, 0, c, right=True) == (slow_l, 0)
 
 
 def test_speeds_save_and_load(tmp_path):

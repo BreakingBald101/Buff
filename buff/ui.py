@@ -1931,9 +1931,10 @@ class StarterDialog(QDialog):
         self.choice = item.data(Qt.ItemDataRole.UserRole) if item else None
         super().accept()
 
-SPEED_TIP = ("How fast the stick moves {} in games. Below 100% caps the top speed in that "
-             "direction; above 100% reaches full speed with a smaller push. Handy for slower "
-             "up/down aiming than left/right turning.")
+SPEED_TIP = ("How fast the stick moves {} in games. Below 100% is slower and finer near the "
+             "centre, while a full push still reaches full speed (so wheel menus still work); "
+             "above 100% reaches full speed with a smaller push. Handy for slower up/down "
+             "aiming than left/right turning.")
 
 
 PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and reset

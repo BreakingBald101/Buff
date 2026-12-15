@@ -137,7 +137,7 @@ DEFAULT_TEXT = """\
 deadzone = 0.0       # 0-0.5: ignore this much movement around the centre
 outer = 1.0          # 0.5-1: reach full tilt at this much of the way out
 curve = 1.0          # 1 = straight; above 1 = finer control near the centre
-x_speed = 1.0        # 0.25-2: left/right sensitivity. Below 1 caps the speed; above 1 reaches full speed sooner
+x_speed = 1.0        # 0.25-2: left/right sensitivity. Below 1 is slower near the centre (a full push is still full); above 1 reaches full speed sooner
 y_speed = 1.0        # 0.25-2: up/down sensitivity, the same way
 anti_deadzone = 0.0  # 0-0.4: push past the game's own dead zone so the slightest movement counts
 swap = false         # true = the sticks swap places (left stick moves, right stick aims)
@@ -652,7 +652,7 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     if dz == 0 and outer == 1 and curve == 1:
         if xs == 1 and ys == 1:
             return x, y  # untouched: keeps the stick's own square corners
-        return _clamp16(x * xs), _clamp16(y * ys)
+        return _clamp16(speed(x / 32767, xs) * 32767), _clamp16(speed(y / 32767, ys) * 32767)
     fx, fy = x / 32767, y / 32767
     mag = math.hypot(fx, fy)
     if mag == 0:
@@ -663,7 +663,17 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     scaled = min(1.0, scaled) ** curve
     scaled = anti + (1 - anti) * scaled
     k = scaled / mag
-    return _clamp16(fx * k * xs * 32767), _clamp16(fy * k * ys * 32767)
+    return _clamp16(speed(fx * k, xs) * 32767), _clamp16(speed(fy * k, ys) * 32767)
+
+
+def speed(v: float, s: float) -> float:
+    """One direction's speed on a -1..1 value. Above 1: full tilt with a smaller push.
+    Below 1: slower near the centre, but a full push still reaches full tilt (a cap
+    left wheel menus that select at the edge, like Red Dead Redemption 2's, unusable)."""
+    if s >= 1:
+        return max(-1.0, min(1.0, v * s))
+    v = max(-1.0, min(1.0, v))
+    return v * (s + (1 - s) * v * v)
 
 
 def _clamp16(v: float) -> int:
