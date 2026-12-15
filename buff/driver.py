@@ -1145,7 +1145,9 @@ class Session:
             if mask is None:
                 continue
             keys = control.soft_keys(mask)
-            unknown = mask & ~sum(1 << b for b in control.SOFT_KEYS)
+            # (bits 0-17 are the ordinary buttons, which the gamepad message has too: seen
+            # in a recording of play, A as bit 5, the d-pad, the stick clicks)
+            unknown = mask & ~sum(1 << b for b in control.SOFT_KEYS) & ~((1 << 18) - 1)
             if unknown and unknown != getattr(self, "soft_unknown", 0):
                 log.info("software mode: unknown key bits %#010x", unknown)
             self.soft_unknown = unknown

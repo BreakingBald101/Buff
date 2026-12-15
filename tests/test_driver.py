@@ -1603,3 +1603,20 @@ def test_a_scuf_switched_off_by_buff_is_taken_at_once(monkeypatch):
     finally:
         driver.SLEEP_RESTORE.unlink(missing_ok=True)
     assert {1, 2} in seen  # taken at once, to put its timer back
+
+
+def test_ordinary_buttons_in_software_mode_messages_are_not_unknown(caplog):
+    """In software mode the key message carries the ordinary buttons too (bits 0-17):
+    20 minutes of play logged 1,676 "unknown key bits" lines, nearly all the A button."""
+    import logging
+    s = _session_with(tuning.Config())
+    msgs = [bytes([3, 0, 2]) + (1 << 5).to_bytes(4, "little"),             # A
+            bytes([3, 0, 2]) + ((1 << 5) | (1 << 26)).to_bytes(4, "little"),  # A and G1
+            bytes([3, 0, 2]) + (1 << 31).to_bytes(4, "little")]            # something new
+    s.commands = types.SimpleNamespace(read_events=lambda: msgs)
+    s.last = None
+    with caplog.at_level(logging.INFO, logger="buff"):
+        s.read_keys()
+    said = [r.getMessage() for r in caplog.records if "unknown key bits" in r.getMessage()]
+    assert said == ["software mode: unknown key bits 0x80000000"]
+    assert s.soft_pressed == set()  # (the last message: G1 let go)
