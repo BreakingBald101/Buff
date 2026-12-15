@@ -13,6 +13,11 @@ for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOM
     os.environ[var] = os.path.join(_root, var.lower())
     os.makedirs(os.environ[var], mode=0o700, exist_ok=True)
 assert "buff.tuning" not in sys.modules  # set before Buff decides where its files are
+# Nor can any test reach the desktop's sound system or its services (pactl, pw-cli,
+# systemctl --user): a test that forgot to replace one would change the real sound.
+for var in ("PULSE_SERVER", "PIPEWIRE_REMOTE"):
+    os.environ[var] = os.path.join(_root, "no-sound-here")
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + os.path.join(_root, "no-bus-here")
 
 # The sound commands are hidden from every test, as on CI (which doesn't install them):
 # a test that passes here only because this computer has pactl would fail there.

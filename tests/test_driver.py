@@ -590,6 +590,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
     monkeypatch.setattr(driver.status, "clear", lambda: None)
     monkeypatch.setattr(driver.status, "choice", lambda path=None: driver.status.AUTO)
     monkeypatch.setattr(driver.sdnotify, "notify", lambda msg: False)
+    monkeypatch.setattr(driver, "follow_sound", lambda cfg=None: None)  # (no real sound)
     monkeypatch.setattr(driver, "select", types.SimpleNamespace(select=fake_select))
     try:
         assert driver.main() == 0
@@ -1354,7 +1355,8 @@ def test_nothing_stays_held_when_the_clean_up_goes_wrong(monkeypatch):
     s.close(wait=False)
     assert done[:3] == ["pad", "mouse", "keys"]  # before anything that could fail
     assert "commands" in done
-    assert closed == [12345]  # and the controller itself was let go of
+    assert closed.count(12345) == 1  # and the controller itself was let go of
+    # (only this one counted: a sound job left by another test may close its own pipes)
 
 
 def test_a_failing_clean_up_still_forgets_the_controller(monkeypatch):

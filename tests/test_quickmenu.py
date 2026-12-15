@@ -40,7 +40,7 @@ def _open(m, page):
 def test_menu_rows_change_settings(monkeypatch):
     cfg = tuning.Config()
     m = _menu(monkeypatch, cfg)
-    assert m.value("volume") == "no headset"
+    assert m.value("volume") == "no sound output"
     _open(m, "sound")
     assert m.page_file.read_text() == "sound"
     m.row = m.ROWS.index("eq")

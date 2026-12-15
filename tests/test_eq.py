@@ -133,3 +133,18 @@ def test_buffs_sound_follows_the_output_in_use(monkeypatch):
     snd.calls.clear()
     driver.follow_sound(tuning.Config(eq=False))
     assert snd.calls == []
+
+
+def test_volume_is_of_the_output_in_use(monkeypatch):
+    """The volume buttons changed the controller's headset jack even with the sound on
+    Bluetooth headphones (seen while playing): now whatever is being listened on."""
+    from buff import audio, eq
+    state = {"default": "insignia"}
+    monkeypatch.setattr(audio, "defaults", lambda: (state["default"], "mic"))
+    monkeypatch.setattr(audio, "sink", lambda: "scuf_headset")
+    monkeypatch.setattr(eq, "target", lambda: "speakers")
+    assert audio.output_in_use() == "insignia"
+    state["default"] = "buff_eq"  # through Buff's sound chain: where it sends it
+    assert audio.output_in_use() == "speakers"
+    monkeypatch.setattr(eq, "target", lambda: None)
+    assert audio.output_in_use() == "scuf_headset"

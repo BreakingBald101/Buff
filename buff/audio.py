@@ -313,9 +313,20 @@ def toggle_mic() -> bool | None:
     return muted("source", mic)
 
 
+def output_in_use() -> str | None:
+    """What the person is listening on: the default output, or, while Buff's sound chain
+    is it, wherever that sends the sound (the controller's headset, if nothing says)."""
+    default = defaults()[0]
+    if default and default.startswith("buff_"):
+        from buff import eq
+        return eq.target() or sink()
+    return default or sink()
+
+
 def nudge_volume(step: int) -> int | None:
-    """Headset volume up or down by `step` percent (and unmute it). Returns the new %."""
-    out = sink()
+    """The volume of what's being listened on, up or down by `step` percent (and unmute
+    it). Returns the new %."""
+    out = output_in_use()
     now = volume("sink", out)
     if now is None:
         return None

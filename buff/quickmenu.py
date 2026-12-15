@@ -167,7 +167,7 @@ SLIDERS = {
     "light_motor": ("rumble_light", 0.1, 0.0, 2.0, True),
     "sniper": ("sniper_speed", 0.05, 0.1, 0.9, True), "light": ("light_brightness", 0.1, 0.0, 1.0, True),
 }
-NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
+NAMES = {"profile": "Settings", "volume": "Volume", "mic": "Mic",
          "starter": "Starter setup", "go:sound": "Sound", "go:sticks": "Sticks and triggers",
          "go:controller": "Buttons, rumble and light",
          "make_profile": "Profile for this game", "back": "Back",
@@ -215,8 +215,8 @@ def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
 
 
 # What a row needs from the controller (see caps); rows not listed work with any.
-ROW_NEEDS = {**{r: "headset" for r in ("volume", "mic", "changer", "mic_level", "noise", "pitch",
-                                       "voice")},  # (eq, surround, night: on any output)
+ROW_NEEDS = {**{r: "headset" for r in ("mic", "changer", "mic_level", "noise", "pitch",
+                                       "voice")},  # (volume, eq, surround, night: any output)
              **{r: "rumble" for r in ("rumble_preset", "rumble", "heavy", "light_motor")},
              "light": "lights"}
 PADDLES = ("PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2")
@@ -294,7 +294,7 @@ class Menu:
         self.go("main")
 
     def read_sound(self) -> None:
-        out, mic = audio.sink(), audio.source()
+        out, mic = audio.output_in_use(), audio.source()
         self.sound = {"out": out, "mic": mic,
                       "volume": audio.volume("sink", out), "muted": audio.muted("sink", out),
                       "mic_level": audio.volume("source", mic),
@@ -386,7 +386,7 @@ class Menu:
             return "On" if self.note.get("desktop") else "Off"
         if row == "volume":
             if s.get("volume") is None:
-                return "no headset"
+                return "no sound output"
             return f"{s['volume']}%" + (" (muted)" if s.get("muted") else "")
         if row == "mic":
             return "no mic" if s.get("mic_muted") is None else ("Muted" if s["mic_muted"] else "On")
