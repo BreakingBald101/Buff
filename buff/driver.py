@@ -1955,6 +1955,13 @@ def main() -> int:
 
     def drop(sl: Slot, now: float) -> None:
         log.info("player %d's controller disconnected", sl.player)
+        try:  # for finding it: where it was last, and whether it was going flat
+            gone = sl.session
+            status.note_last_seen(f"{gone.match.vendor:04x}:{gone.match.product:04x}", {
+                "name": gone.match.name, "battery": gone.battery,
+                "connection": gone.kind})
+        except Exception:  # never in the way of letting it go
+            log.debug("couldn't note when it was last seen", exc_info=True)
         if sl.session.kind == "wireless" and now - sl.session.last_input < 5:
             dropout(now)  # it was in use a moment ago: the link dropped, it wasn't switched off
         se, sl.session = sl.session, None  # forgotten whatever the clean-up does
@@ -2109,6 +2116,11 @@ def main() -> int:
                             se.apply_sleep()
                             se.apply_lights()
                             se.apply_audio()
+                            if status.waiting_until():  # the app's "buzz it when it's switched on"
+                                status.stop_waiting()
+                                se.find(now)
+                                log.info("player %d's controller was switched on while being "
+                                         "looked for: buzzing and flashing it", n)
                             if n == 1:
                                 apply_levels(cfg, path, force=True)
                                 ptt_on_connect(cfg)
@@ -2128,11 +2140,19 @@ def main() -> int:
                         except OSError:
                             pass
                     many = len(sessions()) > 1
-                    if now >= next_find and status.FIND_PATH.exists():  # the app's "find my controller"
+                    if now >= next_find and status.FIND_PATH.exists():  # the app's or menu's "find"
+                        try:
+                            which = status.FIND_PATH.read_text().strip()
+                        except OSError:
+                            which = "all"
                         status.FIND_PATH.unlink(missing_ok=True)
-                        for se in sessions():
+                        lost = [se for se in sessions()  # (others: not the one in someone's hand)
+                                if which != "others" or not getattr(se, "menu_open", False)]
+                        for se in lost:
                             se.find(now)
-                        log.info("finding the controller: buzzing and flashing")
+                        log.info("finding %s: buzzing and flashing",
+                                 ", ".join(f"player {getattr(se, 'player_no', 1)}'s controller"
+                                           for se in lost) or "no controller")
                     if now >= next_find and status.POWER_OFF_PATH.exists():  # the app's Switch off
                         status.POWER_OFF_PATH.unlink(missing_ok=True)
                         if not [se for se in sessions() if se.power_off(now)]:

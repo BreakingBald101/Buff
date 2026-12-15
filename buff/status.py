@@ -47,6 +47,77 @@ POWER_OFF_PATH = RUNTIME / "buff-power-off"  # the app asks the driver to switch
 DESKTOP_ASK_PATH = RUNTIME / "buff-desktop-ask"  # the menu, app or tray asks to switch desktop mode
 
 
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "buff"
+FIND_WAIT_PATH = RUNTIME / "buff-find-wait"  # buzz the next controller switched on, until then
+LAST_SEEN_PATH = STATE / "last-seen.json"  # each controller's last moments on (for finding it)
+NEARLY_EMPTY = 10  # battery % at which a controller that went off is probably flat
+
+
+def ask_find(others: bool = False) -> None:
+    """Ask the driver to buzz and flash the controllers that are on (others: all but the
+    one whose Quick Menu is open, the one in someone's hand)."""
+    try:
+        FIND_PATH.write_text("others" if others else "all")
+    except OSError:
+        pass
+
+
+def wait_to_find(seconds: float = 3600) -> None:
+    """Buzz and flash the next controller to be switched on, for the next `seconds`: a
+    switched-off controller can't be reached, so catch it the moment it wakes."""
+    import time
+    try:
+        FIND_WAIT_PATH.write_text(f"{time.time() + seconds:.0f}")
+    except OSError:
+        pass
+
+
+def stop_waiting() -> None:
+    FIND_WAIT_PATH.unlink(missing_ok=True)
+
+
+def waiting_until() -> float | None:
+    """When waiting to find a controller ends (None: not waiting, or it's over)."""
+    import time
+    try:
+        until = float(FIND_WAIT_PATH.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return until if until > time.time() else None
+
+
+def last_seen() -> dict[str, dict]:
+    """ids -> {"name", "at" (seconds since 1970), "battery" (% or None), "connection"}."""
+    try:
+        data = json.loads(LAST_SEEN_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def note_last_seen(ids: str, entry: dict) -> None:
+    """Remember a controller's last moments on (the driver, when it goes)."""
+    import time
+    seen = last_seen()
+    seen[ids] = {"at": round(time.time()), **entry}
+    try:
+        LAST_SEEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LAST_SEEN_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(seen, indent=1))
+        tmp.replace(LAST_SEEN_PATH)
+    except OSError:
+        pass
+
+
+def forget_last_seen(ids: str) -> None:
+    seen = last_seen()
+    if seen.pop(ids, None) is not None:
+        try:
+            LAST_SEEN_PATH.write_text(json.dumps(seen, indent=1))
+        except OSError:
+            pass
+
+
 def ask_desktop() -> None:
     """Ask the driver to switch desktop mode on or off for player 1."""
     try:

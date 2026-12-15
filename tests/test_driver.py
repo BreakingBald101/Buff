@@ -1556,3 +1556,20 @@ def test_a_too_short_reply_counts_as_no_reply():
             c.request([control.GET, control.PROP_FIRMWARE, 0], timeout=0.1)
     finally:
         ours.close(); theirs.close()
+
+
+def test_a_controller_switched_on_while_looked_for_is_buzzed(monkeypatch):
+    """Find my controller can't reach one that's off: the app asks the driver to wait,
+    and the next controller to come on buzzes and flashes at once. One that goes is
+    remembered, with its battery, for the Find box."""
+    waited = []
+    monkeypatch.setattr(driver.status, "stop_waiting",
+                        lambda real=status.stop_waiting: (waited.append(1), real()))
+    status.wait_to_find(600)
+    try:
+        run_players(monkeypatch, {5: [("remove", "/dev/hidrawA")]}, look_at=99, stop_at=8)
+    finally:
+        status.FIND_WAIT_PATH.unlink(missing_ok=True)
+    assert waited == [1]  # the one that came on was buzzed, and the wait is over
+    gone = status.last_seen()["1b1c:3a08"]
+    assert gone["name"] == "SCUF Envision Pro V2" and gone["battery"] == 80 and gone["at"] > 0

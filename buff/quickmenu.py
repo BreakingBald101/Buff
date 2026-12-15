@@ -130,7 +130,7 @@ def eq_name(cfg: tuning.Config) -> str:
 
 
 PAGES = {
-    "main": ("profile", "desktop", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
+    "main": ("profile", "desktop", "find", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
              "go:controller", "make_profile", "restart"),
     "sound": ("back", "mic_level", "noise", "changer", "pitch", "eq", "surround", "night",
               "voice"),
@@ -180,7 +180,8 @@ NAMES = {"profile": "Settings", "volume": "Headset volume", "mic": "Mic",
          "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
-         "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode"}
+         "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode",
+         "find": "Find the other controllers"}
 STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
@@ -266,6 +267,8 @@ class Menu:
         found = caps.combined(self.note)
         rows = page_rows(page, self.look.menu_order, self.look.menu_hidden)
         out = tuple(r for r in rows if usable(r, found))
+        if len(self.note.get("controllers") or []) < 2:  # (only one: it's the one in hand)
+            out = tuple(r for r in out if r != "find")
         if page != "main":
             return out
         return tuple(r for r in out if not r.startswith("go:")
@@ -375,6 +378,8 @@ class Menu:
             return f"{c.voice_pitch:.2f}×"
         if row == "restart":
             return "A twice: restart" if not self.confirm_restart else "A again to restart"
+        if row == "find":
+            return "A: buzz and flash them"
         if row == "desktop":
             if not self.note.get("connected"):
                 return "no controller"
@@ -469,6 +474,9 @@ class Menu:
             self.make_profile()
         elif button in ("a", "left", "right") and row == "desktop":
             self.switch_desktop()
+        elif button == "a" and row == "find":
+            status.ask_find(others=True)
+            self.message = "Buzzing and flashing the other controllers for 10 seconds"
         elif button == "a" and row == "restart":
             if self.confirm_restart:
                 self.save_now()
@@ -554,7 +562,7 @@ class Menu:
                 c.voice = "custom"
             self.dirty = True
             return
-        if row == "restart":
+        if row in ("restart", "find"):
             return
         if row == "make_profile":
             return

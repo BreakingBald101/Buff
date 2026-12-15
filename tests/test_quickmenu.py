@@ -437,3 +437,17 @@ def test_tray_starts_an_overlay_that_was_told_to_stop_while_the_tray_stays():
         t[0] += 2
         n = len(procs)
         assert keeper.check() and len(procs) == n + 1
+
+
+def test_find_the_other_controllers(tmp_path, monkeypatch):
+    """With two controllers on, the menu can buzz the one that isn't in your hand."""
+    from buff import status
+    m = quickmenu.Menu(tmp_path / "page")
+    m.note = {"connected": True, "controllers": [{"player": 1, "can": {}}]}
+    assert "find" not in m.ROWS  # only one: it's the one in hand
+    m.note["controllers"].append({"player": 2, "can": {}})
+    assert "find" in m.ROWS
+    m.row = m.ROWS.index("find")
+    m.press("a")
+    assert status.FIND_PATH.read_text() == "others" and "other controllers" in m.message
+    status.FIND_PATH.unlink()

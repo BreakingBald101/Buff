@@ -741,24 +741,110 @@ def backup_box() -> QGroupBox:
     return box
 
 
-def find_box() -> QGroupBox:
-    box = QGroupBox("Find my controller")
-    box.setProperty("needs_grey", "rumble")
-    row = QHBoxLayout(box)
-    text = QLabel("Lost in the couch? It buzzes hard and flashes its light for 10 seconds. "
-                  "It has to be switched on.")
-    button = QPushButton("Buzz and flash")
+def seen_ago(at: float, now: float | None = None) -> str:
+    """'just now', '25 minutes ago', 'today at 19:53', 'yesterday at 08:10', 'on 3 Dec'."""
+    import time as _time
+    now = _time.time() if now is None else now
+    gone = max(0.0, now - at)
+    if gone < 90:
+        return "just now"
+    if gone < 3600:
+        return f"{round(gone / 60)} minutes ago"
+    when, today = _time.localtime(at), _time.localtime(now)
+    clock = _time.strftime("%H:%M", when)
+    days = (_time.mktime(today[:3] + (0, 0, 0, 0, 0, -1)) - _time.mktime(when[:3] + (0, 0, 0, 0, 0, -1))) / 86400
+    if round(days) == 0:
+        return f"today at {clock}"
+    if round(days) == 1:
+        return f"yesterday at {clock}"
+    return _time.strftime("on %-d %b", when)
 
-    def find() -> None:
-        try:
-            status.FIND_PATH.touch()
-        except OSError:
-            pass
-    button.clicked.connect(find)
-    row.addWidget(text)  # the button right after what it does, not across the page
-    row.addWidget(button)
-    row.addStretch(1)
-    return box
+
+def last_seen_lines(seen: dict, on_ids: set[str], now: float | None = None) -> list[str]:
+    """For the Find box: each controller that's off, when it was last on, and whether its
+    battery was going (most recent first)."""
+    lines = []
+    for ids, e in sorted(seen.items(), key=lambda kv: -float(kv[1].get("at") or 0)):
+        if ids in on_ids or not e.get("at"):
+            continue
+        line = f"{e.get('name') or ids}: last on {seen_ago(float(e['at']), now)}"
+        b = e.get("battery")
+        if isinstance(b, (int, float)):
+            line += f", battery {b:.0f}%"
+            if b <= status.NEARLY_EMPTY:
+                line += ". It was nearly flat, so it may not switch on until it's charged"
+        lines.append(line + ".")
+    return lines
+
+
+class FindBox(QGroupBox):
+    """Find my controller. One that's on is buzzed and flashed; one that's off can't be
+    reached at all (its radio is off too), so the box says when it was last on and can
+    buzz it the moment someone switches it on."""
+
+    WAIT_FOR = 3600
+
+    def __init__(self) -> None:
+        super().__init__("Find my controller")
+        col = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.text = QLabel()
+        self.button = QPushButton("Buzz and flash")
+        self.button.clicked.connect(lambda: status.ask_find())
+        top.addWidget(self.text)  # the button right after what it does, not across the page
+        top.addWidget(self.button)
+        top.addStretch(1)
+        col.addLayout(top)
+        self.seen = QLabel()
+        self.seen.setWordWrap(True)
+        col.addWidget(self.seen)
+        wait_row = QHBoxLayout()
+        self.wait_text = QLabel()
+        self.wait_button = QPushButton()
+        self.wait_button.clicked.connect(self.toggle_wait)
+        wait_row.addWidget(self.wait_text)
+        wait_row.addWidget(self.wait_button)
+        wait_row.addStretch(1)
+        col.addLayout(wait_row)
+        self.show_note({})
+
+    def toggle_wait(self) -> None:
+        if status.waiting_until():
+            status.stop_waiting()
+        else:
+            status.wait_to_find(self.WAIT_FOR)
+        self.show_note(self.note)
+
+    def show_note(self, note: dict) -> None:
+        import time as _time
+        self.note = note
+        on = [c for c in note.get("controllers") or [] if isinstance(c, dict)] \
+            if note.get("connected") else []
+        reachable = [c for c in on if caps.can((c.get("can") or {}), "rumble")
+                     or caps.can((c.get("can") or {}), "lights")]
+        if reachable:
+            self.text.setText("Lost in the couch? The controllers that are on buzz hard and "
+                              "flash for 10 seconds.")
+        elif on:
+            self.text.setText("The controller that's on can't buzz or light up, so Buff can't "
+                              "help find it.")
+        else:
+            self.text.setText("No controller is on. One that's switched off can't be reached: "
+                              "its radio is off too.")
+        self.button.setEnabled(bool(reachable))
+        lines = last_seen_lines(status.last_seen(), {c.get("ids") for c in on})
+        self.seen.setText("\n".join(lines))
+        self.seen.setVisible(bool(lines))
+        until = status.waiting_until()
+        if until:
+            self.wait_text.setText(
+                "Waiting: the next controller switched on buzzes and flashes (until "
+                f"{_time.strftime('%H:%M', _time.localtime(until))}).")
+            self.wait_button.setText("Stop waiting")
+        else:
+            self.wait_text.setText("If it's off: wait for someone to switch it on (or sit on "
+                                   "it), then buzz it at once.")
+            self.wait_button.setText("Buzz it when it's switched on")
 
 
 def quick_menu_box() -> QGroupBox:
@@ -3756,7 +3842,8 @@ class AdvancedPage(QWidget):
         self.others_box = QGroupBox("Other controllers")
         QVBoxLayout(self.others_box)
         self.show_others()
-        self.tools = scrolling(checks, self.others_box, find_box(), backup_box(), self.rumble_box(),
+        self.find_box = FindBox()
+        self.tools = scrolling(checks, self.others_box, self.find_box, backup_box(), self.rumble_box(),
                                DriftCheck(main))
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
@@ -4063,6 +4150,7 @@ class AdvancedPage(QWidget):
         except OSError:
             pass
         caps.forget_seen(ids)  # off the Test tab's list too
+        status.forget_last_seen(ids)  # and the Find box
         self.show_others()
 
     def flip_other(self, ids: str, use: bool) -> None:
@@ -4445,6 +4533,8 @@ class MainWindow(QMainWindow):
         self.show_power(status.read() if on else {})
         note = status.read() if on else {}
         self.show_connection(note)
+        if hasattr(self, "find_box"):  # (built with the Tools tab)
+            self.find_box.show_note(note)
         self.adapt(caps.current(note))
         here = tuple(sorted(c["ids"] for c in note.get("controllers") or []
                             if isinstance(c, dict) and c.get("connection") and isinstance(c.get("ids"), str)))

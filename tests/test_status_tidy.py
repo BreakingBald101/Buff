@@ -45,3 +45,31 @@ def test_damaged_parts_are_left_out():
 def test_not_a_note_at_all():
     for junk in (None, [], "x", 7):
         assert status.tidy(junk) == {}
+
+
+def test_waiting_to_find_and_last_seen(monkeypatch):
+    import time
+    from buff import status, ui
+    status.wait_to_find(60)
+    assert status.waiting_until() > time.time()
+    status.stop_waiting()
+    assert status.waiting_until() is None
+    status.FIND_WAIT_PATH.write_text(f"{time.time() - 1:.0f}")
+    assert status.waiting_until() is None  # an old wait is over
+    status.FIND_WAIT_PATH.unlink()
+    status.ask_find()
+    assert status.FIND_PATH.read_text() == "all"
+    status.FIND_PATH.unlink()
+
+    now = time.time()
+    status.note_last_seen("045e:0b13", {"name": "Xbox controller", "battery": 7})
+    status.note_last_seen("1b1c:3a08", {"name": "SCUF", "battery": None})
+    seen = status.last_seen()
+    seen["1b1c:3a08"]["at"] = now - 25 * 60
+    lines = ui.last_seen_lines(seen, on_ids=set(), now=now)
+    assert lines[0].startswith("Xbox controller: last on just now, battery 7%. It was nearly flat")
+    assert lines[1] == "SCUF: last on 25 minutes ago."
+    assert ui.last_seen_lines(seen, on_ids={"045e:0b13"}, now=now) == [lines[1]]  # on: not listed
+    status.forget_last_seen("045e:0b13")
+    assert list(status.last_seen()) == ["1b1c:3a08"]
+    assert ui.seen_ago(now - 3 * 86400, now).startswith("on ")
