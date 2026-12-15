@@ -1,9 +1,11 @@
-"""A 10-band equalizer for the controller's headset, made with PipeWire's filter-chain.
+"""A 10-band equalizer (with virtual surround and night mode), made with PipeWire's
+filter-chain, for whatever the person listens on.
 
 When it's on, Buff runs a small PipeWire process (a systemd user unit, so restarting the
-driver doesn't cut the sound) that adds a sound device, "Buff headset EQ". Its output
-goes to the controller's headset; sound sent to it is equalized. Buff makes it the
-default sound device and moves anything already playing on the headset over to it.
+driver doesn't cut the sound) that adds a sound device, "Buff sound". Its output goes to
+the output in use: speakers, a Bluetooth headset, the controller's headset. Buff makes it
+the default sound device and, when the person picks another output (or a headset is
+plugged into the controller), moves its output there: see driver.follow_sound.
 
 Slider changes apply live, through pw-cli, without restarting anything.
 """
@@ -20,9 +22,10 @@ LABELS = ("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
 LIMIT = 12.0  # dB either way
 UNIT = "buff-eq"
 NODE = "buff_eq"  # its sound device's name
-DESCRIPTION = "Buff headset sound"
+DESCRIPTION = "Buff sound"
+OUT = NODE + "_out"  # its output: the stream into the real speakers or headphones
 Q = 1.41  # one octave wide
-MARK = "# buff-eq layout 3"  # changes when the layout does, so an old one is replaced
+MARK = "# buff-eq layout 4"  # changes when the layout does, so an old one is replaced
 
 PRESETS: dict[str, tuple[float, ...]] = {
     "Flat": (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -129,8 +132,9 @@ def _band(side: str, i: int, gain: float) -> str:
 
 
 def config(gains, headset_sink: str, surround: bool = False, night: bool = False) -> str:
-    """The headset's sound chain: optional virtual surround (8 channels in, both ears
-    out), the equalizer for each ear, and optional night mode (a compressor)."""
+    """The sound chain into `headset_sink` (any output): optional virtual surround (8
+    channels in, both ears out), the equalizer for each ear, and optional night mode (a
+    compressor)."""
     g = clamp(gains)
     nodes, links = [], []
     for side in "LR":
@@ -171,7 +175,7 @@ def config(gains, headset_sink: str, surround: bool = False, night: bool = False
     else:
         outputs = [f'"{last["L"]}"', f'"{last["R"]}"']
     pad = "\n                    "
-    return f"""# Written by Buff: the headset's sound chain. Changes are lost; use Buff's app.
+    return f"""# Written by Buff: its sound chain. Changes are lost; use Buff's app.
 {layout(surround, night)}
 context.properties = {{ log.level = 0 }}
 context.spa-libs = {{
@@ -202,7 +206,7 @@ context.modules = [
                 audio.position = [ {positions} ]
             }}
             playback.props = {{
-                node.name   = "{NODE}_out"
+                node.name   = "{OUT}"
                 node.passive = true
                 audio.channels = 2
                 audio.position = [ FL FR ]
@@ -245,6 +249,28 @@ def start(gains, headset_sink: str, surround: bool = False, night: bool = False)
     CONF.write_text(config(gains, headset_sink, surround, night))
     return _run("systemd-run", "--user", f"--unit={UNIT}", "--collect", "--quiet",
                 "--description=Buff: headset equalizer", "pipewire", "-c", str(CONF)) is not None
+
+
+def target() -> str | None:
+    """The output the running chain feeds (None: not running, or not connected)."""
+    from buff import audio
+    stream = next((i for i in audio._list("sink-inputs")
+                   if (i.get("properties") or {}).get("node.name") == OUT), None)
+    if stream is None:
+        return None
+    return next((d.get("name") for d in audio._list("sinks") if d.get("index") == stream.get("sink")),
+                None)
+
+
+def retarget(sink_name: str) -> bool:
+    """Send the running chain's sound to another output, without a restart."""
+    from buff import audio
+    stream = next((i for i in audio._list("sink-inputs")
+                   if (i.get("properties") or {}).get("node.name") == OUT), None)
+    if stream is None:
+        return False
+    _run("pactl", "move-sink-input", str(stream["index"]), sink_name)
+    return target() == sink_name
 
 
 def stop() -> None:

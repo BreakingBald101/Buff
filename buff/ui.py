@@ -2254,7 +2254,7 @@ class SettingsPage(QWidget):
         self.gyro_group = self.gyro_box()
         self.needs = [(rum, "rumble"), (self.light_group, "lights"), (self.sleep_group, "sleep"),
                       (self.gyro_group, "gyro"),
-                      *((b, "headset") for b in self.audio_boxes)]
+                      *((b, "headset") for b in self.audio_boxes[:3])]  # (the rest: any output)
         self.reasons: dict[int, QLabel] = {}
         self.caps: dict | None = None
         groups = [
@@ -2781,12 +2781,13 @@ class SettingsPage(QWidget):
 
     def eq_box(self) -> QGroupBox:
         from buff import eq
-        box = QGroupBox("Headset equalizer")
+        box = QGroupBox("Equalizer")
         col = QVBoxLayout(box)
-        self.eq_on = QCheckBox("Use the equalizer for the headset")
+        self.eq_on = QCheckBox("Use the equalizer")
         col.addWidget(self.eq_on)
         intro = theme.muted(QLabel(
-            "Shapes the sound in the headphones plugged into the controller: drag a band up "
+            "Shapes the sound of whatever you listen on (speakers, Bluetooth headphones, the "
+            "controller's headset), following you when you switch: drag a band up "
             "to make it louder, down to make it quieter. Low notes are on the left, high on "
             "the right. While it's on, sliders change the sound straight away; press Save to "
             "keep them. Switching it on or off takes effect when you press Save. Each game "
@@ -2841,13 +2842,14 @@ class SettingsPage(QWidget):
         from buff import eq
         box = QGroupBox("Surround and night mode")
         col = QVBoxLayout(box)
-        self.surround = QCheckBox("Virtual surround: 7.1 sound in the headphones")
+        self.surround = QCheckBox("Virtual surround: 7.1 sound in headphones")
         col.addWidget(self.surround)
         a = theme.muted(QLabel(
             "Games that support 7.1 send sound from all around you, and this places each "
             "speaker around your head, so footsteps behind you sound behind you. Games "
             "pick their speaker setup when they start, so restart a game after switching "
-            "it on. Stereo sound plays as two speakers in front of you."))
+            "it on. Stereo sound plays as two speakers in front of you. It's made for "
+            "headphones: on speakers it sounds odd."))
         a.setWordWrap(True)
         col.addWidget(a)
         self.night = QCheckBox("Night mode: loud parts quieter, quiet parts louder")

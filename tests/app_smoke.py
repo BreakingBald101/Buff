@@ -50,7 +50,8 @@ for found in (BARE, None, BARE, {"buttons": BARE["buttons"] + ["PADDLE_L1"], "fe
     assert s.extra_rows["G1"][1].isHidden() != (found is None)
     assert s.extra_rows["PADDLE_L1"][1].isHidden() != (found is None or "PADDLE_L1" in found["buttons"])
     assert s.no_extras.isHidden() != (found is BARE)
-    assert all(not b.isEnabled() for b in s.audio_boxes) == (found is not None)
+    assert all(not b.isEnabled() for b in s.audio_boxes[:3]) == (found is not None)
+    assert all(b.isEnabled() for b in s.audio_boxes[3:])  # equalizer, surround: any output
 # a PlayStation pad: its own names on the Main buttons page and the Test picture, and only
 # the buttons it has drawn
 w.adapt({**BARE, "family": "playstation"})

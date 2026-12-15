@@ -216,7 +216,7 @@ def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
 
 # What a row needs from the controller (see caps); rows not listed work with any.
 ROW_NEEDS = {**{r: "headset" for r in ("volume", "mic", "changer", "mic_level", "noise", "pitch",
-                                       "eq", "surround", "night", "voice")},
+                                       "voice")},  # (eq, surround, night: on any output)
              **{r: "rumble" for r in ("rumble_preset", "rumble", "heavy", "light_motor")},
              "light": "lights"}
 PADDLES = ("PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2")

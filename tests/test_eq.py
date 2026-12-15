@@ -60,24 +60,76 @@ def test_eq_settings_round_trip(tmp_path):
     assert "eq_bands" in tuning.load(path).problems[0]
 
 
-def test_switching_on_and_off_moves_the_sound(monkeypatch):
-    calls, state = [], {"running": False, "default": "headset"}
-    monkeypatch.setattr(driver.audio, "sink", lambda: "headset")
-    monkeypatch.setattr(driver.audio, "defaults", lambda: (state["default"], "mic"))
-    monkeypatch.setattr(driver.audio, "set_defaults",
-                        lambda o, m: (calls.append(("default", o)), state.update(default=o)))
-    monkeypatch.setattr(driver.audio, "move_streams", lambda a, b, *k: calls.append(("move", a, b)))
-    monkeypatch.setattr(driver.eq, "running", lambda: state["running"])
-    monkeypatch.setattr(driver.eq, "current", lambda *a: True)
-    monkeypatch.setattr(driver.eq, "node_id", lambda: 1 if state["running"] else None)
-    monkeypatch.setattr(driver.eq, "start", lambda g, s, *a: (calls.append(("start", s)), state.update(running=True)))
-    monkeypatch.setattr(driver.eq, "set_live", lambda g: calls.append(("live",)))
-    monkeypatch.setattr(driver.eq, "stop", lambda: (calls.append(("stop",)), state.update(running=False)))
-    driver.apply_eq(tuning.Config(eq=True))
-    assert calls == [("start", "headset"), ("move", "headset", "buff_eq"), ("default", "buff_eq")]
-    calls.clear()
-    driver.apply_eq(tuning.Config(eq=True))  # a settings change while it runs
-    assert calls[0] == ("live",) and ("start", "headset") not in calls
-    calls.clear()
-    driver.apply_eq(tuning.Config(eq=False))
-    assert calls == [("default", "headset"), ("move", "buff_eq", "headset"), ("stop",)]
+class PretendSound:
+    """The sound system as far as follow_sound sees it: outputs, the default, the chain."""
+
+    def __init__(self, monkeypatch, outputs, default):
+        self.outputs, self.default = list(outputs), default
+        self.running, self.target, self.calls = False, None, []
+        a, e = driver.audio, driver.eq
+        monkeypatch.setattr(a, "outputs", lambda: list(self.outputs))
+        monkeypatch.setattr(a, "defaults", lambda: (self.default, "mic"))
+        monkeypatch.setattr(a, "set_defaults", lambda o, m: self.set_default(o))
+        monkeypatch.setattr(a, "move_streams", lambda x, y, *k: self.calls.append(("move", x, y)))
+        monkeypatch.setattr(a, "remember", lambda d: None)
+        monkeypatch.setattr(a, "to_restore", lambda before: ("speakers", "mic"))
+        monkeypatch.setattr(e, "running", lambda: self.running)
+        monkeypatch.setattr(e, "current", lambda *k: True)
+        monkeypatch.setattr(e, "node_id", lambda: 1 if self.running else None)
+        monkeypatch.setattr(e, "target", lambda: self.target if self.target in self.outputs else None)
+        monkeypatch.setattr(e, "start", self.start)
+        monkeypatch.setattr(e, "retarget", self.retarget)
+        monkeypatch.setattr(e, "set_live", lambda g: self.calls.append(("live",)))
+        monkeypatch.setattr(e, "stop", self.stop)
+        driver.SOUND["gains"] = None
+
+    def set_default(self, name):
+        if name:
+            self.calls.append(("default", name))
+            self.default = name
+
+    def start(self, gains, out, *k):
+        self.calls.append(("start", out))
+        self.running, self.target = True, out
+
+    def retarget(self, out):
+        self.calls.append(("to", out))
+        self.target = out
+        return True
+
+    def stop(self):
+        self.calls.append(("stop",))
+        self.running = False
+
+
+def test_buffs_sound_follows_the_output_in_use(monkeypatch):
+    """The equalizer, surround and night mode work on whatever the person listens on, and
+    carry over when they pick another output or a headset goes into the controller."""
+    snd = PretendSound(monkeypatch, ["insignia", "speakers", "scuf_headset"], "insignia")
+    on = tuning.Config(eq=True)
+    driver.follow_sound(on)  # on the Bluetooth headset in use
+    assert snd.calls == [("start", "insignia"), ("move", "insignia", "buff_eq"),
+                         ("default", "buff_eq")]
+    snd.calls.clear()
+    driver.follow_sound(on)
+    assert snd.calls == []  # nothing changed: nothing done
+    snd.default = "speakers"  # picked in the desktop's sound settings
+    driver.follow_sound(on)
+    assert ("to", "speakers") in snd.calls and snd.default == "buff_eq"
+    snd.calls.clear()
+    snd.default = "scuf_headset"  # a headset into the controller (Buff picks it)
+    driver.follow_sound(on)
+    assert ("to", "scuf_headset") in snd.calls and snd.default == "buff_eq"
+    snd.calls.clear()
+    snd.outputs.remove("scuf_headset")  # the controller switched off: what to fall back on
+    driver.follow_sound(on)
+    assert snd.calls[0] == ("to", "speakers") and snd.default == "buff_eq"
+    snd.calls.clear()
+    driver.follow_sound(tuning.Config(eq=True, eq_bands=[3.0] + [0.0] * 9))  # a slider moved
+    assert snd.calls == [("live",)]
+    snd.calls.clear()
+    driver.follow_sound(tuning.Config(eq=False))  # all off: straight to the speakers again
+    assert snd.calls == [("default", "speakers"), ("move", "buff_eq", "speakers"), ("stop",)]
+    snd.calls.clear()
+    driver.follow_sound(tuning.Config(eq=False))
+    assert snd.calls == []

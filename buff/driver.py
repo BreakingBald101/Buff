@@ -1051,7 +1051,6 @@ class Session:
         cfg, first = self.cfg, self.sound_lead()
         def run() -> None:
             if first:
-                apply_eq(cfg)
                 apply_mic_filter(cfg)
             # through Buff, hear the voice as others do (filtered, changed)
             heard = micfilter.NODE if micfilter.running() else None
@@ -1080,7 +1079,7 @@ class Session:
         """Make the headset and mic the default sound devices, remembering what was
         default to put it back. Runs on the sound jobs' thread."""
         headset, mic = audio.sink(), audio.source()
-        out = eq.NODE if headset and eq.running() else headset
+        out = headset  # (Buff's sound chain, if on, follows it there: follow_sound)
         mic = micfilter.NODE if mic and micfilter.running() else mic
         if not (out or mic):
             return
@@ -1089,6 +1088,7 @@ class Session:
             audio.remember(self.audio_before)
             log.info("headset and mic are now the default sound devices")
         audio.set_defaults(out, mic)
+        follow_sound()
         if getattr(self, "headset_plugged", None) is False:
             # pulled out while this was switching: undo it
             self.restore_audio()
@@ -1127,6 +1127,7 @@ class Session:
             audio.set_defaults(out if audio.is_ours(now_out) else None,
                                mic if audio.is_ours(now_mic) else None)
             log.info("default sound devices put back")
+            follow_sound()
         audio.serial(run, wait=10 if wait else 0)
 
     def say(self, message: str) -> None:
@@ -1804,34 +1805,68 @@ def apply_levels(cfg: tuning.Config, path: Path, force: bool = False) -> None:
     audio.background(run)
 
 
-def apply_eq(cfg: tuning.Config) -> None:
-    """Start, update or stop the headset's sound chain (equalizer, virtual surround,
-    night mode) to match the settings, moving what's playing on the headset through it
-    (or back)."""
-    headset = audio.sink()
+SOUND: dict = {"cfg": None, "gains": None}  # the settings Buff's sound chain follows
+
+
+def wanted_output(default: str | None, target: str | None, present: list[str]) -> str | None:
+    """Where Buff's sound should go: the output just picked (by the person, or by Buff for
+    the controller's headset), else where it goes now, else the one to fall back on."""
+    if default and default in present:
+        return default
+    if target and target in present:
+        return target
+    fallback = audio.to_restore((None, None))[0]
+    return fallback if fallback in present else (present[0] if present else None)
+
+
+def follow_sound(cfg: tuning.Config | None = None) -> None:
+    """Keep Buff's sound chain (equalizer, virtual surround, night mode) on whatever
+    output is in use, carried over when the person picks another or a headset goes into
+    the controller or comes out; started and stopped as the settings ask. Runs on the
+    sound jobs' thread, every couple of seconds."""
+    cfg = cfg or SOUND["cfg"]
+    if cfg is None:
+        return
     night = cfg.night and eq.plugin(eq.COMPRESSOR) is not None
-    gains = cfg.eq_bands if cfg.eq else [0.0] * len(eq.BANDS)
-    if (cfg.eq or cfg.surround or night) and headset:
-        if eq.running() and eq.current(cfg.surround, night) and eq.node_id() is not None:
-            eq.set_live(gains)
-        else:
-            eq.start(gains, headset, cfg.surround, night)
-            for _ in range(20):
-                if eq.node_id() is not None:
-                    break
-                time.sleep(0.15)
-            log.info("headset sound on (equalizer %s, surround %s, night mode %s)",
-                     "on" if cfg.eq else "off", "on" if cfg.surround else "off",
-                     "on" if night else "off")
-        audio.move_streams(headset, eq.NODE)
-        if audio.defaults()[0] == headset:
-            audio.set_defaults(eq.NODE, None)
-    elif eq.running():
-        if audio.defaults()[0] == eq.NODE:
-            audio.set_defaults(headset, None)
-        audio.move_streams(eq.NODE, headset)
-        eq.stop()
-        log.info("headset sound chain off")
+    gains = list(cfg.eq_bands if cfg.eq else [0.0] * len(eq.BANDS))
+    running = eq.running()
+    if not (cfg.eq or cfg.surround or night):
+        if running:
+            back = eq.target() or wanted_output(None, None, audio.outputs())
+            if audio.defaults()[0] == eq.NODE:
+                audio.set_defaults(back, None)
+            audio.move_streams(eq.NODE, back)
+            eq.stop()
+            log.info("sound chain off: sound goes straight to %s", back)
+        return
+    present = audio.outputs()
+    default = audio.defaults()[0]
+    target = eq.target() if running else None
+    want = wanted_output(default, target, present)
+    if not want:
+        return
+    if not (running and eq.current(cfg.surround, night) and eq.node_id() is not None):
+        eq.start(gains, want, cfg.surround, night)
+        for _ in range(20):
+            if eq.node_id() is not None:
+                break
+            time.sleep(0.15)
+        SOUND["gains"] = gains
+        log.info("sound chain on for %s (equalizer %s, surround %s, night mode %s)", want,
+                 "on" if cfg.eq else "off", "on" if cfg.surround else "off",
+                 "on" if night else "off")
+    elif target != want:
+        if not eq.retarget(want):  # (couldn't move it: start it again, there)
+            eq.start(gains, want, cfg.surround, night)
+        log.info("Buff's sound now goes to %s", want)
+    elif gains != SOUND["gains"]:
+        eq.set_live(gains)
+        SOUND["gains"] = gains
+    if default != eq.NODE:
+        for was in {want, default} - {None}:  # what plays there now: through Buff's sound
+            audio.move_streams(was, eq.NODE)
+        audio.set_defaults(eq.NODE, None)
+    audio.remember((want, None))  # (not the controller's headset: what to put back)
 
 
 def apply_mic_filter(cfg: tuning.Config) -> None:
@@ -1951,6 +1986,7 @@ def main() -> int:
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_remember = 0.0
+    next_sound = 0.0
     next_check = 0.0
     next_find = 0.0
     waiting_said = False
@@ -2039,6 +2075,10 @@ def main() -> int:
                             log.info("settings reloaded")
                         for se in sessions():  # controllers given their own settings
                             own_settings(se, cfg)
+                    if now >= next_sound:  # Buff's sound chain on the output in use
+                        next_sound = now + 2
+                        SOUND["cfg"] = cfg
+                        audio.serial(follow_sound)
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))

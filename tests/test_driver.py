@@ -966,7 +966,7 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
     from buff import audio, driver
     s = _session_with(tuning.Config(switch_audio=True))
     calls = []
-    monkeypatch.setattr(driver, "apply_eq", lambda cfg: None)
+    monkeypatch.setattr(driver, "follow_sound", lambda cfg=None: None)
     monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
     monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
     monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
@@ -988,7 +988,7 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
 
 def _audio_fakes(monkeypatch, calls):
     from buff import audio
-    monkeypatch.setattr(driver, "apply_eq", lambda cfg: None)
+    monkeypatch.setattr(driver, "follow_sound", lambda cfg=None: None)
     monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
     monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
     monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)

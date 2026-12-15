@@ -115,6 +115,11 @@ def _names(kind: str) -> list[str]:
     return [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
 
 
+def outputs() -> list[str]:
+    """Every output (speakers, headphones…), Buff's own left out."""
+    return [n for n in _names("sinks") if not n.startswith("buff_")]
+
+
 def sink() -> str | None:
     """The controller's headphones, as PipeWire names them."""
     return next((n for n in _names("sinks") if n.startswith(SINK_PREFIX)), None)
@@ -380,7 +385,8 @@ def move_streams(from_sink: str | None, to_sink: str | None, kind: str = "sink")
 # any boost) back into the headset. Clearer, at the cost of about 30 ms of delay.
 
 SOFT = "buff-sidetone"
-OWN_STREAMS = {SOFT, "Buff headset EQ", "Buff headset sound", "Buff clean mic"}  # never moved
+OWN_STREAMS = {SOFT, "Buff headset EQ", "Buff headset sound", "Buff sound",
+               "Buff clean mic"}  # never moved
 
 
 def soft_sidetone_ids(text: str | None = None) -> list[str]:

@@ -76,7 +76,8 @@ def test_the_quick_menu_leaves_out_what_the_controller_cannot_use(tmp_path):
     m = quickmenu.Menu(page_file=tmp_path / "page")
     m.note = {"controllers": [{"can": BARE}]}
     main = m.rows("main")
-    assert "volume" not in main and "mic" not in main and "go:sound" not in main
+    assert "volume" not in main and "mic" not in main
+    assert set(m.rows("sound")) - {"back"} <= {"eq", "surround", "night"}  # (they work on any output)
     assert "go:sticks" in main and "go:controller" in main  # rumble is still there
     ctl = m.rows("controller")
     assert not any(r.startswith("btn:") for r in ctl) and "paddle_preset" not in ctl
