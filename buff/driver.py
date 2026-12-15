@@ -14,7 +14,9 @@ from pathlib import Path
 import logging
 import os
 import select
+import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -1326,6 +1328,7 @@ class GenericSession(Session):
             self.decoder = generic.decoder_for(keys, absinfo, generic.driver_of(node), taught,
                                                   product=dev.info.product)
             wireless = info.bustype == generic.BUS_BLUETOOTH or "wireless" in dev.name.lower()
+            self.bt_address = generic.bluetooth_address(getattr(dev, "uniq", None), info.bustype)
             self.kind = "wireless" if wireless else "wired"
             self.match = device.Match(node, info.vendor, info.product,
                                       generic.nice_name(dev.name, info.vendor), self.kind, None,
@@ -1409,6 +1412,25 @@ class GenericSession(Session):
     def fds(self) -> list[int]:
         return [self.fd, *getattr(self, "side", {})]
 
+    bt_address: str | None = None
+
+    def power_off(self, now: float) -> bool:
+        """A Bluetooth pad: end its connection, which switches it off. (On a cable it's
+        powered by USB and stays on.) Never raises."""
+        if not self.bt_address or not shutil.which("bluetoothctl"):
+            return False
+        try:
+            subprocess.Popen(generic.switch_off_command(self.bt_address),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            log.warning("couldn't switch player %d's controller off: %s",
+                        getattr(self, "player_no", 1), e)
+            return False
+        log.info("switching player %d's controller off (ending its Bluetooth connection)",
+                 getattr(self, "player_no", 1))
+        return True
+
     def read_side(self, fd: int) -> None:
         """Events from the touchpad or the motion sensors."""
         d, handler = self.side[fd]
@@ -1437,7 +1459,8 @@ class GenericSession(Session):
 
     def capabilities(self) -> dict:
         found = super().capabilities()
-        more = [f for f, there in (("battery", getattr(self, "supply", None)), ("gyro", self.motion))
+        more = [f for f, there in (("battery", getattr(self, "supply", None)), ("gyro", self.motion),
+                                   ("switch_off", self.bt_address and shutil.which("bluetoothctl")))
                 if there and f not in found["features"]]
         zones = [z for z in generic.TOUCH_ZONES if self.touch and z not in found["buttons"]]
         if (self.share or self.share_locked) and "SHARE" not in found["buttons"] + zones:

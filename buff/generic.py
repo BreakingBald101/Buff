@@ -531,6 +531,22 @@ TOUCH_ZONES = ("TOUCH_L", "TOUCH_C", "TOUCH_R")
 XPADNEO_SHARE = 88  # KEY_F12
 
 
+_MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+
+def bluetooth_address(uniq: str | None, bus: int) -> str | None:
+    """A Bluetooth pad's own address (Linux gives it as the input device's "uniq")."""
+    mac = (uniq or "").strip().lower()
+    return mac.upper() if bus == BUS_BLUETOOTH and _MAC.match(mac) else None
+
+
+def switch_off_command(mac: str) -> list[str]:
+    """Ending a Bluetooth pad's connection from the computer's side switches it off (seen
+    with an Xbox Series pad: it went off and stayed off). BlueZ lets the person at the
+    computer do this without a password."""
+    return ["bluetoothctl", "disconnect", mac]
+
+
 class ShareKey:
     """xpadneo's Share button, read from its Keyboard device."""
 

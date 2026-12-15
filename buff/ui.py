@@ -4174,9 +4174,9 @@ class MainWindow(QMainWindow):
             w.setVisible(False)
         self.off_button = QPushButton("Switch off")
         self.off_button.setToolTip(tip_text(
-            "Switches the controller off: put it down and it goes about 5 seconds after its "
-            "last press. Press its home button to switch it on again. Wireless only: on the "
-            "cable, USB keeps it on."))
+            "Switches the wireless controllers off. A SCUF goes about 5 seconds after it's put "
+            "down; a Bluetooth controller of another make goes at once. Press its home button "
+            "to switch it on again. Wireless only: on the cable, USB keeps it on."))
         self.off_button.clicked.connect(self.switch_off)
         self.off_button.setVisible(False)
         top.addWidget(self.off_button)
@@ -4452,8 +4452,7 @@ class MainWindow(QMainWindow):
             self.controllers_here = here
             self.advanced.show_others()
         self.show_offer(note)
-        self.off_button.setVisible(bool(note.get("connected")) and any(  # (a SCUF's own command)
-            c.get("connection") == "wireless" and is_scuf_entry(c) for c in note.get("controllers") or []))
+        self.off_button.setVisible(bool(note.get("connected")) and bool(self.switchable(note)))
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
@@ -4502,6 +4501,14 @@ class MainWindow(QMainWindow):
         else:
             self.power_text.setStyleSheet("")
 
+    @staticmethod
+    def switchable(note: dict) -> list[dict]:
+        """The controllers Switch off can switch off: wireless SCUFs (their own command) and
+        other makes on Bluetooth (by ending the connection)."""
+        return [c for c in note.get("controllers") or [] if isinstance(c, dict)
+                and c.get("connection") == "wireless"
+                and (is_scuf_entry(c) or "switch_off" in ((c.get("can") or {}).get("features") or []))]
+
     def switch_off(self) -> None:
         """Ask the driver to switch the wireless controllers off."""
         try:
@@ -4510,7 +4517,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Buff", f"Couldn't ask the driver: {e}")
             return
         self.off_button.setEnabled(False)
-        self.off_button.setText("Put it down…")
+        scuf = any(is_scuf_entry(c) for c in self.switchable(status.read()))
+        self.off_button.setText("Put it down…" if scuf else "Switching off…")
 
         def ready() -> None:
             self.off_button.setEnabled(True)

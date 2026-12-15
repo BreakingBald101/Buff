@@ -334,3 +334,22 @@ def test_share_buff_may_not_read_yet_is_shown_as_such(monkeypatch):
     assert "SHARE" in found["buttons"] and "share_locked" in found["features"]
     assert se.fds() == [se.fd]
     se.close(wait=False)
+
+
+def test_switching_a_bluetooth_pad_off(monkeypatch):
+    import shutil
+    import subprocess
+    assert generic.bluetooth_address("f4:6a:d7:ff:e3:f0", generic.BUS_BLUETOOTH) == "F4:6A:D7:FF:E3:F0"
+    assert generic.bluetooth_address("f4:6a:d7:ff:e3:f0", 3) is None  # USB: stays on (powered)
+    assert generic.bluetooth_address("", generic.BUS_BLUETOOTH) is None
+    assert generic.bluetooth_address("x; rm -rf ~", generic.BUS_BLUETOOTH) is None
+    se, _made, _kbd = xbox_session(monkeypatch, keys_open=False)
+    ran = []
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: ran.append(cmd))
+    assert not se.power_off(0.0)  # (the pretend pad is on USB)
+    se.bt_address = "F4:6A:D7:FF:E3:F0"
+    assert se.power_off(0.0)
+    assert ran == [["bluetoothctl", "disconnect", "F4:6A:D7:FF:E3:F0"]]
+    assert "switch_off" in se.capabilities()["features"]
+    se.close(wait=False)
