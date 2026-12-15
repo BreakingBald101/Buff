@@ -94,6 +94,7 @@ assert not w.test.pick_row.isHidden() and w.test.pick.count() == 2
 assert w.test.view.family in (None, "scuf")  # player 1 first
 w.test.pick.setCurrentIndex(1)
 assert w.test.view.family == "xbox" and "SHARE" in w.test.view.only
+assert w.appearance.preview.family == "xbox"  # the Appearance tab's picture follows
 assert w.test.live is not None and w.test.live.player == 2  # only the Xbox pad's presses
 w.test.pick.setCurrentIndex(0)
 assert w.test.view.family in (None, "scuf") and w.test.view.only is None

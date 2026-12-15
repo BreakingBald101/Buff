@@ -98,6 +98,12 @@ FAMILY_NAMES = {
 FAMILY_GLYPHS = drawn.FAMILY_GLYPHS  # what each make prints on its buttons
 
 
+def is_scuf_entry(c: dict) -> bool:
+    """A status note's controller is a SCUF (or from a driver too old to say)."""
+    can = c.get("can") if isinstance(c, dict) else None
+    return not isinstance(can, dict) or can.get("family") in (None, "scuf")
+
+
 def main_name(name: str, family: str | None) -> str:
     return FAMILY_NAMES.get(family or "", {}).get(name, MAIN_NAMES.get(name, name))
 SAME = "__same__"
@@ -230,6 +236,7 @@ class TestPage(QWidget):
         self.pick_row.hide()
         self.pick_items: list = []
         self.fallback: dict | None = None  # with none on: the controller seen last
+        self.mirrors: list[ControllerView] = []  # other pictures of it (the Appearance tab's)
         col = QVBoxLayout(self)
         col.addWidget(self.pick_row)
         col.addWidget(self.view, 1)
@@ -290,12 +297,12 @@ class TestPage(QWidget):
         """Draw the chosen controller as itself: its outline, names and buttons."""
         can = c.get("can") if c and isinstance(c.get("can"), dict) else self.fallback
         family = (can or {}).get("family")
-        v = self.view
-        v.labels = FAMILY_GLYPHS.get(family or "", {})
-        v.only = ({b for b in can.get("buttons") or [] if isinstance(b, str)}
-                  if can and family not in (None, "scuf") else None)
-        v.family = family if family in drawn.SHAPES else None
-        v.update()
+        for v in (self.view, *self.mirrors):
+            v.labels = FAMILY_GLYPHS.get(family or "", {})
+            v.only = ({b for b in can.get("buttons") or [] if isinstance(b, str)}
+                      if can and family not in (None, "scuf") else None)
+            v.family = family if family in drawn.SHAPES else None
+            v.update()
 
     def picked_other(self) -> None:
         self.show_state(report.State())  # nothing held over from the one shown before
@@ -4177,6 +4184,7 @@ class MainWindow(QMainWindow):
         self.settings = SettingsPage()
         tabs.addTab(self.settings, "Settings")
         self.appearance = AppearancePage(self)
+        self.test.mirrors.append(self.appearance.preview)  # the same controller there too
         tabs.addTab(self.appearance, "Appearance")
         self.advanced = AdvancedPage(self)
         fold_descriptions(self.advanced.tools)
@@ -4425,8 +4433,8 @@ class MainWindow(QMainWindow):
             self.controllers_here = here
             self.advanced.show_others()
         self.show_offer(note)
-        self.off_button.setVisible(bool(note.get("connected")) and any(
-            c.get("connection") == "wireless" for c in note.get("controllers") or []))
+        self.off_button.setVisible(bool(note.get("connected")) and any(  # (a SCUF's own command)
+            c.get("connection") == "wireless" and is_scuf_entry(c) for c in note.get("controllers") or []))
         self.driver_label.setText(
             f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
             + controller_summary(status.read())
@@ -4500,14 +4508,16 @@ class MainWindow(QMainWindow):
             f"QLabel {{ border: 1px solid {T.accent}; border-radius: 11px; padding: 1px 9px;"
             f" background: transparent; color: {T.accent}; font-weight: 600; }}")
         self.connection.setToolTip(
-            "How the controller is connected: by its USB cable (wired) or through the wireless "
-            "receiver." if " · " not in text else
-            "How each controller is connected: by its USB cable (wired) or through the "
-            "wireless receiver.")
+            "How the controller is connected: by its USB cable (wired) or without one (a "
+            "wireless receiver or Bluetooth)." if " · " not in text else
+            "How each controller is connected: by its USB cable (wired) or without one (a "
+            "wireless receiver or Bluetooth).")
 
     def show_signal(self, note: dict) -> None:
         from buff import batteryicon
-        wireless = [c for c in note.get("controllers") or [] if c.get("connection") == "wireless"]
+        # (timed on a SCUF's settings channel: other makes have no such thing to time)
+        wireless = [c for c in note.get("controllers") or []
+                    if c.get("connection") == "wireless" and is_scuf_entry(c)]
         if not note.get("connected") or not wireless:
             self.signal_icon.setVisible(False)
             self.signal_text.setVisible(False)
