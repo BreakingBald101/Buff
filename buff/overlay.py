@@ -109,14 +109,39 @@ def make_layer(w: QWidget, anchors: int, margins: tuple[int, int, int, int],
     return True
 
 
+# Which monitor a window was set up on is kept as the monitor's NAME, never Qt's screen
+# object: Qt deletes that object when a monitor goes away or is re-made (a game changing
+# the display mode can do it), and reading a kept one afterwards crashed the overlay.
+# Any monitor coming or going also counts as a change, so the next pop-up is set up again.
+SCREENS = {"changes": 0}
+
+
+def screens_changed(*_args) -> None:
+    SCREENS["changes"] += 1
+
+
+def screen_key(screen) -> str:
+    return f"{SCREENS['changes']}:{screen.name()}" if screen is not None else ""
+
+
+def screen_named(key) -> object:
+    """The live screen a window was set up on (None if it's gone)."""
+    if not isinstance(key, str) or ":" not in key:
+        return None
+    changes, name = key.split(":", 1)
+    if changes != str(SCREENS["changes"]):
+        return None
+    return next((s for s in QApplication.screens() if s.name() == name), None)
+
+
 def onto_game(w: QWidget, anchors: int, margins: tuple[int, int, int, int]) -> bool:
     """Set a small pop-up up on the game's monitor; moved there (hidden first) if it's
     showing on another. True when it's a layer-shell window."""
     screen = target_screen()
-    if w.property("on_screen") is not screen or not w.property("layer_shell"):
+    if w.property("on_screen") != screen_key(screen) or not w.property("layer_shell"):
         if w.isVisible():
             w.hide()
-        w.setProperty("on_screen", screen)
+        w.setProperty("on_screen", screen_key(screen))
         return make_layer(w, anchors, margins, screen)
     return True
 
@@ -210,7 +235,7 @@ def set_accent(colour: str) -> None:
 def _place(w: QWidget, where: str) -> None:
     if w.property("layer_shell"):
         return  # the compositor places it by its anchors
-    screen = w.property("on_screen") or QApplication.primaryScreen()
+    screen = screen_named(w.property("on_screen")) or QApplication.primaryScreen()
     if not screen:
         return
     g = screen.availableGeometry()
@@ -824,6 +849,10 @@ class Overlay:
         self.sock.setblocking(False)
         self.notifier = QSocketNotifier(self.sock.fileno(), QSocketNotifier.Type.Read)
         self.notifier.activated.connect(self.receive)
+        app = QApplication.instance()
+        if app is not None:
+            app.screenAdded.connect(screens_changed)
+            app.screenRemoved.connect(screens_changed)
 
     def receive(self) -> None:
         # Finding the game's monitor waits briefly for KWin; messages that arrive meanwhile
