@@ -562,3 +562,17 @@ def test_the_test_tab_hears_only_the_controller_it_shows(tmp_path):
     assert [st.pressed for st in got] == [{"B"}]
     assert livefeed.player_of(b'{"p": true}') is None and livefeed.player_of(b"[1]") is None
     tab.sock.close()
+
+
+def test_a_controller_can_be_forgotten(tmp_path):
+    path = tmp_path / "controllers.json"
+    generic.choose(0x045E, 0x0B13, True, path)
+    generic.choose(0x054C, 0x09CC, False, path)
+    generic.pin("045e:0b13", "abc123", path)
+    generic.pin("054c:09cc", "def456", path)
+    generic.forget("045e:0b13", path)
+    assert generic.choices(path) == {"054c:09cc": False}
+    assert generic.chosen(0x045E, 0x0B13, path) is None  # asked again if it comes back
+    assert generic.pins(path) == {"054c:09cc": "def456"}  # the others keep theirs
+    generic.forget("ffff:ffff", path)  # never seen: nothing happens
+    assert generic.choices(path) == {"054c:09cc": False}

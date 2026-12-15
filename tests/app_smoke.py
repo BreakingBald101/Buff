@@ -13,7 +13,7 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 
-from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QTabWidget  # noqa: E402
 
 from buff import tray, ui  # noqa: E402
 from buff.macro_dialog import MacroDialog  # noqa: E402
@@ -76,6 +76,11 @@ status.read = lambda: {"controllers": [{"name": "SCUF Envision Pro V2", "ids": "
                                         "connection": "wireless"}]}
 w.advanced.show_others()
 app.processEvents()
+forget = [b for b in w.advanced.others_inner.findChildren(QPushButton) if b.text() == "Forget"]
+assert forget, "a Forget button for each controller on the list"
+forget[0].click()
+app.processEvents()
+assert "045e:0b12" not in generic.choices()
 picks = [c for c in w.advanced.others_inner.findChildren(QComboBox)]
 assert len(picks) == 1 and picks[0].itemText(0) == "Follow the game"
 # two controllers on: the Test tab offers both and draws the chosen one as itself
@@ -95,7 +100,11 @@ assert w.test.view.family in (None, "scuf") and w.test.view.only is None
 status.read = lambda: {"connected": True, "controllers": [
     {"player": 2, "name": "Xbox controller", "connection": "wireless", "can": XBOX_CAN}]}
 w.test.connect()
-assert w.test.pick_row.isHidden() and w.test.view.family == "xbox"  # one: no choice to make
+assert not w.test.pick_row.isHidden() and not w.test.pick.isEnabled()  # one: no choice to make
+assert w.test.view.family == "xbox"
+status.read = lambda: {"controllers": []}
+w.test.connect()
+assert w.test.pick_row.isHidden()  # none on
 w.test.live_stop()
 status.read = real
 w.adapt(None)

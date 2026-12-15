@@ -282,7 +282,9 @@ class TestPage(QWidget):
                 self.pick.addItem(label, player)
             self.pick.setCurrentIndex(max(0, self.pick.findData(keep)))
             self.pick.blockSignals(False)
-        self.pick_row.setVisible(len(items) > 1)
+        # shown whenever a controller is on; a choice to make only with two or more
+        self.pick_row.setVisible(bool(items))
+        self.pick.setEnabled(len(items) > 1)
 
     def dress(self, c: dict | None = None) -> None:
         """Draw the chosen controller as itself: its outline, names and buttons."""
@@ -3901,6 +3903,11 @@ class AdvancedPage(QWidget):
             flip = QPushButton("Leave it" if use else "Use with Buff")
             flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
             row.addWidget(flip)
+            gone = QPushButton("Forget")
+            gone.setToolTip(tip_text("Take it off this list, with any settings given to it. "
+                                     "If it's switched on, Buff lets go of it and asks again."))
+            gone.clicked.connect(lambda _c=False, i=ids: self.forget_other(i))
+            row.addWidget(gone)
             self.others_col.addLayout(row)
         self.show_pads_rule(picks)
         self.show_pins()
@@ -3997,6 +4004,13 @@ class AdvancedPage(QWidget):
             generic.pin(ids, profile or None)
         except OSError:
             pass
+
+    def forget_other(self, ids: str) -> None:
+        try:
+            generic.forget(ids)
+        except OSError:
+            pass
+        self.show_others()
 
     def flip_other(self, ids: str, use: bool) -> None:
         try:

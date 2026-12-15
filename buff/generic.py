@@ -83,6 +83,21 @@ def choose(vendor: int, product: int, use: bool, path: Path = CHOICES) -> None:
     os.replace(tmp, path)
 
 
+def forget(ids: str, path: Path = CHOICES) -> None:
+    """Forget a controller: its choice and any settings pinned to it. If it's on, Buff lets
+    go of it and asks again, as for one never seen."""
+    import json
+    from buff.files import read_json
+    data = read_json(path)
+    data.pop(ids, None)
+    if isinstance(data.get("pins"), dict):
+        data["pins"].pop(ids, None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.replace(tmp, path)
+
+
 def pins(path: Path = CHOICES) -> dict[str, str]:
     """Controllers given their own settings: ids -> a profile's id, used whatever game runs
     (say, a friend's pad), while the others follow the game."""
