@@ -62,7 +62,7 @@ w.adapt(None)
 assert w.settings.main_labels["A"].text() == "A" and w.test.view.only is None
 assert w.test.view.family in (None, "scuf")  # back to the SCUF outline
 # a gamepad Buff hasn't been told about: the offer bar, and choosing leaves it
-from buff import generic, status
+from buff import caps, generic, status
 note = {"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "ask"}]}
 w.show_offer(note)
 assert not w.offer.isHidden()
@@ -87,8 +87,8 @@ assert len(picks) == 1 and picks[0].itemText(0) == "Follow the game"
 XBOX_CAN = {**BARE, "buttons": BARE["buttons"] + ["SHARE"], "family": "xbox"}
 SCUF_CAN = {**BARE, "family": "scuf"}
 status.read = lambda: {"connected": True, "controllers": [
-    {"player": 1, "name": "SCUF Envision Pro V2", "connection": "wireless", "can": SCUF_CAN},
-    {"player": 2, "name": "Xbox controller", "connection": "wireless", "can": XBOX_CAN}]}
+    {"player": 1, "name": "SCUF Envision Pro V2", "ids": "1b1c:3a08", "connection": "wireless", "can": SCUF_CAN},
+    {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless", "can": XBOX_CAN}]}
 w.test.connect()
 assert not w.test.pick_row.isHidden() and w.test.pick.count() == 2
 assert w.test.view.family in (None, "scuf")  # player 1 first
@@ -99,13 +99,20 @@ assert w.test.live is not None and w.test.live.player == 2  # only the Xbox pad'
 w.test.pick.setCurrentIndex(0)
 assert w.test.view.family in (None, "scuf") and w.test.view.only is None
 status.read = lambda: {"connected": True, "controllers": [
-    {"player": 2, "name": "Xbox controller", "connection": "wireless", "can": XBOX_CAN}]}
+    {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless", "can": XBOX_CAN}]}
 w.test.connect()
-assert not w.test.pick_row.isHidden() and not w.test.pick.isEnabled()  # one: no choice to make
+assert not w.test.pick_row.isHidden() and w.test.pick.isEnabled()  # it opens…
+labels = [w.test.pick.itemText(i) for i in range(w.test.pick.count())]
+assert labels == ["Player 2: Xbox controller", "SCUF Envision Pro V2: off"], labels
+assert not w.test.pick.model().item(1).isEnabled()  # …and the SCUF that's off is there, greyed
 assert w.test.view.family == "xbox"
 status.read = lambda: {"controllers": []}
 w.test.connect()
-assert w.test.pick_row.isHidden()  # none on
+assert not w.test.pick_row.isHidden() and w.test.pick.currentIndex() == -1  # all off: listed
+caps.forget_seen("1b1c:3a08")
+caps.forget_seen("045e:0b13")
+w.test.connect()
+assert w.test.pick_row.isHidden()  # forgotten: nothing left to list
 w.test.live_stop()
 status.read = real
 w.adapt(None)

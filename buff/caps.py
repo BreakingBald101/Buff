@@ -102,6 +102,55 @@ def remember(caps: dict, path: Path = LAST) -> None:
         pass
 
 
+SEEN = LAST.with_name("seen-controllers.json")
+
+
+def seen(path: Path | None = None) -> dict[str, dict]:
+    """Every controller seen so far: ids -> {"name", "can"} (the Test tab lists the ones
+    that are off too, greyed)."""
+    from buff.files import read_json
+    raw = read_json(path or SEEN)
+    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)
+            and isinstance(v.get("name"), str)}
+
+
+def note_seen(controllers: list, path: Path | None = None) -> None:
+    """Remember the controllers on now (written only when something's new)."""
+    import json
+    path = path or SEEN
+    known = seen(path)
+    now = dict(known)
+    for c in controllers:
+        if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection"):
+            entry = {"name": str(c.get("name") or "Controller")}
+            if isinstance(c.get("can"), dict):
+                entry["can"] = c["can"]
+            now[c["ids"]] = entry
+    if now == known:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(now, indent=1))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def forget_seen(ids: str, path: Path | None = None) -> None:
+    import json
+    path = path or SEEN
+    known = seen(path)
+    if known.pop(ids, None) is None:
+        return
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(known, indent=1))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def last(path: Path = LAST) -> dict | None:
     """The controller seen last, so the app looks right while it's switched off."""
     from buff.files import read_json

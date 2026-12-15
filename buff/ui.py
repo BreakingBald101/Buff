@@ -278,20 +278,30 @@ class TestPage(QWidget):
         return next((c for c in cs if c["player"] == want), cs[0] if cs else None)
 
     def refresh_pick(self, cs: list[dict]) -> None:
+        """The controllers on now to choose from, then the ones seen before that are off,
+        greyed (SCUFs, and other makes Buff was told to use; Tools → Forget takes one off)."""
+        caps.note_seen(cs)
         items = [(c["player"], f"Player {c['player']}: {c.get('name') or 'Controller'}")
                  for c in cs]
+        here = {c.get("ids") for c in cs}
+        chosen = {i for i, use in generic.choices().items() if use}
+        for ids, known in sorted(caps.seen().items(), key=lambda kv: kv[1]["name"]):
+            family = (known.get("can") or {}).get("family") if isinstance(known.get("can"), dict) else None
+            if ids not in here and (family in (None, "scuf") or ids in chosen):
+                items.append((None, f"{known['name']}: off"))
         if items != self.pick_items:
             self.pick_items = items
             keep = self.pick.currentData()
             self.pick.blockSignals(True)
             self.pick.clear()
-            for player, label in items:
+            for i, (player, label) in enumerate(items):
                 self.pick.addItem(label, player)
-            self.pick.setCurrentIndex(max(0, self.pick.findData(keep)))
+                if player is None:  # off: shown, not choosable
+                    self.pick.model().item(i).setEnabled(False)
+            at = self.pick.findData(keep) if keep is not None else -1
+            self.pick.setCurrentIndex(at if at >= 0 else (0 if cs else -1))
             self.pick.blockSignals(False)
-        # shown whenever a controller is on; a choice to make only with two or more
         self.pick_row.setVisible(bool(items))
-        self.pick.setEnabled(len(items) > 1)
 
     def dress(self, c: dict | None = None) -> None:
         """Draw the chosen controller as itself: its outline, names and buttons."""
@@ -4044,6 +4054,7 @@ class AdvancedPage(QWidget):
             generic.forget(ids)
         except OSError:
             pass
+        caps.forget_seen(ids)  # off the Test tab's list too
         self.show_others()
 
     def flip_other(self, ids: str, use: bool) -> None:

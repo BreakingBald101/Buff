@@ -97,3 +97,18 @@ def test_damaged_capabilities_in_the_note_are_passed_over():
     note = {"controllers": [{"connection": "wired", "ids": None,
                              "can": {"buttons": ["A", {"a": 1}, 7], "features": [None, "rumble"]}}]}
     assert caps.combined(note) == {"buttons": ["A"], "features": ["rumble"]}
+
+
+def test_controllers_seen_are_remembered_until_forgotten(tmp_path):
+    path = tmp_path / "seen.json"
+    xbox = {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless",
+            "can": {"family": "xbox", "buttons": ["A"], "features": []}}
+    caps.note_seen([xbox, {"name": "off one", "ids": "1:2", "connection": None}, "junk"], path)
+    assert caps.seen(path) == {"045e:0b13": {"name": "Xbox controller", "can": xbox["can"]}}
+    stamp = path.stat().st_mtime_ns
+    caps.note_seen([xbox], path)
+    assert path.stat().st_mtime_ns == stamp  # nothing new: not written again
+    caps.forget_seen("045e:0b13", path)
+    assert caps.seen(path) == {}
+    path.write_text('{"a": 5, "b": {"name": 3}, "c": {"name": "ok"}}')  # damaged: the good kept
+    assert caps.seen(path) == {"c": {"name": "ok"}}
