@@ -723,7 +723,6 @@ def find_box() -> QGroupBox:
     row = QHBoxLayout(box)
     text = QLabel("Lost in the couch? It buzzes hard and flashes its light for 10 seconds. "
                   "It has to be switched on.")
-    text.setWordWrap(True)
     button = QPushButton("Buzz and flash")
 
     def find() -> None:
@@ -732,8 +731,9 @@ def find_box() -> QGroupBox:
         except OSError:
             pass
     button.clicked.connect(find)
-    row.addWidget(text, 1)
+    row.addWidget(text)  # the button right after what it does, not across the page
     row.addWidget(button)
+    row.addStretch(1)
     return box
 
 
@@ -3892,23 +3892,41 @@ class AdvancedPage(QWidget):
         picks = generic.choices()
         if not picks:
             self.others_col.addWidget(theme.muted(QLabel("None yet.")))
-        for ids, use in sorted(picks.items()):
+        on_now = self.controllers_on()
+        # A table: each controller's name, whether it's on, what Buff does with it, and its
+        # buttons right beside it (not across the page)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setColumnStretch(5, 1)
+        width = max(QPushButton(t).sizeHint().width() for t in ("Use with Buff", "Leave it"))
+        for r, (ids, use) in enumerate(sorted(picks.items())):
             try:
                 vendor = int(ids.split(":")[0], 16)
             except ValueError:
                 continue
-            row = QHBoxLayout()
-            row.addWidget(QLabel(f"{generic.nice_name('', vendor)} ({ids}): "
-                                 + ("Buff drives it" if use else "left as Linux sees it")), 1)
+            name = QLabel(f"<b>{generic.nice_name('', vendor)}</b>")
+            grid.addWidget(name, r, 0)
+            where = theme.muted(QLabel(ids))
+            grid.addWidget(where, r, 1)
+            if ids in on_now:  # the one in your hands stands out
+                here_now = QLabel(f"● on now, {on_now[ids]}")
+                here_now.setStyleSheet(f"color: {T.good}; font-weight: bold")
+            else:
+                here_now = theme.muted(QLabel("off"))
+            grid.addWidget(here_now, r, 2)
+            grid.addWidget(QLabel("Buff drives it" if use else "Left as Linux sees it"), r, 3)
+            buttons = QHBoxLayout()
             flip = QPushButton("Leave it" if use else "Use with Buff")
+            flip.setFixedWidth(width)
             flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
-            row.addWidget(flip)
+            buttons.addWidget(flip)
             gone = QPushButton("Forget")
             gone.setToolTip(tip_text("Take it off this list, with any settings given to it. "
                                      "If it's switched on, Buff lets go of it and asks again."))
             gone.clicked.connect(lambda _c=False, i=ids: self.forget_other(i))
-            row.addWidget(gone)
-            self.others_col.addLayout(row)
+            buttons.addWidget(gone)
+            grid.addLayout(buttons, r, 4)
+        self.others_col.addLayout(grid)
         self.show_pads_rule(picks)
         self.show_pins()
 
@@ -3963,6 +3981,12 @@ class AdvancedPage(QWidget):
         proc.finished.connect(done)
         proc.start("pkexec", generic.pads_rule_command(text, str(staged)))
 
+    @staticmethod
+    def controllers_on() -> dict[str, str]:
+        """The controllers on now: ids -> how they're connected ('wireless' / 'wired')."""
+        return {c["ids"]: str(c.get("connection")) for c in status.read().get("controllers") or []
+                if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection")}
+
     def show_pins(self) -> None:
         """Settings per controller: one can keep a profile of its own (a friend's pad, a
         kid's), whatever game runs; the rest follow the game."""
@@ -3985,9 +4009,12 @@ class AdvancedPage(QWidget):
         hint.setWordWrap(True)
         self.others_col.addWidget(theme.muted(hint))
         games = profiles.profiles()
-        for ids, name in sorted(here.items()):
-            row = QHBoxLayout()
-            row.addWidget(QLabel(f"{name} ({ids})"), 1)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setColumnStretch(3, 1)
+        for r, (ids, name) in enumerate(sorted(here.items())):
+            grid.addWidget(QLabel(f"<b>{name}</b>"), r, 0)
+            grid.addWidget(theme.muted(QLabel(ids)), r, 1)
             pick = QComboBox()
             pick.addItem("Follow the game", "")
             for pid, game in games.items():
@@ -3996,8 +4023,8 @@ class AdvancedPage(QWidget):
                 pick.addItem("Always: a deleted profile", pins[ids])
             pick.setCurrentIndex(max(0, pick.findData(pins.get(ids, ""))))
             pick.currentIndexChanged.connect(lambda _i, i=ids, c=pick: self.pin(i, c.currentData()))
-            row.addWidget(pick)
-            self.others_col.addLayout(row)
+            grid.addWidget(pick, r, 2)
+        self.others_col.addLayout(grid)
 
     def pin(self, ids: str, profile: str) -> None:
         try:
