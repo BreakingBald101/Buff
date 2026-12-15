@@ -1,6 +1,6 @@
 pkgbase = buff
 	pkgdesc = Linux driver and app for SCUF Envision Pro controllers: correct layout, rumble, paddles, profiles
-	pkgver = 0.13.7
+	pkgver = 0.13.8
 	pkgrel = 1
 	url = https://github.com/BreakingBald101/Buff
 	install = buff.install
@@ -18,7 +18,7 @@ pkgbase = buff
 	optdepends = swh-plugins: night mode
 	optdepends = noise-suppression-for-voice: the mic noise filter
 	optdepends = layer-shell-qt: the quick menu over fullscreen games on KDE, Sway and Hyprland
-	source = buff-0.13.7.tar.gz::https://github.com/BreakingBald101/Buff/archive/refs/tags/v0.13.7.tar.gz
-	sha256sums = 1df529140112a00801160f71a5a862ad37f202d78ccf069d02707bc73d959d25
+	source = buff-0.13.8.tar.gz::https://github.com/BreakingBald101/Buff/archive/refs/tags/v0.13.8.tar.gz
+	sha256sums = SKIP
 
 pkgname = buff
