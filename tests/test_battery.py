@@ -47,3 +47,24 @@ def test_charge_watch_states():
     assert "Can't read" in w.state(7000)[1]
     w.update(80, 2, wired=False, now=7100)
     assert w.state(7100)[0] == b.DRAINING  # answering again
+
+
+def test_a_garbled_battery_reading_needs_a_second_one(monkeypatch):
+    """At 43% the SCUF once reported 0% and a charging fault: Buff warned "Plug it in now"
+    in a notification that stayed up until clicked."""
+    from buff import driver, status
+    from test_driver import _session_with
+    from buff import tuning
+    said = []
+    monkeypatch.setattr(status, "notify", lambda *a, **k: said.append(a))
+    monkeypatch.setattr(driver, "popup", lambda m: said.append(m))
+    monkeypatch.setattr(driver, "battery_badge", lambda level: None)
+    s = _session_with(tuning.Config())
+    s.battery, s.charge, s.warned, s.kind, s.many, s.player_no = 43, 2, 100, "wireless", False, 1
+    s.battery_now(0, 174)
+    assert s.battery == 43 and said == []  # doubted
+    s.battery_now(43, 2)
+    assert s.battery == 43 and said == []  # it was a glitch
+    s.battery_now(0, 2)
+    s.battery_now(0, 2)  # said twice: believed
+    assert s.battery == 0 and said

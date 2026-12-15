@@ -321,8 +321,10 @@ def notify(title: str, body: str, urgent: bool = False, wait: bool = False) -> N
 def _notify(title: str, body: str, urgent: bool) -> None:
     try:
         if shutil.which("notify-send"):
-            subprocess.run(["notify-send", "--app-name=Buff", "--icon=buff",
-                            f"--urgency={'critical' if urgent else 'normal'}", title, body],
+            # (never "critical": the desktop keeps those up until clicked, and someone
+            # in a game can't, without reaching for the mouse)
+            subprocess.run(["notify-send", "--app-name=Buff", "--icon=buff", "--urgency=normal",
+                            "--expire-time=8000", title, body],
                            timeout=5, check=False, capture_output=True)
         elif shutil.which("gdbus"):
             subprocess.run(["gdbus", "call", "--session", "--dest=org.freedesktop.Notifications",

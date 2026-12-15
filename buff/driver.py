@@ -368,6 +368,14 @@ class Session:
         """A fresh battery reading (any make): warnings, the light, the tray badge."""
         if not hasattr(self, "charge_watch"):
             self.charge_watch = battery.ChargeWatch()
+        if level is not None and self.battery is not None and self.battery - level >= 20 \
+                and getattr(self, "doubted", None) != level:
+            # A battery doesn't lose a fifth in one go: a garbled reading (seen: 0% and a
+            # "charging fault" at 43%) is believed only if the next one says it too.
+            self.doubted = level
+            log.debug("battery read %s%% after %s%%: waiting for the next reading", level, self.battery)
+            return False
+        self.doubted = None
         before = self.charge_watch.state()[0]
         self.charge_watch.update(level, charge, self.kind == "wired")
         state, why = self.charge_watch.state()
@@ -392,7 +400,7 @@ class Session:
         if message:
             who = f"player {self.player_no}'s controller" if self.many else "controller"
             log.info("%s: %s", who, message)
-            status.notify(f"Buff: {who} battery low", message, urgent=level <= 5)
+            status.notify(f"Buff: {who} battery low", message)
             popup(("Player %d: " % self.player_no if self.many else "") + message)
         if changed and getattr(self, "player_no", 1) == 1:
             charging = charge in (status.CHARGING, status.FULL) or self.kind == "wired"
