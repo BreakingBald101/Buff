@@ -1847,7 +1847,7 @@ def follow_sound(cfg: tuning.Config | None = None) -> None:
     want = wanted_output(default, target, present)
     if not want:
         return
-    if not (running and eq.current(cfg.surround, night) and eq.node_id() is not None):
+    if not (running and eq.current(cfg.surround, night) and (target or eq.node_id() is not None)):
         eq.start(gains, want, cfg.surround, night)
         for _ in range(20):
             if eq.node_id() is not None:
@@ -1988,7 +1988,9 @@ def main() -> int:
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_remember = 0.0
-    next_sound = 0.0
+    next_sound = sound_soon = 0.0
+    sound_watch = audio.SoundWatch()
+    sound_watch.start()
     next_check = 0.0
     next_find = 0.0
     waiting_said = False
@@ -2077,10 +2079,15 @@ def main() -> int:
                             log.info("settings reloaded")
                         for se in sessions():  # controllers given their own settings
                             own_settings(se, cfg)
-                    if now >= next_sound:  # Buff's sound chain on the output in use
-                        next_sound = now + 2
+                    if now >= next_sound or (sound_watch.changed.is_set() and now >= sound_soon):
+                        # Buff's sound chain on the output in use: as soon as the sound
+                        # system says something changed, else now and then to be sure
+                        sound_watch.changed.clear()
+                        next_sound = now + (30 if sound_watch.alive else 2)
                         SOUND["cfg"] = cfg
                         audio.serial(follow_sound)
+                    elif not sound_watch.changed.is_set():
+                        sound_soon = now + 0.3  # (several changes at once: one look)
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))

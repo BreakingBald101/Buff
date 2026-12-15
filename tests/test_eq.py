@@ -148,3 +148,15 @@ def test_volume_is_of_the_output_in_use(monkeypatch):
     assert audio.output_in_use() == "speakers"
     monkeypatch.setattr(eq, "target", lambda: None)
     assert audio.output_in_use() == "scuf_headset"
+
+
+def test_what_wakes_the_sound_follower():
+    """Outputs coming and going and the default changing do; volume and streams don't
+    (games open and close streams all the time)."""
+    from buff import audio
+    assert audio.wakes_follow("Event 'new' on sink #80836")
+    assert audio.wakes_follow("Event 'remove' on sink #48056")
+    assert audio.wakes_follow("Event 'change' on server #4294967295")
+    assert not audio.wakes_follow("Event 'change' on sink #48056")  # a volume change
+    assert not audio.wakes_follow("Event 'new' on sink-input #83411")
+    assert not audio.wakes_follow("Event 'remove' on source-output #12")

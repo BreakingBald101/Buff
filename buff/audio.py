@@ -115,6 +115,46 @@ def _names(kind: str) -> list[str]:
     return [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
 
 
+def wakes_follow(line: str) -> bool:
+    """Whether a `pactl subscribe` line means Buff's sound chain may need to move: an
+    output came or went, or the default changed (not volume changes, not streams)."""
+    return bool(re.match(r"Event '(new|remove)' on sink #", line)
+                or re.match(r"Event 'change' on server", line))
+
+
+class SoundWatch:
+    """Told by the sound system the moment an output comes or goes or the default
+    changes (`pactl subscribe`), instead of asking every couple of seconds."""
+
+    def __init__(self) -> None:
+        self.changed = threading.Event()
+        self.alive = False
+
+    def start(self) -> bool:
+        if not shutil.which("pactl"):
+            return False
+        threading.Thread(target=self._listen, daemon=True, name="buff-sound-watch").start()
+        return True
+
+    def _listen(self) -> None:
+        import time
+        while True:
+            try:
+                proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True, env=plain_env())
+            except OSError:
+                self.alive = False
+                return
+            self.alive = True
+            self.changed.set()  # (anything could have changed while it wasn't listening)
+            for line in proc.stdout:
+                if wakes_follow(line):
+                    self.changed.set()
+            proc.wait()
+            self.alive = False  # the sound system restarted: listen again shortly
+            time.sleep(3)
+
+
 def outputs() -> list[str]:
     """Every output (speakers, headphones…), Buff's own left out."""
     return [n for n in _names("sinks") if not n.startswith("buff_")]

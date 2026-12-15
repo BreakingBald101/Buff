@@ -591,6 +591,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
     monkeypatch.setattr(driver.status, "choice", lambda path=None: driver.status.AUTO)
     monkeypatch.setattr(driver.sdnotify, "notify", lambda msg: False)
     monkeypatch.setattr(driver, "follow_sound", lambda cfg=None: None)  # (no real sound)
+    monkeypatch.setattr(driver.audio.SoundWatch, "start", lambda self: False)
     monkeypatch.setattr(driver, "select", types.SimpleNamespace(select=fake_select))
     try:
         assert driver.main() == 0
