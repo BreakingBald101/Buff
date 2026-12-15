@@ -5,7 +5,7 @@ import os
 import pytest
 
 from buff import generic, report, tuning
-from test_generic import PretendPad, pretend_sys
+from test_generic import PAD_KEYS, PretendPad, pretend_sys
 
 RX, RY, RZ = generic.ABS_RX, generic.ABS_RY, generic.ABS_RZ
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
@@ -249,3 +249,88 @@ def test_the_app_hears_the_gyro(tmp_path):
     assert livefeed.parse_gyro(b'{"gyro": [1e9, "x"]}') is None
     app.close()
 
+
+
+# ---- an Xbox pad's Share button under xpadneo (Bluetooth) --------------------------------
+
+def test_xpadneos_keyboard_device_is_found_for_the_share_button(tmp_path, monkeypatch):
+    root = pretend_sys(tmp_path, monkeypatch)
+    hid = "virtual/misc/uhid/0005:045E:0B13.008D"
+    add_device(root, 10, f"{hid}/input/input20", "Xbox Wireless Controller", PAD_KEYS, {0, 1, 2, 3, 4, 5}, set())
+    add_device(root, 11, f"{hid}/input/input21", "Xbox Wireless Controller Keyboard",
+               {1, 28, generic.XPADNEO_SHARE, 103, 105, 106, 108}, set(), set())
+    add_device(root, 12, f"{hid}/input/input22", "Xbox Wireless Controller Consumer Control",
+               {632}, set(), set())
+    assert generic.siblings("/dev/input/event10") == {"keys": "/dev/input/event11"}
+
+
+def test_the_share_key():
+    k = generic.ShareKey()
+    assert not k.event(EV_KEY, 1, 1)  # (Esc: xpadneo's mouse mode, not Share)
+    assert k.event(EV_KEY, generic.XPADNEO_SHARE, 1) and k.pressed() == {"SHARE"}
+    assert not k.event(EV_KEY, generic.XPADNEO_SHARE, 2)  # (held: repeats change nothing)
+    assert k.event(EV_KEY, generic.XPADNEO_SHARE, 0) and k.pressed() == set()
+
+
+def test_the_rule_lets_buff_read_an_xbox_pads_share_button(tmp_path):
+    text = generic.pads_rule_text({"045e:0b13": True, "054c:09cc": True})
+    share = [line for line in text.splitlines() if 'TAG+="uaccess"' in line]
+    assert share == ['SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="045e", '
+                     'ATTRS{id/product}=="0b13", ATTRS{name}=="* Keyboard", TAG+="uaccess"']  # Xbox only
+    rule = tmp_path / "72-buff-pads.rules"
+    rule.write_text(generic.pads_rule_text({"045e:0b13": True}).replace("\n# Buff's pad, and", "\n# Buff's pad,", 1))
+    assert not generic.pads_rule_current({"045e:0b13": True}, str(rule))  # an older rule: offered again
+    rule.write_text(generic.pads_rule_text({"045e:0b13": True}))
+    assert generic.pads_rule_current({"045e:0b13": True}, str(rule))
+    assert generic.pads_rule_current({}, str(tmp_path / "none.rules"))  # none wanted, none there
+
+
+def xbox_session(monkeypatch, keys_open: bool):
+    import evdev
+    from buff import driver, extras
+    from buff.pad import VirtualKeyboard, VirtualPad
+    from test_driver import FakeUI
+    made = {}
+
+    def open_device(node):
+        if node == "/dev/input/event11":
+            if not keys_open:
+                raise PermissionError(13, "Permission denied")
+            made[node] = PretendSide(node, {})
+        else:
+            made[node] = PretendPad(node)
+        return made[node]
+    monkeypatch.setattr(evdev, "InputDevice", open_device)
+    monkeypatch.setattr(generic, "driver_of", lambda node: "xpadneo")
+    monkeypatch.setattr(generic, "siblings", lambda node: {"keys": "/dev/input/event11"})
+    monkeypatch.setattr(generic, "battery_supply", lambda node: None)
+    monkeypatch.setattr(driver, "menu_button", lambda: "none")
+    cfg = tuning.Config()
+    cfg.buttons["SHARE"] = "key:F12"  # (Steam's screenshot key, as xpadneo would have sent)
+    pad = VirtualPad(FakeUI())
+    kbd = VirtualKeyboard(FakeUI())
+    se = driver.GenericSession("/dev/input/event10", pad, cfg, kbd, extras.VirtualMouse(FakeUI()))
+    return se, made, kbd
+
+
+def test_share_on_bluetooth_works_once_buff_may_read_it(monkeypatch):
+    from evdev import ecodes as E
+    se, made, kbd = xbox_session(monkeypatch, keys_open=True)
+    keys = made["/dev/input/event11"]
+    assert keys.grabbed  # the desktop no longer gets xpadneo's F12 as well
+    found = se.capabilities()
+    assert "SHARE" in found["buttons"] and "share_locked" not in found["features"]
+    se.take(report.State())
+    keys.send((EV_KEY, generic.XPADNEO_SHARE, 1))
+    se.read_side(keys.fd)
+    assert (E.EV_KEY, E.KEY_F12, 1) in kbd.ui.events  # Share did what it's set to
+    se.close(wait=False)
+    assert not keys.grabbed and keys.closed
+
+
+def test_share_buff_may_not_read_yet_is_shown_as_such(monkeypatch):
+    se, _made, _kbd = xbox_session(monkeypatch, keys_open=False)
+    found = se.capabilities()
+    assert "SHARE" in found["buttons"] and "share_locked" in found["features"]
+    assert se.fds() == [se.fd]
+    se.close(wait=False)

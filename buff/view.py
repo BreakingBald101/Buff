@@ -224,6 +224,7 @@ class ControllerView(QWidget):
         # gets no light panel, G keys or Player button, and only the extras it has
         self.only: set[str] | None = None
         self.family: str | None = None  # whose outline to draw (see SHAPES); None: the SCUF
+        self.locked: set[str] = set()  # buttons it has that Buff can't read yet: drawn dimmed
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -498,6 +499,9 @@ class ControllerView(QWidget):
         small rounded square)."""
         x, y = sh.share
         self._style(p, "SHARE", FACE_FILL)
+        if "SHARE" in self.locked:  # there, but Buff can't read it yet: dashed, never lit
+            p.setPen(QPen(PART_EDGE, 1.5, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
         if sh.body == "nintendo":
             p.drawRoundedRect(QRectF(x - 13, y - 13, 26, 26), 5, 5)
             p.setPen(Qt.PenStyle.NoPen)

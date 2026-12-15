@@ -1362,6 +1362,8 @@ class GenericSession(Session):
 
     touch: generic.Touch | None = None
     motion: generic.Motion | None = None
+    share: generic.ShareKey | None = None
+    share_locked = False  # it has a Share button Buff isn't allowed to read yet
 
     def open_side(self, node: str) -> dict:
         """The pad's touchpad and motion sensors, grabbed too (the desktop would take the
@@ -1373,11 +1375,19 @@ class GenericSession(Session):
             try:
                 d = evdev.InputDevice(there)
             except OSError as e:
-                log.info("couldn't open the controller's %s (%s); going on without it", kind, e)
+                if kind == "keys" and isinstance(e, PermissionError):
+                    self.share_locked = True
+                    log.info("the controller's Share button needs Tools -> Other controllers' "
+                             "rule before Buff can read it")
+                else:
+                    log.info("couldn't open the controller's %s (%s); going on without it", kind, e)
                 continue
             try:
                 absinfo = dict(d.capabilities(absinfo=True).get(ecodes.EV_ABS, []))
-                if kind == "touchpad":
+                if kind == "keys":
+                    self.share = generic.ShareKey()
+                    handler = self.share
+                elif kind == "touchpad":
                     code = generic.ABS_X if generic.ABS_X in absinfo else generic.ABS_MT_POSITION_X
                     ai = absinfo[code]
                     self.touch = generic.Touch(code, ai.min, ai.max)
@@ -1409,7 +1419,9 @@ class GenericSession(Session):
         now = time.monotonic()
         moved = touched = False
         for ev in events:
-            if handler is self.touch:
+            if handler is self.share:
+                touched |= self.share.event(ev.type, ev.code, ev.value)
+            elif handler is self.touch:
                 touched |= self.touch.event(ev.type, ev.code, ev.value)
             else:
                 moved |= self.motion.event(ev.type, ev.code, ev.value, now)
@@ -1428,6 +1440,10 @@ class GenericSession(Session):
         more = [f for f, there in (("battery", getattr(self, "supply", None)), ("gyro", self.motion))
                 if there and f not in found["features"]]
         zones = [z for z in generic.TOUCH_ZONES if self.touch and z not in found["buttons"]]
+        if (self.share or self.share_locked) and "SHARE" not in found["buttons"] + zones:
+            zones.append("SHARE")
+        if self.share_locked and "share_locked" not in found["features"]:
+            more.append("share_locked")  # (the app draws it dimmed, and says how to fix it)
         if more or zones:
             found = {**found, "features": sorted(found["features"] + more),
                      "buttons": sorted(found["buttons"] + zones)}
@@ -1461,6 +1477,8 @@ class GenericSession(Session):
     def take(self, st: report.State, raw: str = "") -> None:
         if self.touch is not None and self.touch.down:
             st.pressed |= self.touch.pressed()
+        if self.share is not None and self.share.down:
+            st.pressed |= self.share.pressed()
         if LIVE.wanted(time.monotonic()):
             LIVE.send(getattr(self, "player_no", 1), st)  # as it arrived, before any setting
         super().take(st, raw)

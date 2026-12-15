@@ -472,10 +472,15 @@ def pads_rule_text(picks: dict[str, bool]) -> str:
         v, p = m.groups()
         lines += [f'KERNEL=="hidraw*", ATTRS{{idVendor}}=="{v}", ATTRS{{idProduct}}=="{p}", TAG-="uaccess"',
                   f'KERNEL=="hidraw*", KERNELS=="*{v.upper()}:{p.upper()}*", TAG-="uaccess"']
+        if v == "045e":  # xpadneo's Share button (see XPADNEO_SHARE): Buff may read it
+            # (udev's ATTRS must all match ONE parent: the input device has all three)
+            lines.append(f'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{{id/vendor}}=="{v}", '
+                         f'ATTRS{{id/product}}=="{p}", ATTRS{{name}}=="* Keyboard", TAG+="uaccess"')
     if not lines:
         return ""
     return ("# Made by Buff (Tools -> Other controllers): games read these pads only through\n"
-            "# Buff's pad. Buff's uninstaller removes this file.\n" + "\n".join(lines) + "\n")
+            "# Buff's pad, and Buff may read an Xbox pad's Share button on Bluetooth.\n"
+            "# Buff's uninstaller removes this file.\n" + "\n".join(lines) + "\n")
 
 
 def pads_rule_ids(path: str = PADS_RULE) -> set[str]:
@@ -486,6 +491,15 @@ def pads_rule_ids(path: str = PADS_RULE) -> set[str]:
         return set()
     return {f"{v}:{p}" for v, p in re.findall(
         r'ATTRS\{idVendor\}=="([0-9a-f]{4})", ATTRS\{idProduct\}=="([0-9a-f]{4})"', text)}
+
+
+def pads_rule_current(picks: dict[str, bool], path: str = PADS_RULE) -> bool:
+    """Whether the installed rule is the one these choices make (none, if none)."""
+    try:
+        have = Path(path).read_text()
+    except (OSError, ValueError):
+        have = ""
+    return have == pads_rule_text(picks)
 
 
 def pads_rule_command(text: str, staged: str) -> list[str]:
@@ -511,6 +525,26 @@ ABS_MT_POSITION_X = 0x35
 BTN_LEFT = 0x110
 PROP_BUTTONPAD, PROP_ACCELEROMETER = 2, 6
 TOUCH_ZONES = ("TOUCH_L", "TOUCH_C", "TOUCH_R")
+# xpadneo (an add-on driver for Xbox pads on Bluetooth) moves the Share button off the
+# gamepad onto a "Keyboard" device of its own, as F12 (its BTN_SHARE). That device is
+# a keyboard, so only the system may read it until the pads rule lets the person do so.
+XPADNEO_SHARE = 88  # KEY_F12
+
+
+class ShareKey:
+    """xpadneo's Share button, read from its Keyboard device."""
+
+    def __init__(self) -> None:
+        self.down = False
+
+    def event(self, etype: int, code: int, value: int) -> bool:
+        if etype == EV_KEY and code == XPADNEO_SHARE and bool(value) != self.down:
+            self.down = bool(value)
+            return True
+        return False
+
+    def pressed(self) -> set[str]:
+        return {"SHARE"} if self.down else set()
 
 
 def siblings(node: str, root: str | None = None) -> dict[str, str]:
@@ -534,6 +568,8 @@ def siblings(node: str, root: str | None = None) -> dict[str, str]:
         elif BTN_LEFT in keys and axes & {ABS_X, ABS_MT_POSITION_X} and (
                 PROP_BUTTONPAD in props or _read(f"{dev}/name").endswith("Touchpad")):
             out.setdefault("touchpad", there)
+        elif XPADNEO_SHARE in keys and _read(f"{dev}/name").endswith(" Keyboard"):
+            out.setdefault("keys", there)  # xpadneo's: an Xbox pad's Share button, on Bluetooth
     return out
 
 

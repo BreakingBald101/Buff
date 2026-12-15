@@ -312,6 +312,7 @@ class TestPage(QWidget):
             v.only = ({b for b in can.get("buttons") or [] if isinstance(b, str)}
                       if can and family not in (None, "scuf") else None)
             v.family = family if family in drawn.SHAPES else None
+            v.locked = {"SHARE"} if "share_locked" in ((can or {}).get("features") or []) else set()
             v.update()
 
     def picked_other(self) -> None:
@@ -334,6 +335,12 @@ class TestPage(QWidget):
             self.drop()
             if not self.live_listen(c["player"]):
                 self.note.setText("Can't hear the driver: is it running?")
+            elif "SHARE" in self.view.locked:
+                self.note.setText("Press anything: it lights up. The dashed Share button needs "
+                                  "Buff's permission first: Tools → Other controllers.")
+            else:
+                self.note.setText("Press anything: it lights up. This shows what the controller "
+                                  "sends, before your settings.")
             return
         if self.fd is not None:
             return
@@ -3954,7 +3961,7 @@ class AdvancedPage(QWidget):
         have = generic.pads_rule_ids()
         if not want and not have:
             return
-        if want == have:
+        if generic.pads_rule_current(picks):
             done = QLabel("Games read these pads only through Buff. (After changing this, "
                           "unplug a pad and plug it back in, or switch it off and on.)")
             done.setWordWrap(True)
@@ -3962,7 +3969,8 @@ class AdvancedPage(QWidget):
             return
         note = QLabel("Steam and many games can also read some pads directly (PlayStation and "
                       "Switch ones especially), so a press may arrive twice: from the pad and "
-                      "from Buff. Buff can stop that for the pads it drives.")
+                      "from Buff. Buff can stop that for the pads it drives. The same small rule "
+                      "lets Buff read an Xbox controller's Share button on Bluetooth.")
         note.setWordWrap(True)
         self.others_col.addWidget(note)
         text = generic.pads_rule_text(picks)
