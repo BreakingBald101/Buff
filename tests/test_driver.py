@@ -1563,8 +1563,8 @@ def test_a_controller_switched_on_while_looked_for_is_buzzed(monkeypatch):
     and the next controller to come on buzzes and flashes at once. One that goes is
     remembered, with its battery, for the Find box."""
     waited = []
-    monkeypatch.setattr(driver.status, "stop_waiting",
-                        lambda real=status.stop_waiting: (waited.append(1), real()))
+    monkeypatch.setattr(driver.status, "found_it",
+                        lambda name, real=status.found_it: (waited.append(1), real(name)))
     status.wait_to_find(600, ["045e:0b13"])  # looking for the Xbox pad: the SCUF is left alone
     try:
         run_players(monkeypatch, {}, look_at=99, stop_at=4)
@@ -1576,3 +1576,14 @@ def test_a_controller_switched_on_while_looked_for_is_buzzed(monkeypatch):
     assert waited == [1]  # the lost one, coming on, was buzzed, and the wait is over
     gone = status.last_seen()["1b1c:3a08"]
     assert gone["name"] == "SCUF Envision Pro V2" and gone["battery"] == 80 and gone["at"] > 0
+
+
+def test_a_press_stops_the_finding_buzz():
+    s = _session_with(tuning.Config())
+    s.find(100.0)
+    s.found_by({"A"}, 100.2)  # the press that woke it, likely: keep going
+    assert s.finding_until == 110.0
+    s.found_by(set(), 103.0)
+    assert s.finding_until == 110.0
+    s.found_by({"A"}, 103.0)
+    assert s.finding_until == 103.0  # found: stops (find_tick puts the light back)

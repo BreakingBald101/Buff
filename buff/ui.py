@@ -803,6 +803,7 @@ class FindBox(QGroupBox):
         self.wait_text = QLabel()
         self.wait_button = QPushButton()
         self.wait_button.clicked.connect(self.toggle_wait)
+        self.waiting = False
         wait_row.addWidget(self.wait_text)
         wait_row.addWidget(self.wait_button)
         wait_row.addStretch(1)
@@ -820,8 +821,8 @@ class FindBox(QGroupBox):
                 if ids not in on]
 
     def toggle_wait(self) -> None:
-        if status.waiting_for() is not None:
-            status.stop_waiting()
+        if self.waiting:  # (what the button said, not what the file says by now: if it
+            status.stop_waiting()  # was found a moment ago, Stop mustn't start a new wait)
             self.show_note(self.note)
             return
         off = self.off_ones()
@@ -861,7 +862,9 @@ class FindBox(QGroupBox):
         self.seen.setText("\n".join(lines))
         self.seen.setVisible(bool(lines))
         until, wanted = status.waiting_until(), status.waiting_for()
-        if until and wanted is not None:
+        self.waiting = bool(until and wanted is not None)
+        got = status.found()
+        if self.waiting:
             names = {ids: name for ids, name in self.off_ones()}
             who = (" or ".join(names.get(i, i) for i in wanted) if wanted
                    else "the next controller switched on")
@@ -869,6 +872,11 @@ class FindBox(QGroupBox):
                 f"Waiting for {who}: it buzzes and flashes the moment it's switched on (until "
                 f"{_time.strftime('%H:%M', _time.localtime(until))}). Others are left alone.")
             self.wait_button.setText("Stop waiting")
+        elif got:
+            self.wait_text.setText(
+                f"Found: {got[0]} came on at {_time.strftime('%H:%M', _time.localtime(got[1]))} "
+                "and buzzed. Press any button on it to stop the buzzing.")
+            self.wait_button.setText("Look for another")
         else:
             self.wait_text.setText("If it's off: wait for someone to switch it on (or sit on "
                                    "it), then buzz it at once.")

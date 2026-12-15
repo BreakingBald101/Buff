@@ -79,3 +79,37 @@ def test_waiting_to_find_and_last_seen(monkeypatch):
     status.forget_last_seen("045e:0b13")
     assert list(status.last_seen()) == ["1b1c:3a08"]
     assert ui.seen_ago(now - 3 * 86400, now).startswith("on ")
+
+
+def test_found_ends_the_wait_and_says_so():
+    from buff import status
+    status.wait_to_find(60, ["045e:0b13"])
+    status.found_it("Xbox controller")
+    assert status.waiting_for() is None and status.waiting_until() is None
+    assert status.found()[0] == "Xbox controller"
+    status.stop_waiting()
+    assert status.found() is None
+
+
+def test_stop_after_its_found_doesnt_start_a_new_wait(monkeypatch):
+    """The button said Stop waiting; a moment before the click the controller came on.
+    The click must not start looking again (it did: the next one on buzzed too)."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from buff import status, ui
+    app = QApplication.instance() or QApplication([])
+    box = ui.FindBox()
+    status.wait_to_find(60, ["045e:0b13"])
+    box.show_note({})
+    assert box.wait_button.text() == "Stop waiting"
+    status.found_it("Xbox controller")  # (the driver, between the refresh and the click)
+    box.wait_button.click()
+    assert status.waiting_for() is None and status.found() is None
+    box.show_note({})
+    assert box.wait_button.text() == "Buzz it when it's switched on"
+    status.found_it("Xbox controller")
+    box.show_note({})
+    assert box.wait_text.text().startswith("Found: Xbox controller came on at")
+    status.stop_waiting()
+    assert app

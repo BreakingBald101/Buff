@@ -82,6 +82,8 @@ def _wait() -> tuple[float, list[str]] | None:
         return None
     if isinstance(data, (int, float)):  # (written before it named the controller)
         data = {"until": data}
+    if isinstance(data, dict) and "found" in data:  # over: it was found
+        return None
     if not isinstance(data, dict) or not isinstance(data.get("until"), (int, float)):
         return None
     if data["until"] <= time.time():
@@ -104,6 +106,29 @@ def wanted_now(ids: str) -> bool:
 
 def stop_waiting() -> None:
     FIND_WAIT_PATH.unlink(missing_ok=True)
+
+
+def found_it(name: str) -> None:
+    """The driver: the controller looked for came on (and is buzzing). The wait is over;
+    the app says which, and when."""
+    import time
+    try:
+        FIND_WAIT_PATH.write_text(json.dumps({"found": name, "at": round(time.time())}))
+    except OSError:
+        pass
+
+
+def found() -> tuple[str, float] | None:
+    """(name, when) of the controller found in the last 10 minutes, if one was."""
+    import time
+    try:
+        data = json.loads(FIND_WAIT_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("found"), str) \
+            or not isinstance(data.get("at"), (int, float)) or time.time() - data["at"] > 600:
+        return None
+    return data["found"], float(data["at"])
 
 
 def waiting_until() -> float | None:

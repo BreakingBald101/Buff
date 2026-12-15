@@ -615,6 +615,7 @@ class Session:
                           sticks=[st.lx, st.ly, st.rx, st.ry], triggers=[st.lt, st.rt])
         was_dim = self.soft and self.cfg.dim_idle and self.dimmed
         self.last_input = time.monotonic()
+        self.found_by(st.pressed, self.last_input)
         if self.resting or was_dim:  # back in use: show the colour again
             self.resting = False
             self.apply_lights()
@@ -1170,8 +1171,17 @@ class Session:
     FIND_FOR = 10.0  # seconds of buzzing and flashing
 
     def find(self, now: float) -> None:
-        """Help someone find the controller: pulse the motors and flash the light."""
+        """Help someone find the controller: pulse the motors and flash the light (until
+        it's done, or a button on it is pressed)."""
+        self.find_started = now
         self.finding_until = now + self.FIND_FOR
+
+    def found_by(self, pressed: set, now: float) -> None:
+        """A button pressed while it buzzes: it's found, stop. (Not in the first half
+        second: that's likely the press that switched it on.)"""
+        if pressed and now < getattr(self, "finding_until", 0.0) \
+                and now - getattr(self, "find_started", 0.0) > 0.5:
+            self.finding_until = now  # find_tick puts its light back as it was
 
     def find_tick(self, now: float) -> None:
         until = getattr(self, "finding_until", 0.0)
@@ -2118,7 +2128,7 @@ def main() -> int:
                             se.apply_audio()
                             if status.wanted_now(  # the app's "buzz it when it's switched on"
                                     f"{se.match.vendor:04x}:{se.match.product:04x}"):
-                                status.stop_waiting()
+                                status.found_it(se.match.name)
                                 se.find(now)
                                 log.info("player %d's controller was switched on while being "
                                          "looked for: buzzing and flashing it", n)
