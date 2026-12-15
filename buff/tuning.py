@@ -652,7 +652,10 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     if dz == 0 and outer == 1 and curve == 1:
         if xs == 1 and ys == 1:
             return x, y  # untouched: keeps the stick's own square corners
-        return _clamp16(speed(x / 32767, xs) * 32767), _clamp16(speed(y / 32767, ys) * 32767)
+        m = min(1.0, math.hypot(x, y) / 32767)  # (past 1 in the corners: kept as they are)
+        if m == 0:
+            return 0, 0
+        return _clamp16(x * speed(m, xs) / m), _clamp16(y * speed(m, ys) / m)
     fx, fy = x / 32767, y / 32767
     mag = math.hypot(fx, fy)
     if mag == 0:
@@ -663,7 +666,11 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     scaled = min(1.0, scaled) ** curve
     scaled = anti + (1 - anti) * scaled
     k = scaled / mag
-    return _clamp16(speed(fx * k, xs) * 32767), _clamp16(speed(fy * k, ys) * 32767)
+    # Each direction's speed is worked out from how far the stick is pushed overall, not
+    # along that direction alone, so a push keeps its direction (a wheel menu picks what
+    # it points at) and a full push is full tilt whatever the speeds.
+    sx, sy = (speed(scaled, s) / scaled if scaled else 0.0 for s in (xs, ys))
+    return _clamp16(fx * k * sx * 32767), _clamp16(fy * k * sy * 32767)
 
 
 def speed(v: float, s: float) -> float:

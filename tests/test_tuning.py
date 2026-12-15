@@ -40,7 +40,7 @@ def test_battery_saving_lights():
 def test_separate_left_right_and_up_down_speed():
     c = tuning.Config(x_speed=0.5, y_speed=2.0)
     x, y = tuning.stick(20000, 10000, c)
-    assert x < 20000 * 0.75 and y == 20000  # slower part way; above 100%: sooner
+    assert x < 20000 * 0.75 and y > 10000 * 1.4  # slower part way; above 100%: sooner
     assert tuning.stick(32767, 32767, c) == (32767, 32767)  # full push: full, either way
     assert tuning.stick(0, 0, c) == (0, 0)
     # with a dead zone and curve, speed is applied after the shaping
@@ -149,3 +149,41 @@ def test_overlay_checks_unsaved_history_settings():
     assert v("opacity", float("nan")) is None and v("opacity", 0.1) == 0.3
     assert v("size", {"x": 1}) is None and v("size", "large") == "large"
     assert v("position", "moon") is None and v("timing", 1) is None
+
+
+def test_every_stick_setting_still_reaches_full_tilt():
+    """Wheel menus (and full-speed running) need a full push to reach the edge, in any
+    kind of game: no mix of the stick settings may stop it, or make a further push give
+    less. (Sniper mode, a deliberate slow-down while its button is held, isn't a setting
+    of the stick's shape.)"""
+    import itertools
+    import math
+    dzs, outers, curves = (0, 0.05, 0.2, 0.5), (0.5, 0.8, 1.0), (0.5, 1.0, 1.5, 3.0)
+    speeds, antis = (0.25, 0.6, 1.0, 1.5, 2.0), (0, 0.1, 0.4)
+    for dz, outer, curve, xs, ys, anti in itertools.product(dzs, outers, curves, speeds, speeds, antis):
+        if dz >= outer:
+            continue
+        c = tuning.Config(deadzone=dz, outer=outer, curve=curve, x_speed=xs, y_speed=ys, anti=anti)
+        for angle in range(0, 360, 15):
+            fx, fy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+            x, y = tuning.stick(round(fx * 32767), round(fy * 32767), c)
+            assert math.hypot(x, y) >= 0.97 * 32767, (dz, outer, curve, xs, ys, anti, angle, x, y)
+        last = -1
+        for v in range(0, 32768, 1024):  # pushing further never gives less
+            out = tuning.stick(v, 0, c)[0]
+            assert out >= last, (dz, outer, curve, xs, anti, v)
+            last = out
+
+
+def test_speed_keeps_the_direction_of_a_push():
+    """Applied to each direction on its own, a slower speed bent a push at 15 degrees to
+    about 5: a wheel menu would pick the wrong item."""
+    import math
+    for c in (tuning.Config(x_speed=0.5, y_speed=0.5),
+              tuning.Config(x_speed=0.5, y_speed=0.5, deadzone=0.1, curve=1.5)):
+        for angle in (15, 40, 75, 200):
+            fx, fy = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+            for push in (0.4, 0.8, 1.0):
+                x, y = tuning.stick(round(fx * push * 32767), round(fy * push * 32767), c)
+                got = math.degrees(math.atan2(y, x)) % 360
+                assert abs(got - angle) < 1, (angle, push, got)
