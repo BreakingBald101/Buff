@@ -56,6 +56,12 @@ def test_waiting_to_find_and_last_seen(monkeypatch):
     assert status.waiting_until() is None
     status.FIND_WAIT_PATH.write_text(f"{time.time() - 1:.0f}")
     assert status.waiting_until() is None  # an old wait is over
+    status.wait_to_find(60, ["045e:0b13"])
+    assert status.wanted_now("045e:0b13") and not status.wanted_now("1b1c:3a08")
+    status.wait_to_find(60)  # (knowing none: whichever comes on)
+    assert status.waiting_for() == [] and status.wanted_now("1b1c:3a08")
+    status.FIND_WAIT_PATH.write_text(f"{time.time() + 60:.0f}")  # an older app's wait
+    assert status.wanted_now("1b1c:3a08")
     status.FIND_WAIT_PATH.unlink()
     status.ask_find()
     assert status.FIND_PATH.read_text() == "all"

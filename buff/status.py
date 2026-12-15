@@ -62,14 +62,44 @@ def ask_find(others: bool = False) -> None:
         pass
 
 
-def wait_to_find(seconds: float = 3600) -> None:
-    """Buzz and flash the next controller to be switched on, for the next `seconds`: a
-    switched-off controller can't be reached, so catch it the moment it wakes."""
+def wait_to_find(seconds: float = 3600, ids: list[str] | None = None) -> None:
+    """Buzz and flash a lost controller the moment it's switched on, for the next
+    `seconds`: one that's off can't be reached. ids: the lost ones ("vvvv:pppp"; none:
+    whichever comes on first). Others switched on meanwhile are left alone."""
     import time
     try:
-        FIND_WAIT_PATH.write_text(f"{time.time() + seconds:.0f}")
+        FIND_WAIT_PATH.write_text(json.dumps({"until": round(time.time() + seconds),
+                                              "ids": list(ids or [])}))
     except OSError:
         pass
+
+
+def _wait() -> tuple[float, list[str]] | None:
+    import time
+    try:
+        data = json.loads(FIND_WAIT_PATH.read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, (int, float)):  # (written before it named the controller)
+        data = {"until": data}
+    if not isinstance(data, dict) or not isinstance(data.get("until"), (int, float)):
+        return None
+    if data["until"] <= time.time():
+        return None
+    ids = data.get("ids")
+    return float(data["until"]), [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+
+def waiting_for() -> list[str] | None:
+    """The controllers being waited for ([]: any), or None if not waiting."""
+    w = _wait()
+    return None if w is None else w[1]
+
+
+def wanted_now(ids: str) -> bool:
+    """Whether this controller, just switched on, is the one being looked for."""
+    w = waiting_for()
+    return w is not None and (not w or ids in w)
 
 
 def stop_waiting() -> None:
@@ -78,12 +108,8 @@ def stop_waiting() -> None:
 
 def waiting_until() -> float | None:
     """When waiting to find a controller ends (None: not waiting, or it's over)."""
-    import time
-    try:
-        until = float(FIND_WAIT_PATH.read_text().strip())
-    except (OSError, ValueError):
-        return None
-    return until if until > time.time() else None
+    w = _wait()
+    return None if w is None else w[0]
 
 
 def last_seen() -> dict[str, dict]:

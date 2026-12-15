@@ -2116,7 +2116,8 @@ def main() -> int:
                             se.apply_sleep()
                             se.apply_lights()
                             se.apply_audio()
-                            if status.waiting_until():  # the app's "buzz it when it's switched on"
+                            if status.wanted_now(  # the app's "buzz it when it's switched on"
+                                    f"{se.match.vendor:04x}:{se.match.product:04x}"):
                                 status.stop_waiting()
                                 se.find(now)
                                 log.info("player %d's controller was switched on while being "

@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -808,11 +809,35 @@ class FindBox(QGroupBox):
         col.addLayout(wait_row)
         self.show_note({})
 
+    def off_ones(self) -> list[tuple[str, str]]:
+        """(ids, name) of the remembered controllers that are off, most recent first."""
+        note = self.note
+        on = {c.get("ids") for c in note.get("controllers") or [] if isinstance(c, dict)} \
+            if note.get("connected") else set()
+        seen = status.last_seen()
+        return [(ids, e.get("name") or ids)
+                for ids, e in sorted(seen.items(), key=lambda kv: -float(kv[1].get("at") or 0))
+                if ids not in on]
+
     def toggle_wait(self) -> None:
-        if status.waiting_until():
+        if status.waiting_for() is not None:
             status.stop_waiting()
-        else:
-            status.wait_to_find(self.WAIT_FOR)
+            self.show_note(self.note)
+            return
+        off = self.off_ones()
+        if len(off) <= 1:  # the one that's off (or, knowing none yet, whichever comes on)
+            self.wait_for([ids for ids, _ in off])
+            return
+        menu = QMenu(self)  # which one is lost?
+        for ids, name in off:
+            menu.addAction(name).triggered.connect(lambda _=False, i=ids: self.wait_for([i]))
+        menu.addSeparator()
+        menu.addAction("Any of them").triggered.connect(
+            lambda: self.wait_for([ids for ids, _ in off]))
+        menu.exec(self.wait_button.mapToGlobal(self.wait_button.rect().bottomLeft()))
+
+    def wait_for(self, ids: list[str]) -> None:
+        status.wait_to_find(self.WAIT_FOR, ids)
         self.show_note(self.note)
 
     def show_note(self, note: dict) -> None:
@@ -835,11 +860,14 @@ class FindBox(QGroupBox):
         lines = last_seen_lines(status.last_seen(), {c.get("ids") for c in on})
         self.seen.setText("\n".join(lines))
         self.seen.setVisible(bool(lines))
-        until = status.waiting_until()
-        if until:
+        until, wanted = status.waiting_until(), status.waiting_for()
+        if until and wanted is not None:
+            names = {ids: name for ids, name in self.off_ones()}
+            who = (" or ".join(names.get(i, i) for i in wanted) if wanted
+                   else "the next controller switched on")
             self.wait_text.setText(
-                "Waiting: the next controller switched on buzzes and flashes (until "
-                f"{_time.strftime('%H:%M', _time.localtime(until))}).")
+                f"Waiting for {who}: it buzzes and flashes the moment it's switched on (until "
+                f"{_time.strftime('%H:%M', _time.localtime(until))}). Others are left alone.")
             self.wait_button.setText("Stop waiting")
         else:
             self.wait_text.setText("If it's off: wait for someone to switch it on (or sit on "

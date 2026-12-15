@@ -1565,11 +1565,14 @@ def test_a_controller_switched_on_while_looked_for_is_buzzed(monkeypatch):
     waited = []
     monkeypatch.setattr(driver.status, "stop_waiting",
                         lambda real=status.stop_waiting: (waited.append(1), real()))
-    status.wait_to_find(600)
+    status.wait_to_find(600, ["045e:0b13"])  # looking for the Xbox pad: the SCUF is left alone
     try:
+        run_players(monkeypatch, {}, look_at=99, stop_at=4)
+        assert waited == [] and status.waiting_for() == ["045e:0b13"]
+        status.wait_to_find(600, ["1b1c:3a08"])  # looking for the SCUF
         run_players(monkeypatch, {5: [("remove", "/dev/hidrawA")]}, look_at=99, stop_at=8)
     finally:
         status.FIND_WAIT_PATH.unlink(missing_ok=True)
-    assert waited == [1]  # the one that came on was buzzed, and the wait is over
+    assert waited == [1]  # the lost one, coming on, was buzzed, and the wait is over
     gone = status.last_seen()["1b1c:3a08"]
     assert gone["name"] == "SCUF Envision Pro V2" and gone["battery"] == 80 and gone["at"] > 0
