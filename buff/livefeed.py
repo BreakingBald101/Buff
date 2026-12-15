@@ -84,6 +84,15 @@ def parse(data: bytes) -> report.State | None:
     return report.State(lx, ly, rx, ry, lt, rt, pressed)
 
 
+def player_of(data: bytes) -> int | None:
+    """Which player's controller a message is about (None: not said)."""
+    try:
+        p = json.loads(data).get("p")
+    except (ValueError, AttributeError):
+        return None
+    return p if isinstance(p, int) and not isinstance(p, bool) else None
+
+
 def parse_gyro(data: bytes) -> tuple[float, float] | None:
     """A gyro message's turning speeds, or None if it isn't one."""
     try:
@@ -101,6 +110,7 @@ class Listener:
                  on_gyro=None) -> None:
         self.path = (folder or _folder()) / f"buff-live-{name}.sock"
         self.on_state, self.parent, self.on_gyro = on_state, parent, on_gyro
+        self.player: int | None = None  # only this player's controller (None: any)
         self.sock: socket.socket | None = None
         self.notifier = None
 
@@ -139,6 +149,8 @@ class Listener:
                 data = self.sock.recv(4096)
             except (BlockingIOError, OSError):
                 break
+            if self.player is not None and player_of(data) != self.player:
+                continue
             if b'"gyro"' in data:
                 gyro = data
             else:

@@ -78,6 +78,25 @@ w.advanced.show_others()
 app.processEvents()
 picks = [c for c in w.advanced.others_inner.findChildren(QComboBox)]
 assert len(picks) == 1 and picks[0].itemText(0) == "Follow the game"
+# two controllers on: the Test tab offers both and draws the chosen one as itself
+XBOX_CAN = {**BARE, "buttons": BARE["buttons"] + ["SHARE"], "family": "xbox"}
+SCUF_CAN = {**BARE, "family": "scuf"}
+status.read = lambda: {"connected": True, "controllers": [
+    {"player": 1, "name": "SCUF Envision Pro V2", "connection": "wireless", "can": SCUF_CAN},
+    {"player": 2, "name": "Xbox controller", "connection": "wireless", "can": XBOX_CAN}]}
+w.test.connect()
+assert not w.test.pick_row.isHidden() and w.test.pick.count() == 2
+assert w.test.view.family in (None, "scuf")  # player 1 first
+w.test.pick.setCurrentIndex(1)
+assert w.test.view.family == "xbox" and "SHARE" in w.test.view.only
+assert w.test.live is not None and w.test.live.player == 2  # only the Xbox pad's presses
+w.test.pick.setCurrentIndex(0)
+assert w.test.view.family in (None, "scuf") and w.test.view.only is None
+status.read = lambda: {"connected": True, "controllers": [
+    {"player": 2, "name": "Xbox controller", "connection": "wireless", "can": XBOX_CAN}]}
+w.test.connect()
+assert w.test.pick_row.isHidden() and w.test.view.family == "xbox"  # one: no choice to make
+w.test.live_stop()
 status.read = real
 w.adapt(None)
 # every look builds and applies

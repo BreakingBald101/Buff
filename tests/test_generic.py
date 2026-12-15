@@ -542,3 +542,23 @@ def test_a_pad_without_the_menu_button_opens_the_menu_with_guide(monkeypatch):
     no_home = _session_with(tuning.Config())
     no_home.decoder = generic.decoder_for(PAD_KEYS - {MODE}, XBOX_AXES, "xpad")
     assert no_home.menu_button() == "G1"  # nothing better to offer
+
+
+def test_the_test_tab_hears_only_the_controller_it_shows(tmp_path):
+    import socket
+    from buff import livefeed
+    feed = livefeed.Feed(tmp_path)
+    got = []
+    tab = livefeed.Listener("test", got.append, folder=tmp_path)
+    tab.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)  # (started without Qt)
+    tab.sock.bind(str(tab.path))
+    tab.sock.setblocking(False)
+    assert feed.wanted(1.0)
+    tab.player = 2
+    feed.send(1, report.State(pressed={"A"}))  # the SCUF (player 1)
+    feed.send(2, report.State(pressed={"B"}))  # the Xbox pad
+    feed.send(1, report.State(pressed={"X"}))
+    tab.read()
+    assert [st.pressed for st in got] == [{"B"}]
+    assert livefeed.player_of(b'{"p": true}') is None and livefeed.player_of(b"[1]") is None
+    tab.sock.close()

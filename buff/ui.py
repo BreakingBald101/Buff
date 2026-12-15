@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import __version__, caps, device, generic, profiles, status, tuning, updates
-from buff import control, livefeed, presets, rumble
+from buff import control, livefeed, presets, report, rumble
 from buff import view as drawn  # (the controller pictures)
 from buff.view import ControllerView
 from buff import theme
@@ -218,7 +218,20 @@ class TestPage(QWidget):
         bottom = QHBoxLayout()
         bottom.addWidget(self.note, 1)
         bottom.addWidget(self.preview)
+        # With two or more controllers on: which one the picture shows
+        self.pick = QComboBox()
+        self.pick.currentIndexChanged.connect(lambda _i: self.picked_other())
+        self.pick_row = QWidget()
+        top = QHBoxLayout(self.pick_row)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(QLabel("Showing:"))
+        top.addWidget(self.pick)
+        top.addStretch(1)
+        self.pick_row.hide()
+        self.pick_items: list = []
+        self.fallback: dict | None = None  # with none on: the controller seen last
         col = QVBoxLayout(self)
+        col.addWidget(self.pick_row)
         col.addWidget(self.view, 1)
         col.addWidget(self.legend)
         col.addLayout(bottom)
@@ -247,9 +260,62 @@ class TestPage(QWidget):
         self.cfg_cache = (now, path, cfg)
         return cfg
 
+    # -- which controller to show ------------------------------------------------------------
+    @staticmethod
+    def controllers(note: dict) -> list[dict]:
+        return [c for c in note.get("controllers") or [] if isinstance(c, dict)
+                and isinstance(c.get("player"), int) and c.get("connection")]
+
+    def chosen(self, cs: list[dict]) -> dict | None:
+        want = self.pick.currentData()
+        return next((c for c in cs if c["player"] == want), cs[0] if cs else None)
+
+    def refresh_pick(self, cs: list[dict]) -> None:
+        items = [(c["player"], f"Player {c['player']}: {c.get('name') or 'Controller'}")
+                 for c in cs]
+        if items != self.pick_items:
+            self.pick_items = items
+            keep = self.pick.currentData()
+            self.pick.blockSignals(True)
+            self.pick.clear()
+            for player, label in items:
+                self.pick.addItem(label, player)
+            self.pick.setCurrentIndex(max(0, self.pick.findData(keep)))
+            self.pick.blockSignals(False)
+        self.pick_row.setVisible(len(items) > 1)
+
+    def dress(self, c: dict | None = None) -> None:
+        """Draw the chosen controller as itself: its outline, names and buttons."""
+        can = c.get("can") if c and isinstance(c.get("can"), dict) else self.fallback
+        family = (can or {}).get("family")
+        v = self.view
+        v.labels = FAMILY_GLYPHS.get(family or "", {})
+        v.only = ({b for b in can.get("buttons") or [] if isinstance(b, str)}
+                  if can and family not in (None, "scuf") else None)
+        v.family = family if family in drawn.SHAPES else None
+        v.update()
+
+    def picked_other(self) -> None:
+        self.show_state(report.State())  # nothing held over from the one shown before
+        self.connect()
+
+    @staticmethod
+    def is_scuf(c: dict | None) -> bool:
+        return c is None or (c.get("can") or {}).get("family") in (None, "scuf")
+
     def connect(self) -> None:
-        light = status.read().get("light")
+        note = status.read()
+        light = note.get("light")
         self.view.light = QColor(light) if light else None
+        cs = self.controllers(note)
+        self.refresh_pick(cs)
+        c = self.chosen(cs)
+        self.dress(c)
+        if not self.is_scuf(c):  # another make's pad: the driver passes its presses on
+            self.drop()
+            if not self.live_listen(c["player"]):
+                self.note.setText("Can't hear the driver: is it running?")
+            return
         if self.fd is not None:
             return
         node = device.gamepad_hidraw()
@@ -293,15 +359,16 @@ class TestPage(QWidget):
         self.show_state(st)
 
     # -- another make's pad: the driver holds it, so it passes the presses on -----------------
-    def live_listen(self) -> bool:
-        """With no SCUF on: show what the driver says another make's pad sends. True while
-        a driven controller is there to show."""
+    def live_listen(self, player: int | None = None) -> bool:
+        """Show what the driver says another make's pad sends (that player's only, if
+        given). True while a driven controller is there to show."""
         note = status.read()
         if not any(isinstance(c, dict) and c.get("connection") for c in note.get("controllers") or []):
             self.live_stop()
             return False
         if self.live is None:
             self.live = livefeed.Listener("test", self.show_state, self)
+        self.live.player = player
         if not self.live.on:
             if not self.live.start():
                 return False
@@ -4284,11 +4351,8 @@ class MainWindow(QMainWindow):
             return
         self.adapted = found
         self.settings.adapt(found)
-        family = (found or {}).get("family")
-        self.test.view.labels = FAMILY_GLYPHS.get(family or "", {})
-        self.test.view.only = set(found["buttons"]) if found and family not in (None, "scuf") else None
-        self.test.view.family = family if family in drawn.SHAPES else None  # its own outline
-        self.test.view.update()
+        self.test.fallback = found  # (the Test tab draws the controller it shows as itself)
+        self.test.connect()
         for w in self.findChildren(QWidget):
             need = w.property("needs")
             if need:
