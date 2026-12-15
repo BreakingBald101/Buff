@@ -1587,3 +1587,19 @@ def test_a_press_stops_the_finding_buzz():
     assert s.finding_until == 110.0
     s.found_by({"A"}, 103.0)
     assert s.finding_until == 103.0  # found: stops (find_tick puts the light back)
+
+
+def test_a_scuf_switched_off_by_buff_is_taken_at_once(monkeypatch):
+    """Switch off leaves a SCUF with a 5-second sleep timer, put back when it next
+    connects. Joining as player 2 after the usual 3-second wait, it was found too late:
+    it had switched itself off again (seen 14 Dec, 20:29)."""
+    schedule = {3: [("add", "/dev/hidrawB")]}
+    seen, *_ = run_players(monkeypatch, dict(schedule), look_at=99, stop_at=5)
+    assert {1, 2} not in seen  # the usual: still waiting, two seconds after it appeared
+    driver.SLEEP_RESTORE.parent.mkdir(parents=True, exist_ok=True)
+    driver.SLEEP_RESTORE.write_text('{"on": true, "ms": 900000}')
+    try:
+        seen, *_ = run_players(monkeypatch, dict(schedule), look_at=99, stop_at=5)
+    finally:
+        driver.SLEEP_RESTORE.unlink(missing_ok=True)
+    assert {1, 2} in seen  # taken at once, to put its timer back

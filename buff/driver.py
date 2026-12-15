@@ -2085,7 +2085,10 @@ def main() -> int:
                                 log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
                                 continue
                             n = free[0]
-                            if n > 1 and now - appeared.setdefault(node, now) < JOIN_WAIT:
+                            # (Not a SCUF switched off by Switch off: it still has the few-second
+                            # timer that did it, so it goes off again unless that's put back now.)
+                            off_pending = not node.startswith("/dev/input/") and SLEEP_RESTORE.exists()
+                            if n > 1 and not off_pending and now - appeared.setdefault(node, now) < JOIN_WAIT:
                                 continue  # maybe player 1 switching connection: wait for it to go
                             try:  # the pad is made only once the controller opens, never in vain
                                 kind = GenericSession if node.startswith("/dev/input/") else Session
@@ -2122,8 +2125,8 @@ def main() -> int:
                                      "" if se.hidden else (" - its own gamepad is kept private by Buff's rule"
                                                            if getattr(se, "private", False)
                                                            else " - its own gamepad is NOT hidden"))
+                            se.apply_sleep()  # first: a pending Switch off's short timer goes
                             se.check_eco()
-                            se.apply_sleep()
                             se.apply_lights()
                             se.apply_audio()
                             if status.wanted_now(  # the app's "buzz it when it's switched on"
