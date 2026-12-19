@@ -20,4 +20,4 @@ buff-setup = "buff.ui:main"
 testpaths = ["tests"]
 
 [tool.setuptools.package-data]
-buff = ["icon.svg", "sounds/*.wav"]
+buff = ["icon.svg"]

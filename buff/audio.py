@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from buff import headset, tuning
@@ -94,17 +95,16 @@ TOOLS = {
     "amixer": "the controller's own sidetone",
     "pw-dump": "the equalizer, surround and night mode",
     "pw-cli": "changing the equalizer live",
-    "pw-play": "the soundboard",
     "parec": "the mic check's level meter",
 }
 # Which package has each command, by package manager
 TOOL_PACKAGES = {
     "dnf": {"pactl": "pulseaudio-utils", "amixer": "alsa-utils", "pw-dump": "pipewire-utils",
-            "pw-cli": "pipewire-utils", "pw-play": "pipewire-utils", "parec": "pulseaudio-utils"},
+            "pw-cli": "pipewire-utils", "parec": "pulseaudio-utils"},
     "pacman": {"pactl": "libpulse", "amixer": "alsa-utils", "pw-dump": "pipewire",
-               "pw-cli": "pipewire", "pw-play": "pipewire", "parec": "libpulse"},
+               "pw-cli": "pipewire", "parec": "libpulse"},
     "apt": {"pactl": "pulseaudio-utils", "amixer": "alsa-utils", "pw-dump": "pipewire-bin",
-            "pw-cli": "pipewire-bin", "pw-play": "pipewire-bin", "parec": "pulseaudio-utils"},
+            "pw-cli": "pipewire-bin", "parec": "pulseaudio-utils"},
 }
 
 
@@ -433,6 +433,22 @@ def move_streams(from_sink: str | None, to_sink: str | None, kind: str = "sink")
         if _run("pactl", f"move-{stream}", str(i["index"]), to_sink) is not None:
             moved += 1
     return moved
+
+
+def switch_mic(old: str | None, new: str | None, sleep=time.sleep) -> None:
+    """Put everything that records one mic onto another, the computer's default included.
+    The sound system moves apps itself when the default changes, and the two can cross and
+    leave an app (a voice chat) on the old mic, so look again until none is left there."""
+    if not (old and new):
+        return
+    if defaults()[1] == old:
+        set_defaults(None, new)
+    clear = 0
+    for _ in range(8):
+        clear = 0 if move_streams(old, new, "source") else clear + 1
+        if clear == 2:
+            return
+        sleep(0.25)
 
 
 # ---- sidetone through Buff ----------------------------------------------------------

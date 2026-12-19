@@ -56,17 +56,17 @@ TURBO_ABLE = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
               "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 
 
-SOUND_PREFIX = "sound:"  # the soundboard: "sound:airhorn.wav" plays that file from the sounds folder
+RETIRED_PREFIX = "sound:"  # the soundboard of Buff 0.13: skipped quietly, so the button does its usual job
 
 
 def is_target(target: str) -> bool:
     return (target in TARGETS or target in AUDIO_TARGETS or key_code(target) is not None
-            or target in {f"macro:{m}" for m in MACROS} or is_sound(target))
+            or target in {f"macro:{m}" for m in MACROS})
 
 
-def is_sound(target: str) -> bool:
-    name = target[len(SOUND_PREFIX):]
-    return target.startswith(SOUND_PREFIX) and bool(name) and "/" not in name and name[0] != "."
+def _retired(name: str, target) -> bool:
+    """A setting from an older Buff for something it no longer has."""
+    return name in RETIRED_BUTTONS or isinstance(target, str) and target.startswith(RETIRED_PREFIX)
 
 
 def _bindings(c: "Config") -> set[str]:
@@ -74,10 +74,6 @@ def _bindings(c: "Config") -> set[str]:
     if c.shift_button != "none":
         result.update(c.shift_buttons.values())
     return result
-
-
-def uses_sounds(c: "Config") -> bool:
-    return any(is_sound(t) for t in _bindings(c))
 
 
 def uses_ptt(c: "Config") -> bool:
@@ -365,8 +361,6 @@ class Config:
     look_speed: float = 1.0
     hold: dict[str, str] = field(default_factory=dict)
     double: dict[str, str] = field(default_factory=dict)
-    flick: bool = False
-    turn_pixels: int = 2400
     macros: dict[str, str] = field(default_factory=dict)
     mouse_speed: float = 1.0
     light_mode: str = "controller"
@@ -442,7 +436,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
         return Config(problems=[f"couldn't understand {path} ({e}); using defaults"])
 
 
-SECTIONS = ("double", "flick", "audio", "buttons", "desktop", "hold", "keyboard_mode", "lights", "macros", "power",
+SECTIONS = ("double", "audio", "buttons", "desktop", "hold", "keyboard_mode", "lights", "macros", "power",
             "quick_menu", "right_stick", "rumble", "shift_buttons", "sniper", "sticks", "toggle",
             "triggers", "turbo")
 
@@ -496,7 +490,7 @@ def _from_raw(raw: dict) -> Config:
     stick_choice = sn.get("stick", "right")
     c.sniper_stick = stick_choice if stick_choice in ("right", "left", "both") else "right"
     for name, target in raw.get("shift_buttons", {}).items():
-        if name in RETIRED_BUTTONS:
+        if _retired(name, target):
             continue
         if name not in holdable - {"none"} or not isinstance(target, str) or not is_target(target):
             c.problems.append(f"shift_buttons: {name} = {target!r} isn't a choice; ignoring it")
@@ -624,12 +618,9 @@ def _from_raw(raw: dict) -> Config:
     on = km.get("enabled", False)
     c.kbm = on if isinstance(on, bool) else False
     c.look_speed = _num(km, "look_speed", 1.0, 0.2, 3.0, c.problems)
-    flick = raw.get("flick", {})
-    c.flick = flick.get("enabled") is True
-    c.turn_pixels = int(_num(flick, "turn_pixels", 2400, 100, 30000, c.problems))
     for action in ("hold", "double"):
         for name, target in raw.get(action, {}).items():
-            if name in RETIRED_BUTTONS:
+            if _retired(name, target):
                 continue
             if name not in EXTRA_BUTTONS:
                 c.problems.append(f"{action}: unknown button {name!r}")
@@ -638,7 +629,7 @@ def _from_raw(raw: dict) -> Config:
             elif target != "none":
                 getattr(c, action)[name] = target
     for name, target in b.items():
-        if name in RETIRED_BUTTONS:
+        if _retired(name, target):
             continue
         if name not in EXTRA_BUTTONS and name not in STANDARD:
             c.problems.append(f"buttons: unknown button {name!r}")
@@ -845,8 +836,6 @@ def keyboard_use(c: Config) -> list[str]:
     bindings = dict(c.buttons)
     for label, group in (("Hold", c.hold), ("Double tap", c.double), ("Shift", c.shift_buttons)):
         bindings.update({f"{label} {button}": target for button, target in group.items()})
-    if c.flick:
-        lines.append("Flick stick moves the mouse with the right stick")
     for button, target in sorted(bindings.items()):
         if key_code(target) is not None:
             lines.append(f"{button} presses the {target[len(KEY_PREFIX):].upper()} key")
@@ -1042,8 +1031,6 @@ def render(c: Config) -> str:
     text += "".join(f'{n} = {_quote(t)}\n' for n, t in c.shift_buttons.items())
     if c.double:
         text += "\n[double]\n" + "".join(f"{n} = {_quote(t)}\n" for n, t in c.double.items())
-    if c.flick or c.turn_pixels != 2400:
-        text += f"\n[flick]\nenabled = {str(c.flick).lower()}\nturn_pixels = {c.turn_pixels}\n"
     return text
 
 

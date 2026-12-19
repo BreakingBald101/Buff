@@ -154,22 +154,6 @@ LOOK_PIXELS_PER_SECOND = 1600  # keyboard mode's view turning at full tilt, befo
 WASD_AT = 0.45                 # how far a stick goes before W, A, S or D is pressed
 
 
-def mouse_move(m: VirtualMouse, dx: float, dy: float) -> None:
-    """Move the mouse by these many steps (fractions carried over), as flick stick turns."""
-    carry = getattr(m, "move_carry", [0.0, 0.0])
-    moved = False
-    for i, (code, amount) in enumerate(((E.REL_X, dx), (E.REL_Y, dy))):
-        carry[i] += amount
-        whole = int(carry[i])
-        if whole:
-            carry[i] -= whole
-            m.ui.write(E.EV_REL, code, whole)
-            moved = True
-    m.move_carry = carry
-    if moved:
-        m.ui.syn()
-
-
 def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float, rt: float,
                   speed: float, now: float) -> set[int]:
     """Keyboard-and-mouse mode: the right stick looks around with the mouse, RT and LT
@@ -211,21 +195,3 @@ def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float
 
 def macro_steps(c: tuning.Config, target: str) -> list[tuple[frozenset[str], int]]:
     return tuning.parse_macro(c.macros.get(target.split(":", 1)[1], "")) or []
-
-
-
-class FlickStick:
-    """Right stick up is forward. A flick turns once, then rim motion turns relatively."""
-    angle = None
-
-    def turn(self, x, y, pixels):
-        radius = math.hypot(x, y) / 32768
-        if radius < .55:
-            self.angle = None
-            return 0
-        if self.angle is None and radius < .85:
-            return 0
-        angle = math.atan2(x, -y)
-        delta = angle if self.angle is None else math.remainder(angle - self.angle, math.tau)
-        self.angle = angle
-        return delta * pixels / math.tau

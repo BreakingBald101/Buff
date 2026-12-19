@@ -20,7 +20,7 @@ import time
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -49,7 +49,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
-    QSpinBox,
     QStackedWidget,
     QTabWidget,
     QToolTip,
@@ -778,7 +777,7 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
 def backup_box() -> QGroupBox:
     box = QGroupBox("Back up and restore")
     col = QVBoxLayout(box)
-    text = QLabel("Saves all your settings, game profiles, macros, controller choices, sounds and learned layouts in one "
+    text = QLabel("Saves all your settings, game profiles, macros, controller choices and learned layouts in one "
                   "file, to keep safe or move to another computer. Restoring keeps a copy of "
                   "the settings it replaces, next to them, in case you change your mind.")
     text.setWordWrap(True)
@@ -1611,206 +1610,6 @@ def headset_volume_box() -> QGroupBox:
     return box
 
 
-class AudioCheck(QGroupBox):
-    checked = Signal(object)
-    applied = Signal(bool)
-
-    def __init__(self):
-        super().__init__("Audio check and balance")
-        col = QVBoxLayout(self)
-        self.note = QLabel("Start your game and call, then check audio.")
-        self.note.setTextFormat(Qt.TextFormat.PlainText)
-        self.note.setWordWrap(True)
-        col.addWidget(self.note)
-        self.refresh = QPushButton("Check audio / refresh streams")
-        self.refresh.clicked.connect(self.check)
-        col.addWidget(self.refresh)
-        self.inputs = QComboBox()
-        self.inputs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        col.addWidget(QLabel("Active mic streams · open a voice test in Steam or Discord, then refresh"))
-        col.addWidget(self.inputs)
-        self.route = QPushButton("Use Buff clean mic for this stream")
-        self.route.setEnabled(False)
-        self.route.clicked.connect(self.route_input)
-        col.addWidget(self.route)
-        self.game, self.chat = QComboBox(), QComboBox()
-        for title, combo in (("Game", self.game), ("Chat", self.chat)):
-            col.addWidget(QLabel(title))
-            col.addWidget(combo)
-        col.addWidget(QLabel("More game ←     0 restores levels from the last check     → More chat"))
-        self.mix = Slider(-1, 1, pct)
-        self.mix.set(0)
-        col.addWidget(self.mix)
-        self.apply = QPushButton("Apply balance")
-        self.apply.clicked.connect(self.change)
-        self.apply.setEnabled(False)
-        col.addWidget(self.apply)
-        self.result = QLabel()
-        col.addWidget(self.result)
-        self.checked.connect(self.populate)
-        self.applied.connect(self.done)
-        self.routed.connect(self.route_done)
-
-    def check(self):
-        from buff import audio, audio_tools
-        self.refresh.setEnabled(False)
-        self.apply.setEnabled(False)
-        self.result.setText("Checking…")
-        self.route.setEnabled(False)
-        audio.background(lambda: self.checked.emit((audio_tools.report(), audio_tools.inputs())))
-
-    def route_input(self):
-        from buff import audio, audio_tools
-        key = list(self.captures)[self.inputs.currentIndex()]
-        self.route.setEnabled(False)
-        self.refresh.setEnabled(False)
-        self.apply.setEnabled(False)
-        audio.background(lambda: self.routed.emit(audio_tools.route_input(key)))
-
-    routed = Signal(bool)
-
-    def route_done(self, ok):
-        self.done(ok)
-        self.apply.setEnabled(len(self.levels) >= 2)
-        self.result.setText("Mic moved. Refresh to check." if ok else
-                            "Refresh or select Buff clean mic in your chat app.")
-
-    def populate(self, report):
-        (note, self.levels), (self.captures, available) = report
-        self.mic_available = available
-        self.inputs.clear()
-        for key, source in self.captures.items():
-            self.inputs.addItem(f"{key[2]}  (#{key[0]})  ·  {source}")
-        if not self.captures:
-            self.inputs.addItem("No active mic streams")
-        self.route.setEnabled(bool(self.captures) and available)
-        self.route.setToolTip("" if available else "Enable Voice chat under Headset and mic first.")
-        self.note.setText(note)
-        for i, combo in enumerate((self.game, self.chat)):
-            combo.clear()
-            for key in self.levels:
-                combo.addItem(f"{key[2]}  (#{key[0]})")
-            combo.setCurrentIndex(i)
-        self.mix.set(0)
-        self.refresh.setEnabled(True)
-        enough = len(self.levels) >= 2
-        self.apply.setEnabled(enough)
-        self.result.setText("" if enough else "Balance needs two active PipeWire playback streams.")
-
-    def change(self):
-        from buff import audio, audio_tools
-        keys = list(self.levels)
-        args = self.levels, keys[self.game.currentIndex()], keys[self.chat.currentIndex()], self.mix.value()
-        self.refresh.setEnabled(False)
-        self.apply.setEnabled(False)
-        self.route.setEnabled(False)
-        audio.background(lambda: self.applied.emit(audio_tools.balance(*args)))
-
-    def done(self, ok):
-        self.route.setEnabled(bool(self.captures) and self.mic_available)
-        self.result.setText("Balance applied." if ok else "Choose different streams or refresh and retry.")
-        self.refresh.setEnabled(True)
-        self.apply.setEnabled(True)
-
-
-class Recorder(QWidget):
-    saved = Signal(str)
-
-    def __init__(self):
-        super().__init__()
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.record = QPushButton("Record default mic (10 s max)")
-        self.record.clicked.connect(self.toggle)
-        self.save = QPushButton("Save clip")
-        self.save.clicked.connect(self.store)
-        self.cancel = QPushButton("Discard")
-        self.cancel.clicked.connect(self.clear)
-        self.note = QLabel()
-        for w in (self.record, self.save, self.cancel, self.note):
-            row.addWidget(w)
-        self.proc = QProcess(self)
-        self.proc.finished.connect(self.finish)
-        self.proc.errorOccurred.connect(self.error)
-        self.proc.readyReadStandardOutput.connect(self.read)
-        self.timer = QTimer(self)
-        self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self.stop)
-        self.clear()
-
-    def toggle(self):
-        from buff import audio_tools
-        if self.active:
-            self.stop()
-            return
-        self.active = True
-        self.record.setText("Stop recording")
-        self.note.setText("Recording…")
-        self.cancel.setEnabled(True)
-        self.proc.start("parec", ["--raw", "--format=s16le", f"--rate={audio_tools.RATE}",
-                                  "--channels=1", "--latency-msec=30"])
-        self.timer.start(10000)
-
-    def read(self):
-        from buff import audio_tools
-        chunk = bytes(self.proc.readAllStandardOutput())
-        if self.active:
-            self.data.extend(chunk[:audio_tools.LIMIT - len(self.data)])
-            if len(self.data) >= audio_tools.LIMIT:
-                self.stop()
-
-    def stop(self):
-        self.timer.stop()
-        self.stopping = True
-        self.proc.kill()
-
-    def error(self, error):
-        if self.active and not self.stopping:
-            self.clear()
-            self.note.setText("Check parec and mic access.")
-
-    def finish(self, *_):
-        if not self.active:
-            return
-        self.read()
-        if not self.stopping or len(self.data) < 2:
-            self.clear()
-            self.note.setText("No recording. Check mic access.")
-            return
-        self.active = False
-        self.record.setEnabled(False)
-        self.record.setText("Stopped")
-        self.note.setText("Unsaved")
-        self.save.setEnabled(True)
-
-    def store(self):
-        from buff import audio_tools
-        try:
-            name = audio_tools.save_recording(self.data)
-        except (ValueError, OSError):
-            self.note.setText("Could not save.")
-            return
-        self.clear()
-        self.saved.emit(name)
-
-    def clear(self):
-        self.active = self.stopping = False
-        self.timer.stop()
-        if self.proc.state() != QProcess.ProcessState.NotRunning:
-            self.proc.kill()
-            self.proc.waitForFinished(500)
-        self.data = bytearray()
-        self.record.setEnabled(True)
-        self.record.setText("Record default mic (10 s max)")
-        self.note.clear()
-        self.save.setEnabled(False)
-        self.cancel.setEnabled(False)
-
-    def hideEvent(self, event):
-        self.clear()
-        super().hideEvent(event)
-
-
 class AudioLive(QGroupBox):
     """The headset and mic right now: volumes, mutes and a mic level meter. These change
     straight away; they're the computer's own sound settings, not Buff's."""
@@ -2285,7 +2084,7 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
     "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery",
                "indicators"),
     "Sleep": ("sleep",),
-    "Keyboard and mouse games": ("kbm", "look_speed", "flick", "turn_pixels"),
+    "Keyboard and mouse games": ("kbm", "look_speed"),
     "Desktop mode": ("mouse_speed",),
 }
 FIELD_NAMES = {
@@ -2309,12 +2108,17 @@ def _field_value(c: tuning.Config, name: str):
     return getattr(c, name)
 
 
+def _set_up(value):
+    """For comparing: empty slots (three unused macros) are the same as none at all."""
+    return {k: v for k, v in value.items() if v != ""} if isinstance(value, dict) else value
+
+
 def changed_fields(c: tuning.Config, page: str) -> list[str]:
     """The settings on a page that aren't at Buff's defaults."""
     base = tuning.Config()
     out = []
     for name in PAGE_FIELDS.get(page, ()):
-        if _field_value(c, name) != _field_value(base, name):
+        if _set_up(_field_value(c, name)) != _set_up(_field_value(base, name)):
             key = name[2:] if name.startswith("r_") else name
             label = FIELD_NAMES.get(name) or FIELD_NAMES.get(key) or key.replace("_", " ")
             out.append(("right stick " if name.startswith("r_") else "") + label)
@@ -2363,7 +2167,6 @@ def fit_button_pick(combo: QComboBox, found: dict | None) -> bool:
 
 
 class SettingsPage(QWidget):
-    preview_done = Signal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -2567,6 +2370,7 @@ class SettingsPage(QWidget):
         row.addWidget(reset)
         row.addWidget(save)
         self.baseline: tuning.Config | None = None
+        self.reserve_overlay_buttons(None)
         self.was_dirty = False
 
         self.profile = QComboBox()
@@ -2618,8 +2422,6 @@ class SettingsPage(QWidget):
             ("Sound", [
                 ("Headset and mic", self.audio_boxes[:3]),
                 ("Equalizer and effects", self.audio_boxes[3:]),
-                ("Soundboard", [self.soundboard_box()]),
-                ("Audio check and balance", [AudioCheck()]),
             ]),
             ("Controller", [
                 ("Rumble", [rum]),
@@ -2748,7 +2550,7 @@ class SettingsPage(QWidget):
         if found == self.caps and self.reasons:
             return
         self.caps = found
-        self.sound_buttons(found)
+        self.reserve_overlay_buttons(found)
         for name, label in self.main_labels.items():
             label.setText(main_name(name))
             label.setVisible(caps.has(found, name))
@@ -2834,7 +2636,7 @@ class SettingsPage(QWidget):
         self.say(f"{self.current_title()}: defaults shown. Press Save to keep them.", T.muted)
 
     def review_conflicts(self):
-        warnings = tuning.conflicts(self.gather(), self.sound_reserved)
+        warnings = tuning.conflicts(self.gather(), self.overlay_buttons)
         if not warnings:
             return
         rows = [f"{key} — {reason}" for key, reason in warnings]
@@ -2847,8 +2649,8 @@ class SettingsPage(QWidget):
         c = self.gather()
         selections = (self.menu_pick.currentData(), self.history_pick.currentData())
         if selections != self.overlay_choices:
-            self.sound_buttons(self.caps)
-        warnings = tuning.conflicts(c, self.sound_reserved)
+            self.reserve_overlay_buttons(self.caps)
+        warnings = tuning.conflicts(c, self.overlay_buttons)
         self.conflict_button.setVisible(bool(warnings))
         if warnings:
             key, reason = warnings[0]
@@ -2967,15 +2769,6 @@ class SettingsPage(QWidget):
             "the normal controller.")
         note.setWordWrap(True)
         f.addRow(note)
-        self.flick = QCheckBox("Flick stick • turn with the right stick using mouse input")
-        self.turn_pixels = QSpinBox()
-        self.turn_pixels.setRange(100, 30000)
-        self.turn_pixels.setSuffix(" counts")
-        self.flick.toggled.connect(self.turn_pixels.setEnabled)
-        f.addRow(self.flick)
-        f.addRow(explain("Full turn", "Mouse counts for a 360° turn in this game. Flick right to turn 90°, "
-                         "down to turn around, or rotate along the rim."),
-                 self.turn_pixels)
         self.kbm = QCheckBox("Turn on keyboard and mouse mode")
         f.addRow(self.kbm)
         self.look_speed = Slider(0.2, 3.0, pct)
@@ -3091,72 +2884,8 @@ class SettingsPage(QWidget):
                                     "controller connects.")))
         return box
 
-    def soundboard_box(self):
-        from buff import micfilter
-        box = QGroupBox("Soundboard")
-        col = QVBoxLayout(box)
-        col.addWidget(QLabel("Click a sound to preview it locally. Previews stay out of voice chat."))
-        grid = QGridLayout()
-        for i, name in enumerate(micfilter._clips(micfilter.BUILTIN_SOUNDS)):
-            button = QPushButton("▶  " + Path(name).stem.removeprefix("Buff - "))
-            button.setMinimumHeight(40)
-            button.clicked.connect(lambda _, clip=name: self.preview_clip(clip))
-            grid.addWidget(button, i // 3, i % 3)
-        col.addLayout(grid)
-        self.sound_pick = QComboBox()
-        self.sound_pick.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        for name in micfilter.sounds():
-            self.sound_pick.addItem(Path(name).stem, name)
-        line = QHBoxLayout()
-        line.addWidget(self.sound_pick, 1)
-        preview = QPushButton("Preview")
-        preview.clicked.connect(lambda: self.preview_clip(self.sound_pick.currentData()))
-        line.addWidget(preview)
-        add = QPushButton("Add sounds…")
-        add.clicked.connect(self.add_sounds)
-        line.addWidget(add)
-        folder = QPushButton("Open folder")
-        folder.clicked.connect(lambda: subprocess.Popen(
-            ["xdg-open", str(self.sounds_folder())], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL))
-        line.addWidget(folder)
-        col.addLayout(line)
-        self.recorder = Recorder()
-        self.recorder.saved.connect(self.register_sound)
-        col.addWidget(self.recorder)
-        self.sound_note = QLabel()
-        col.addWidget(self.sound_note)
-        self.preview_done.connect(lambda ok: self.sound_note.setText(
-            "Preview finished" if ok else "Playback failed. Check the output, file format and pw-play."))
-        self.sound_key = QComboBox()
-        self.sound_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.sound_action = QComboBox()
-        self.sound_action.addItems(["Tap", "Hold", "Double tap"])
-        self.sound_assign = QPushButton("Assign")
-        self.sound_assign.setObjectName("primary")
-        self.sound_clear = QPushButton("Clear sound")
-        binding = QHBoxLayout()
-        binding.addWidget(self.sound_key, 1)
-        for w in (self.sound_action, self.sound_assign, self.sound_clear):
-            binding.addWidget(w)
-        col.addLayout(binding)
-        self.binding_note = QLabel()
-        self.binding_note.setTextFormat(Qt.TextFormat.PlainText)
-        self.binding_note.setWordWrap(True)
-        col.addWidget(self.binding_note)
-        for combo in (self.sound_key, self.sound_action, self.sound_pick, self.shift_button,
-                      self.sniper_button, *self.combos.values(), *self.main_combos.values(),
-                      *self.hold_combos.values(), *self.double_combos.values()):
-            combo.currentIndexChanged.connect(self.show_sound_binding)
-        self.sound_assign.clicked.connect(lambda: self.bind_sound(False))
-        self.sound_clear.clicked.connect(lambda: self.bind_sound(True))
-        self.sound_buttons(None)
-        hint = QLabel("Press Save to apply. For voice chat, select Buff clean mic in your game or call.")
-        hint.setWordWrap(True)
-        col.addWidget(hint)
-        return box
-
-    def sound_buttons(self, found):
+    def reserve_overlay_buttons(self, found):
+        """Note which buttons open the overlays, to warn about using them twice."""
         look = tuning.load(tuning.CONFIG_PATH)
         menu, history = tuning.overlay_key(look.menu_button), tuning.overlay_key(look.history_button)
         if menu == tuning.AUTO_MENU or (menu != "none" and not caps.has(found, menu)):
@@ -3165,118 +2894,7 @@ class SettingsPage(QWidget):
         if history == tuning.AUTO_MENU:
             history = "none"
         self.overlay_choices = (look.menu_button, look.history_button)
-        self.sound_reserved = {menu, history}
-        keep = self.sound_key.currentData()
-        self.sound_key.blockSignals(True)
-        self.sound_key.clear()
-        for name in (*self.combos, *self.main_combos):
-            if caps.has(found, name):
-                self.sound_key.addItem(EXTRA_NAMES.get(name) or main_name(name), name)
-        self.sound_key.setCurrentIndex(max(0, self.sound_key.findData(keep)))
-        self.sound_key.blockSignals(False)
-        self.show_sound_binding()
-
-    def sound_binding(self):
-        key = self.sound_key.currentData()
-        if self.sound_action.currentIndex() == 2:
-            return self.double_combos.get(key)
-        if self.sound_action.currentIndex() == 1:
-            return self.hold_combos.get(key)
-        return self.combos.get(key) or self.main_combos.get(key)
-
-    def show_sound_binding(self):
-        key = self.sound_key.currentData()
-        self.sound_action.setEnabled(key in self.hold_combos)
-        if key not in self.hold_combos:
-            self.sound_action.setCurrentIndex(0)
-        combo = self.sound_binding()
-        current = combo.currentData() if combo else None
-        clip = self.sound_pick.currentData()
-        target = tuning.SOUND_PREFIX + clip if clip else None
-        hold = self.sound_action.currentIndex() != 0
-        blocked = ""
-        if not combo:
-            blocked = "No assignable buttons."
-        elif key in (self.shift_button.currentData(), self.sniper_button.currentData()):
-            blocked = "This button controls Shift or Sniper. Choose another button."
-        elif key in getattr(self, "sound_reserved", ()):
-            blocked = "Reserved for an overlay. Change its shortcut under Settings → Overlay first."
-        elif hold and key in tuning.OWN_JOBS and self.combos[key].currentData() == "none":
-            blocked = "This button has a built-in action. Choose a tap action first."
-        self.sound_assign.setEnabled(bool(target and not blocked and current != target))
-        self.sound_clear.setEnabled(bool(current and tuning.is_sound(current)))
-        replace = current != "none" or (not hold and key in tuning.OWN_JOBS)
-        self.sound_assign.setText("Assigned" if current == target else "Replace" if replace else "Assign")
-        text = f"Current {self.sound_action.currentText().lower()} — {combo.currentText()}" if combo else ""
-        if hold:
-            text += f"   ·   Tap stays {self.combos[key].currentText()}"
-        self.binding_note.setText(text + ("  " + blocked if blocked else ""))
-
-    def bind_sound(self, clear):
-        self.show_sound_binding()
-        if not (self.sound_clear if clear else self.sound_assign).isEnabled():
-            return
-        key = self.sound_key.currentData()
-        target = (key if key in self.main_combos else "none") if clear else (
-            tuning.SOUND_PREFIX + self.sound_pick.currentData())
-        self.select(self.sound_binding(), target)
-        self.check_dirty()
-
-    def preview_clip(self, name):
-        from buff import audio, micfilter
-        if not name:
-            return
-        self.sound_pick.setCurrentIndex(self.sound_pick.findData(name))
-        self.sound_note.setText("Previewing " + Path(name).stem)
-
-        def play():
-            ok = micfilter.play(name, audio.output_in_use(), to_mic=False)
-            self.preview_done.emit(ok)
-        if not micfilter.play_async(play):
-            self.sound_note.setText("Wait for a preview to finish.")
-
-    def sounds_folder(self) -> Path:
-        from buff import micfilter
-        folder = micfilter.sounds_dir()
-        folder.mkdir(parents=True, exist_ok=True)
-        return folder
-
-    def add_sounds(self) -> None:
-        from buff import micfilter
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, "Add sounds to the soundboard", str(Path.home()),
-            "Sounds (" + " ".join(f"*{t}" for t in micfilter.SOUND_TYPES) + ")")
-        added = 0
-        for path in paths:
-            src = Path(path)
-            try:
-                if src.suffix.lower() not in micfilter.SOUND_TYPES or src.name.startswith(".") or src.stat().st_size >= 20_000_000:
-                    continue
-                name = src.name
-                index = 2
-                while micfilter.sound_path(name) or (self.sounds_folder() / name).is_symlink():
-                    name = f"{src.stem} ({index}){src.suffix}"
-                    index += 1
-                with src.open("rb") as source, (self.sounds_folder() / name).open("xb") as out:
-                    shutil.copyfileobj(source, out)
-            except OSError:
-                continue
-            added += 1
-            self.register_sound(name)
-        if paths:
-            self.sound_note.setText(f"Added {added} of {len(paths)} clips. Files must be under 20 MB.")
-
-    def register_sound(self, name):
-        self.sound_pick.addItem(Path(name).stem, name)
-        self.sound_pick.setCurrentIndex(self.sound_pick.count() - 1)
-        for group in (self.combos, self.hold_combos, self.double_combos, self.main_combos, self.shift_combos):
-            for combo in group.values():
-                target = tuning.SOUND_PREFIX + name
-                at = combo.findData(target)
-                if at < 0:
-                    combo.insertItem(combo.findData(KEY_PICK) - 1, f"Sound: {Path(name).stem}", target)
-                else:
-                    combo.setItemText(at, f"Sound: {Path(name).stem}")
+        self.overlay_buttons = {menu, history}
 
     def plugin_note(self, text: str, enable: QWidget) -> QWidget:
         """Says a plugin is missing, with a button that installs it (asking for the
@@ -3830,9 +3448,6 @@ class SettingsPage(QWidget):
         self.r_anti.set(c.r_anti)
         self.heavy.set(c.rumble_heavy)
         self.light.set(c.rumble_light)
-        self.flick.setChecked(c.flick)
-        self.turn_pixels.setEnabled(c.flick)
-        self.turn_pixels.setValue(c.turn_pixels)
         self.kbm.setChecked(c.kbm)
         self.look_speed.set(c.look_speed)
         self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
@@ -3864,9 +3479,6 @@ class SettingsPage(QWidget):
         """Show a target in a button's menu, adding a "Key: …" entry if it's a key."""
         if target.startswith(tuning.KEY_PREFIX) and combo.findData(target) < 0:
             combo.insertItem(combo.count() - 1, key_label(target), target)
-        elif tuning.is_sound(target) and combo.findData(target) < 0:  # its file has gone
-            combo.insertItem(combo.count() - 1,
-                             f"Sound: {target[len(tuning.SOUND_PREFIX):]} (missing)", target)
         combo.setCurrentIndex(max(0, combo.findData(target)))
         combo.setProperty("previous", combo.currentData())
 
@@ -3880,9 +3492,6 @@ class SettingsPage(QWidget):
             combo.addItem("Same as normal", SAME)
         for key, text in TARGET_NAMES:
             combo.addItem(text, key)
-        from buff import micfilter
-        for name in micfilter.sounds():
-            combo.addItem(f"Sound: {Path(name).stem}", tuning.SOUND_PREFIX + name)
         combo.insertSeparator(combo.count())
         combo.addItem("Keyboard key…", KEY_PICK)
         combo.activated.connect(lambda _i, c=combo, n=label: self.picked(c, n))
@@ -4017,7 +3626,6 @@ class SettingsPage(QWidget):
                           r_x_speed=self.r_x_speed.value(), r_y_speed=self.r_y_speed.value(),
                           anti=self.anti.value(), r_anti=self.r_anti.value(),
                           rumble_heavy=self.heavy.value(), rumble_light=self.light.value(),
-                          flick=self.flick.isChecked(), turn_pixels=self.turn_pixels.value(),
                           kbm=self.kbm.isChecked(), look_speed=self.look_speed.value(),
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
@@ -4947,7 +4555,7 @@ class MainWindow(QMainWindow):
         page.go("Main buttons" if key in page.main_combos else "Extra buttons")
         page.pages.currentWidget().ensureWidgetVisible(combo)
         combo.setFocus()
-        if key in page.sound_reserved:
+        if key in page.overlay_buttons:
             page.say("This button is an overlay shortcut. Change the shortcut under Settings → Overlay first.", T.warn)
         elif combo.isVisible():
             combo.showPopup()

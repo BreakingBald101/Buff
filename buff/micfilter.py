@@ -9,8 +9,6 @@ the noise-suppression-for-voice plugin (eq.install_hint() says how to get it).
 
 from __future__ import annotations
 
-from pathlib import Path
-import threading
 
 from buff import eq
 
@@ -19,8 +17,8 @@ NODE = "buff_mic"
 DESCRIPTION = "Buff clean mic"
 CONF = eq.CONF.with_name("buff-mic.conf")
 MARK = "# buff-mic layout 6"
-MIX = "buff_mic_mix"  # a hidden mixer: the filtered mic and the soundboard play into it,
-                      # and "Buff clean mic" (NODE) records from it
+MIX = "buff_mic_mix"  # a hidden mixer the filtered mic plays into; "Buff clean mic" (NODE)
+                      # records from it, so chats keep their mic while the voice changes
 
 
 def threshold(sensitivity: float) -> int:
@@ -227,87 +225,3 @@ def stop() -> None:
     eq._run("systemctl", "--user", "stop", UNIT)
     for module in reversed(_modules()):
         eq._run("pactl", "unload-module", module)
-
-
-# ---- soundboard ------------------------------------------------------------------------
-def sounds_dir() -> Path:
-    from buff import tuning
-    return tuning.CONFIG_PATH.parent / "sounds"
-
-
-SOUND_TYPES = (".wav", ".ogg", ".flac", ".oga", ".opus", ".mp3")
-
-
-BUILTIN_SOUNDS = Path(__file__).with_name("sounds")
-
-
-def _clips(folder: Path) -> list[str]:
-    try:
-        return sorted(p.name for p in folder.iterdir() if not p.name.startswith(".")
-                      and p.suffix.lower() in SOUND_TYPES and not p.is_symlink() and p.is_file())
-    except OSError:
-        return []
-
-
-def sounds() -> list[str]:
-    """Keep imported clips first, including any existing same-name bindings."""
-    return list(dict.fromkeys(_clips(sounds_dir()) + _clips(BUILTIN_SOUNDS)))
-
-
-def sound_path(name: str) -> Path | None:
-    if not name or name.startswith(".") or "/" in name or chr(0) in name:
-        return None
-    if Path(name).suffix.lower() in SOUND_TYPES:
-        for folder in (sounds_dir(), BUILTIN_SOUNDS):
-            path = folder / name
-            if not path.is_symlink() and path.is_file():
-                return path
-    return None
-
-
-def play(name: str, headset: str | None, volume: float = 1.0, *, to_mic: bool = True) -> bool:
-    """Run on an audio worker. A preview can only go to a playback device."""
-    import subprocess
-    from buff import audio
-    path = sound_path(name)
-    if not path:
-        return False
-    targets = [MIX] if to_mic else []
-    # Monitoring Buff clean mic already plays the mix in the headset.
-    if headset and headset != MIX and not (to_mic and audio._monitor_stream(NODE, headset)):
-        targets.append(headset)
-    vol = f"{max(0.0, min(2.0, volume)):.2f}"
-    jobs = []
-    for target in targets:
-        try:
-            jobs.append(subprocess.Popen(
-                ["pw-play", f"--target={target}", f"--volume={vol}", "--properties",
-                 "node.name=buff_soundboard node.dont-fallback=true node.dont-reconnect=true",
-                 str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                start_new_session=True))
-        except OSError:
-            continue
-    results = [job.wait() for job in jobs]
-    return bool(targets) and len(results) == len(targets) and not any(results)
-
-# Keep rapid presses from creating unbounded threads or playback processes.
-_playing = threading.BoundedSemaphore(4)
-
-
-def play_async(job):
-    from buff import audio
-    if not _playing.acquire(blocking=False):
-        return False
-
-    def run():
-        try:
-            job()
-        finally:
-            _playing.release()
-
-    try:
-        audio.background(run)
-    except RuntimeError:
-        _playing.release()
-        return False
-    return True

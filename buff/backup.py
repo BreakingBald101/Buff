@@ -1,4 +1,4 @@
-"""Portable settings and soundboard backups. Restore merges into existing settings."""
+"""Portable settings backups. Restore merges into existing settings."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import zlib
 from pathlib import Path
 
 from buff import tuning
-from buff.micfilter import SOUND_TYPES
 
 CONFIG_DIR = tuning.CONFIG_PATH.parent
 KEEP = re.compile(r"config\.toml|(?:appearance|map|controllers)\.json|layouts/[\w.-]+\.json"
@@ -22,10 +21,7 @@ MARK = "buff-backup.txt"
 
 
 def _keep(name: str) -> bool:
-    if KEEP.fullmatch(name):
-        return True
-    return (name.startswith("sounds/") and name.count("/") == 1
-            and Path(name).suffix.lower() in SOUND_TYPES)
+    return KEEP.fullmatch(name) is not None
 
 
 def files(folder: Path = CONFIG_DIR) -> list[str]:

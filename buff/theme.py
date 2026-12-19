@@ -211,6 +211,7 @@ QLabel#meterValue {{ font-family: monospace; font-size: {round(11*k)}pt; font-we
 QPushButton#primary {{ background: {p.accent_strong}; border-color: {p.accent};
                        color: {on_accent}; font-weight: 600; }}
 QPushButton:disabled {{ color: {p.disabled}; }}
+QPushButton#primary:disabled {{ background: {p.panel}; border-color: {p.border}; color: {p.disabled}; }}
 QProgressBar {{ background: {p.field}; border: none; border-radius: 4px; height: 8px; }}
 QProgressBar::chunk {{ background: {p.accent}; border-radius: 4px; }}
 QTabWidget::pane {{ border: 1px solid {p.border}; border-radius: 6px; }}

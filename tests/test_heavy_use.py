@@ -38,7 +38,7 @@ def test_excessive_play(monkeypatch):
         sl = slots[n]
         se = sl.session
         if i % 61 == 0:
-            se.change_config(tuning.Config(kbm=rng.choice([True, False]), flick=rng.choice([True, False]),
+            se.change_config(tuning.Config(kbm=rng.choice([True, False]), 
                 buttons={"G2": "key:F5", "G3": "macro:1"}, macros={"1": "A 60, key:F4 50"},
                 hold={"G2": "B"}, double={"G2": "X"}, toggle=["LS"], turbo=["Y"],
                 deadzone=rng.random() * .4, outer=.55 + rng.random() * .45))
@@ -141,16 +141,3 @@ def test_high_handles():
     finally:
         os.close(r)
         os.close(w)
-
-
-def test_mash_soundboard(monkeypatch):
-    from buff import micfilter, audio
-    queued = []
-    monkeypatch.setattr(audio, "background", queued.append)
-    for _ in range(10000):
-        micfilter.play_async(lambda: None)
-    assert len(queued) == 4
-    for run in queued:
-        run()
-    assert micfilter.play_async(lambda: None)
-    queued[-1]()

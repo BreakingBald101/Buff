@@ -1,15 +1,14 @@
-import wave
 from types import SimpleNamespace
 
-from buff import audio_tools, driver, extras, pins, tuning
+from buff import driver, pins, tuning
 
 
 def test_input_options(tmp_path):
     path = tmp_path / "controls.toml"
-    cfg = tuning.Config(double={"G2": "A"}, hold={"G2": "B"}, flick=True, turn_pixels=3100)
+    cfg = tuning.Config(double={"G2": "A"}, hold={"G2": "B"})
     tuning.save(cfg, path)
     cfg = tuning.load(path)
-    assert not cfg.problems and cfg.flick and cfg.turn_pixels == 3100
+    assert not cfg.problems
     assert cfg.double == {"G2": "A"}
     assert not any(k == "G2" for k, job in tuning.conflicts(cfg))
     assert any(k == "G2" for k, job in tuning.conflicts(cfg, {"G2"}))
@@ -27,15 +26,6 @@ def test_input_options(tmp_path):
     assert apply(False, 2.4) == ({"G2"}, set())
 
 
-def test_flick_turn():
-    stick = extras.FlickStick()
-    assert stick.turn(30000, 0, 2400) == 600
-    assert stick.turn(30000, 0, 2400) == 0
-    assert stick.turn(0, 30000, 2400) == 600
-    assert stick.turn(0, 0, 2400) == 0
-    assert stick.turn(-30000, 0, 2400) == -600
-
-
 def test_local_identity(tmp_path, monkeypatch):
     monkeypatch.setattr(pins, "CHOICES", tmp_path / "controllers.json")
     key = pins.instance_key("pad", "unit-alpha")
@@ -46,28 +36,6 @@ def test_local_identity(tmp_path, monkeypatch):
     assert (tmp_path / "device-key").stat().st_mode & 0o777 == 0o600
     pins.pin(key, "profile1", tmp_path / "local-pins.json")
     assert pins.controller_pin("pad", key) == "profile1"
-
-
-def test_clip(tmp_path, monkeypatch):
-    monkeypatch.setattr(audio_tools.micfilter, "sounds_dir", lambda: tmp_path)
-    raw = b"\x00\x01" * 24000
-    path = tmp_path / audio_tools.save_recording(raw)
-    assert path.stat().st_mode & 0o777 == 0o600
-    with wave.open(str(path)) as f:
-        assert f.getframerate() == 24000 and f.readframes(24000) == raw
-
-
-def test_mix(monkeypatch):
-    game, chat = (1, "100", "game"), (2, "200", "chat")
-    streams = {game: (100, 200), chat: (80,)}
-    calls = []
-    monkeypatch.setattr(audio_tools, "streams", lambda: streams)
-    monkeypatch.setattr(audio_tools.audio, "_run", lambda *cmd: calls.append(cmd) or "")
-    assert audio_tools.balance(streams, game, chat, .5)
-    assert calls[0][-2:] == ("50", "100") and calls[1][-1] == "80"
-    assert not audio_tools.balance(streams, game, game, .5)
-    assert not audio_tools.balance(streams, game, (2, "201", "chat"), .5)
-    assert len(calls) == 2
 
 
 def test_mic_recovery(monkeypatch):
@@ -85,25 +53,14 @@ def test_mic_recovery(monkeypatch):
     assert calls == [True]
 
 
-def test_chat_clients_and_privacy(monkeypatch, tmp_path):
+def test_chat_mic_setting(tmp_path):
     path = tmp_path / "settings.toml"
     tuning.save(tuning.Config(chat_mic=True), path)
     assert tuning.load(path).chat_mic and not tuning.Config().chat_mic
-    raw = {"index": 1, "name": "headset"}
-    clean = {"index": 2, "name": "buff_mic"}
-    clients = [{"index": n, "source": 1, "properties": {"object.serial": str(n),
-                "application.name": name}} for n, name in enumerate(("Discord", "Steam", "Buff"))]
-    clients.append({"index": 4, "source": 3, "properties": {"object.serial": "4",
-                    "application.name": "Desktop recording"}})
-    data = {"sources": [raw, clean, {"index": 3, "name": "desktop.monitor"}],
-            "source-outputs": clients}
-    monkeypatch.setattr(audio_tools.audio, "_list", data.get)
-    calls = []
-    monkeypatch.setattr(audio_tools.audio, "_run", lambda *args: calls.append(args) or "")
-    found, available = audio_tools.inputs()
-    assert available and [k[2] for k in found] == ["Discord", "Steam"]
-    discord, steam = found
-    assert audio_tools.route_input(discord)
-    clients[1]["properties"]["object.serial"] = "new"
-    assert not audio_tools.route_input(steam)
-    assert calls == [("pactl", "move-source-output", "0", "buff_mic")]
+
+
+def test_settings_from_a_build_with_flick_stick(tmp_path):
+    path = tmp_path / "old.toml"
+    path.write_text("[flick]\nenabled = true\nturn_pixels = 3100\n[sticks]\ncurve = 1.6\n")
+    cfg = tuning.load(path)
+    assert cfg.curve == 1.6 and not cfg.problems

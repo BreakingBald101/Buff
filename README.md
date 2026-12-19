@@ -73,16 +73,8 @@ the **rumble motors work** in games.
   Above 100% uses software gain and may distort. Mute the mic from any button (a short buzz and a notification say which), or hold
   Player and press d-pad up/down for volume and d-pad left for the mic. Tap a Buff volume
   button for 1% or hold for continuous adjustment after 0.4 seconds. Hear your own
-  voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer and a soundboard; push to talk; use the headset and its mic as the computer's default while the
+  voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer; push to talk; use the headset and its mic as the computer's default while the
   controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
-- **Soundboard** in Settings → Sound includes 12 original clips. Click a tile for a
-  local preview, choose a controller button and Tap or Hold, then Assign and Save.
-  Replace changes only the selected action. On supported extra buttons, a short tap
-  fires on release and a hold fires once after a quarter second. Shift and overlay
-  buttons may already be in use. Clear sound restores the normal button action.
-  You can also import your own clips. To share button sounds with a game or call,
-  choose Buff clean mic as its input with a supported controller mic connected.
-  Without the mic mixer, sounds play locally. Playback requires pw-play.
 - **Mic sensitivity** in Settings → Headset and mic or Quick Menu → Sound adjusts the
   noise filter's speech detection. Start at 50%. Raise it if soft words get cut off or
   lower it if background sounds come through. Use Mic level for loudness. Select
@@ -111,7 +103,7 @@ the **rumble motors work** in games.
 - **Finding your way**: settings are grouped with a search box, each setting explains
   itself in a (?) pop-up, a dot marks pages changed from the defaults (with Reset this
   page), and a welcome guide walks new users through the basics.
-- **Back up and restore** (Tools): all settings, profiles, controller choices, macros, sounds and learned layouts in
+- **Back up and restore** (Tools): all settings, profiles, controller choices, macros and learned layouts in
   one file.
 - **Restart and quit** from the app or the tray icon, for when something is stuck. Only
   one copy of each part of Buff runs; opening the app again brings its window forward.
@@ -150,7 +142,7 @@ Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton, with o
 controller. Buff is new: if something doesn't work for you, please
 [report it](#reporting-a-problem).
 
-### Mapping and audio tools
+### Button assignments and controller choices
 
 - Click a button in **Test** to open its assignment in the selected Settings profile.
   **Review assignments** flags overlapping shortcuts. Extra buttons support tap, hold
@@ -160,14 +152,6 @@ controller. Buff is new: if something doesn't work for you, please
   stable ID. The key and individual choices stay out of exported backups. Controllers
   without a stable ID share model preferences. Switching between the cable and the
   receiver may change the ID. During a driver session a reconnecting pad can reclaim its previous free player slot.
-- **Keyboard and mouse games → Flick stick** turns the mouse in the direction of a right
-  stick flick. Adjust the distance for a full turn to your game sensitivity.
-- **Sound → Audio check and balance** reads device levels and playback streams on request.
-  Start both apps, refresh, select two different PipeWire streams and apply the balance.
-  Zero restores the levels captured at refresh. Refresh again after a stream restarts.
-- **Sound → Soundboard → Record default mic** captures up to ten seconds using parec.
-  Leaving the page discards unsaved audio. Save creates a local WAV. Saved clips are
-  included in settings backups, so review them before sharing a backup.
 
 ### Steam, Discord and in-game voice chat
 
@@ -176,12 +160,9 @@ Enable **Keep Buff clean mic available between voice changes** and save. It keep
 the virtual mic connected when switching back to your natural voice. Leave your
 chat input on **Default** to follow system mic changes, or explicitly select
 **Buff clean mic** to use its effects. Headset auto-switching is a separate setting.
-Preview plays locally. A controller-triggered sound can go to the chat mic too.
 
-Open the chat app's mic test, then **Audio check and balance → Check audio**.
-Check the app's current input or move that active stream to Buff clean mic. Stream
-changes last for that stream only. An app may create a new one when joining a call.
-If clips get cut off, check voice activation, push to talk and the app's noise
+Open the chat app's mic test and check that its input is Buff clean mic.
+If your voice gets cut off, check voice activation, push to talk and the app's noise
 suppression in a mic test. The app controls what it sends to other people.
 
 ### No rumble? Eco mode

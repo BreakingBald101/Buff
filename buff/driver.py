@@ -344,7 +344,6 @@ class Session:
         self.macros_down: set[str] = set()
         self.player = extras.MacroPlayer()
         self.taphold = tuning.TapHold()
-        self.flick = extras.FlickStick()
         self.kbm_on = False
         self.mouse = mouse
         self.desktop: extras.Desktop | None = None
@@ -707,7 +706,6 @@ class Session:
         self.cancel_volume()
         self.own_volume = set()
         self.cfg = cfg
-        self.flick = extras.FlickStick()
         self.latched, self.toggle_down = set(), set()
         self.taphold = tuning.TapHold()
         self.player = extras.MacroPlayer()
@@ -752,11 +750,6 @@ class Session:
                 self.player.start(steps, now)
         self.macros_down = held_macros
         outs -= held_macros
-        held_sounds = {o for o in outs if tuning.is_sound(o)}
-        for snd in held_sounds - getattr(self, "sounds_down", set()):
-            play_sound(snd[len(tuning.SOUND_PREFIX):])
-        self.sounds_down = held_sounds
-        outs -= held_sounds
         held_audio = {o for o in outs if o in tuning.AUDIO_TARGETS}
         was = getattr(self, "audio_down", set())
         if ("audio:ptt" in held_audio) != ("audio:ptt" in was):
@@ -778,13 +771,6 @@ class Session:
             if "RT" in cfg.turbo:
                 rt = 0.0
         lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
-        if cfg.flick and self.mouse:
-            if not hasattr(self, "flick"):
-                self.flick = extras.FlickStick()
-            dx = self.flick.turn(rx, ry, cfg.turn_pixels)
-            if dx:
-                extras.mouse_move(self.mouse, dx, 0)
-            rx = ry = 0
         keys = {c for c in map(tuning.key_code, outs) if c is not None}
         if cfg.kbm and getattr(self, "mouse", None):
             self.kbm_on = True
@@ -1639,17 +1625,6 @@ def recorded_text(steps: list[tuple[frozenset, int]]) -> str:
     return ", ".join(parts)
 
 
-def play_sound(name: str) -> None:
-    """The soundboard: into the mic chain (others hear it) and the headset (so do you)."""
-    def run() -> None:
-        to_mic = micfilter.running() and micfilter.MIX in audio._names("sinks")
-        output = audio.output_in_use()
-        if not micfilter.play(name, output, to_mic=to_mic):
-            log.warning("soundboard playback failed")
-            quickmenu.send({"osd": "text", "text": "Sound unavailable. Check the clip and pw-play."})
-    micfilter.play_async(run)
-
-
 _PTT = {"on": False, "talking": False}  # Buff holds the mic muted for push to talk
 _MIC = {"muted": False, "checked": 0.0}  # the mic's mute, looked at every few seconds
 
@@ -1895,7 +1870,7 @@ def recover_mic(session, job):
         return
     cfg = session.cfg
     effects = (cfg.noise_filter and micfilter.available() or
-               cfg.voice != "off" and micfilter.voices_available() or cfg.chat_mic or tuning.uses_sounds(cfg))
+               cfg.voice != "off" and micfilter.voices_available() or cfg.chat_mic)
     monitor = cfg.sidetone > 0 and cfg.sidetone_via in ("buff", "raw")
     if not (effects or monitor) or not audio.source():
         return
@@ -1915,7 +1890,7 @@ def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
     mic = audio.source()
     noise = cfg.noise_filter and micfilter.available()
     voice = cfg.voice if micfilter.voices_available() else "off"
-    if (noise or voice != "off" or cfg.chat_mic or tuning.uses_sounds(cfg)) and mic:
+    if (noise or voice != "off" or cfg.chat_mic) and mic:
         monitor = cfg.sidetone_via == "buff" and cfg.sidetone > 0
         if repair or not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity)):
             if not micfilter.start(mic, noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity):
@@ -1925,15 +1900,10 @@ def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
                 if micfilter.NODE in (audio._run("pactl", "list", "sources", "short") or ""):
                     break
                 time.sleep(0.15)
-            log.info("mic chain on: noise filter %s, voice %s%s", "on" if noise else "off", voice,
-                     ", soundboard" if tuning.uses_sounds(cfg) else "")
-        audio.move_streams(mic, micfilter.NODE, "source")
-        if audio.defaults()[1] == mic:
-            audio.set_defaults(None, micfilter.NODE)
+            log.info("mic chain on: noise filter %s, voice %s", "on" if noise else "off", voice)
+        audio.switch_mic(mic, micfilter.NODE)
     elif micfilter.running():
-        if audio.defaults()[1] == micfilter.NODE:
-            audio.set_defaults(None, mic)
-        audio.move_streams(micfilter.NODE, mic, "source")
+        audio.switch_mic(micfilter.NODE, mic)
         micfilter.stop()
         log.info("mic chain off")
 

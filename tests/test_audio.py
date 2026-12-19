@@ -262,3 +262,16 @@ def test_changing_voice_keeps_headset_loop(monkeypatch):
     assert calls == [("pactl", "set-sink-input-volume", "7", "65%")]
     assert audio._monitor_stream("raw", "headset") is None
     assert audio._monitor_stream("buff_mic", "other") is None
+
+
+def test_switching_mics_goes_back_for_an_app_left_behind(monkeypatch):
+    """The sound system's own move can cross with Buff's and put an app back on the old mic."""
+    left, done = [2, 0, 1, 0, 0, 0], []
+    monkeypatch.setattr(audio, "defaults", lambda: ("out", "raw"))
+    monkeypatch.setattr(audio, "set_defaults", lambda sink, mic: done.append(("default", mic)))
+    monkeypatch.setattr(audio, "move_streams", lambda *a: done.append(a) or left.pop(0))
+    audio.switch_mic("raw", "buff_mic", sleep=lambda s: None)
+    assert done == [("default", "buff_mic")] + [("raw", "buff_mic", "source")] * 5
+    done.clear()
+    audio.switch_mic(None, "buff_mic")
+    assert not done

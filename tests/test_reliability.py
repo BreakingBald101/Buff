@@ -24,14 +24,20 @@ def test_equal_stick_edges(tmp_path, right):
         assert 0 < tuning.stick(20000, 0, cfg, right)[0] < 32767
 
 
-def test_sound_target_round_trip(tmp_path):
-    sound = 'sound:Say "Hi" #1 \\ 🎵.wav'
-    cfg = tuning.Config(buttons={"A": sound, "PADDLE_L1": sound},
-                        hold={"PADDLE_L2": sound}, shift_buttons={"B": sound})
-    parsed = tuning.load(tuning.save(cfg, tmp_path / "config.toml"))
-    assert not parsed.problems
-    assert parsed.buttons["A"] == parsed.buttons["PADDLE_L1"] == sound
-    assert parsed.hold == cfg.hold and parsed.shift_buttons == cfg.shift_buttons
+def test_a_soundboard_button_from_an_older_buff(tmp_path):
+    """The button goes back to its usual job, without a warning, and everything else stays."""
+    path = tmp_path / "config.toml"
+    sound = "'sound:Say \"Hi\" #1.wav'"
+    path.write_text("\n".join([
+        "[sticks]", "curve = 1.6",
+        "[buttons]", f"A = {sound}", f"PADDLE_L1 = {sound}", 'PADDLE_R1 = "B"',
+        "[hold]", f"PADDLE_L2 = {sound}", "[double]", f"G2 = {sound}",
+        "[shift_buttons]", f"B = {sound}"]))
+    cfg = tuning.load(path)
+    assert not cfg.problems and cfg.curve == 1.6 and cfg.buttons["PADDLE_R1"] == "B"
+    assert tuning.outputs({"A"}, cfg) == {"A"} and not tuning.outputs({"PADDLE_L1"}, cfg)
+    assert not cfg.hold and not cfg.double and not cfg.shift_buttons
+    assert "sound:" not in tuning.save(cfg, path).read_text()
 
 
 def test_first_launch_without_writable_settings(tmp_path):
@@ -155,12 +161,12 @@ def test_update_requires_confirmation(error, monkeypatch):
 
 def test_backup_binary_and_pins(tmp_path):
     home, target, copy = tmp_path / "home", tmp_path / "a.zip", tmp_path / "copy"
-    (home / "sounds").mkdir(parents=True)
+    (home / "sounds").mkdir(parents=True)  # an older Buff's soundboard: not a setting any more
     (home / "sounds/chime.wav").write_bytes(b"\xff\x00")
     pins.pin("1b1c:3a08", "app-c++", home / "controllers.json")
     tuning.save(tuning.Config(), home / "profiles/app-c++.toml")
-    assert backup.save(target, home) == 3
-    assert backup.restore(target, copy) == (3, None)
+    assert backup.save(target, home) == 2
+    assert backup.restore(target, copy) == (2, None)
     for name in backup.files(home):
         assert (home / name).read_bytes() == (copy / name).read_bytes()
 

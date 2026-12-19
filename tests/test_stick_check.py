@@ -248,31 +248,7 @@ def test_overlay_voice_selection_saves_immediately(monkeypatch, tmp_path):
     panel.close()
 
 
-def test_soundboard_assign_without_losing_tap():
-    page = ui.SettingsPage()
-    key = "PADDLE_L1"
-    page.show_config(ui.tuning.Config(buttons={key: "A"}))
-    page.adapt({"buttons": [key, "G1", "G5", "A"], "features": []})
-    page.sound_key.setCurrentIndex(page.sound_key.findData(key))
-    page.sound_pick.setCurrentIndex(page.sound_pick.findData("Buff - Victory.wav"))
-    assert page.sound_assign.text() == "Replace"
-    page.sound_action.setCurrentIndex(1)
-    page.sound_assign.click()
-    assert page.gather().hold[key] == "sound:Buff - Victory.wav"
-    assert page.gather().buttons[key] == "A"
-    page.sound_clear.click()
-    assert key not in page.gather().hold
-    page.sound_action.setCurrentIndex(0)
-    page.sound_assign.click()
-    assert page.gather().buttons[key] == "sound:Buff - Victory.wav"
-    page.undo_changes()
-    assert page.gather().buttons[key] == "A"
-    page.adapt({"buttons": ["A", "VIEW", "HOME"], "features": []})  # (one without paddles)
-    assert page.sound_key.findData(key) < 0
-    assert page.sound_key.itemText(page.sound_key.findData("A")) == "A"
-
-
-def test_controller_click_and_discard():
+def test_controller_click():
     from PySide6.QtTest import QTest
     view = ui.ControllerView()
     view.interactive = True
@@ -284,29 +260,6 @@ def test_controller_click_and_discard():
     QTest.mouseClick(view, ui.Qt.MouseButton.LeftButton, pos=view.hit_boxes["A"].center().toPoint())
     assert clicks == ["A"]
     view.close()
-    recorder = ui.Recorder()
-    recorder.show()
-    recorder.data.extend(b"fake")
-    recorder.hide()
-    assert not recorder.data and not recorder.save.isEnabled()
-
-
-def test_explicit_record_and_save(monkeypatch, tmp_path):
-    from buff import micfilter
-    fake = tmp_path / "parec"
-    fake.write_text("#!/bin/sh\nexec /usr/bin/head -c 480000 /dev/zero\n")
-    fake.chmod(0o700)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr(micfilter, "sounds_dir", lambda: tmp_path)
-    recorder = ui.Recorder()
-    recorder.show()
-    recorder.record.click()
-    recorder.proc.waitForFinished(3000)
-    app.processEvents()
-    assert recorder.save.isEnabled() and not list(tmp_path.glob("*.wav"))
-    recorder.save.click()
-    assert len(list(tmp_path.glob("*.wav"))) == 1 and not recorder.data
-    recorder.close()
 
 
 def test_linked_preset_and_independent_adjustments():
@@ -323,3 +276,13 @@ def test_linked_preset_and_independent_adjustments():
     page.aim_preset(ui.AIM_PRESETS[2][1])
     c = page.gather()
     assert c.curve == .8 and c.r_curve == 1.6 and not c.right_same
+
+
+def test_a_new_setup_shows_nothing_as_changed(tmp_path):
+    path = tmp_path / "config.toml"
+    ui.tuning.save(ui.tuning.Config(), path)
+    c = ui.tuning.load(path)
+    assert {page: ui.changed_fields(c, page) for page in ui.PAGE_FIELDS
+            if ui.changed_fields(c, page)} == {}
+    c.macros["1"] = "A 60"
+    assert ui.changed_fields(c, "Turbo and macros")

@@ -158,7 +158,7 @@ elif command -v apt-get >/dev/null; then
     have_ladspa sc4_1882.so || EXTRAS+=(swh-plugins)
     PM=apt
 fi
-# The sound commands Buff runs (volume, mic, equalizer, soundboard): most desktops have
+# The sound commands Buff runs (volume, mic, equalizer): most desktops have
 # them; a minimal system may not, and then those features would quietly do nothing.
 MISSING_TOOLS=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from buff import audio
 pm = sys.argv[2]
