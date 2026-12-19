@@ -132,11 +132,11 @@ def test_search_finds_settings_pages():
     assert shown() == ["BUTTONS AND STICKS", "Sticks and triggers"]
     assert page.nav.currentItem().text().strip().lstrip("• ") == "Sticks and triggers"
     page.find_setting("noise")
-    assert "Headset and mic" in shown() and "Rumble" not in shown()
+    assert "Headset and mic" in shown() and "Rumble, lights and sleep" not in shown()
     page.find_setting("")
     assert len(shown()) == page.nav.count()
-    page.go("Lights")
-    assert page.nav.currentItem().text().strip().lstrip("• ") == "Lights"
+    page.go("Rumble, lights and sleep")
+    assert page.nav.currentItem().text().strip().lstrip("• ") == "Rumble, lights and sleep"
 
 
 def test_descriptions_become_pop_ups_and_stay_searchable():
@@ -160,12 +160,12 @@ def test_changed_pages_get_a_dot_and_reset():
     c = ui.tuning.Config(deadzone=0.1, buttons={"G2": "A"})
     assert ui.changed_fields(c, "Sticks and triggers") == ["dead zone"]
     assert ui.changed_fields(c, "Extra buttons") == ["extra buttons"]
-    assert ui.changed_fields(c, "Rumble") == []
+    assert ui.changed_fields(c, "Rumble, lights and sleep") == []
     page = ui.SettingsPage()
     page.show_config(c)
     page.check_dirty()
     texts = [page.nav.item(r).text() for r in range(page.nav.count())]
-    assert "• Sticks and triggers" in texts and "   Rumble" in texts
+    assert "• Sticks and triggers" in texts and "   Rumble, lights and sleep" in texts
     page.go("Sticks and triggers")
     page.reset_page()
     assert page.gather().deadzone == 0.0 and page.gather().buttons.get("G2") == "A"

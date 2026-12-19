@@ -22,7 +22,7 @@ import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, caps, control, livefeed, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, pins, status, tuning
+from buff import audio, battery, caps, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, pins, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -431,10 +431,9 @@ class Session:
         self.battery, self.charge = level, charge
         if changed and self.cfg.light_mode == "battery":
             self.apply_lights()
-        if getattr(self, "player_no", 1) == 1:  # player 1's drain is learned (one saved history)
-            if not hasattr(self, "drain"):
-                self.drain = battery.Drain()
-            self.drain.add(level, charge in (status.CHARGING, status.FULL) or self.kind == "wired")
+        if not hasattr(self, "drain"):  # each controller's drain is learned on its own
+            self.drain = battery.Drain(key=self.identity())
+        self.drain.add(level, charge in (status.CHARGING, status.FULL) or self.kind == "wired")
         message = None
         if level is not None:
             message, self.warned = status.battery_warning(
@@ -505,6 +504,12 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't check eco mode: %s", e)
 
+    def identity(self) -> str:
+        """What tells this controller from others: its local key, else its model."""
+        match = getattr(self, "match", None)
+        return (getattr(self, "instance", None)
+                or (pins.ident(match.vendor, match.product) if match else "controller"))
+
     def power_off(self, now: float) -> bool:
         """Switch a wireless controller off, as there's no command for it: its own sleep
         timer, set to a few seconds, does it once it's put down. The real timer is kept
@@ -513,11 +518,10 @@ class Session:
         if not self.commands or getattr(self, "kind", "") != "wireless":
             return False
         try:
-            if not SLEEP_RESTORE.exists():  # a second press mustn't save the short one
+            saved = saved_timers()
+            if self.identity() not in saved:  # a second press mustn't save the short one
                 on, ms = self.commands.sleep_timer()
-                from buff.tuning import write_file
-                SLEEP_RESTORE.parent.mkdir(parents=True, exist_ok=True)
-                write_file(SLEEP_RESTORE, json.dumps({"on": on, "ms": ms}))
+                save_timers(saved | {self.identity(): {"on": on, "ms": ms}})
             self.resting = True  # it only goes to sleep by itself in its own (hardware) mode
             self.apply_lights()
             self.commands.set_sleep_ms(True, OFF_TIMER_MS, soft=self.soft)
@@ -533,11 +537,11 @@ class Session:
     def restore_sleep(self) -> None:
         """Put back the sleep timer a switch-off replaced. Never raises."""
         self.off_until = 0.0
-        if not self.commands or not SLEEP_RESTORE.exists():
+        timers = saved_timers()
+        mine = next((k for k in (self.identity(), ANY_CONTROLLER) if k in timers), None)
+        if not self.commands or mine is None:
             return
-        from buff.files import read_json
-        saved = read_json(SLEEP_RESTORE)
-        on, ms = saved.get("on"), saved.get("ms")
+        on, ms = timers[mine].get("on"), timers[mine].get("ms")
         if not isinstance(on, bool) or not isinstance(ms, int):
             on, ms = True, 15 * 60000  # damaged: a sensible timer, not seconds or never
         elif on and ms < 60000:
@@ -547,7 +551,11 @@ class Session:
         except (OSError, control.CommandError) as e:
             log.warning("couldn't put the sleep timer back yet: %s", e)
             return
-        SLEEP_RESTORE.unlink(missing_ok=True)
+        del timers[mine]  # (another controller's may still be waiting)
+        try:
+            save_timers(timers)
+        except OSError as e:
+            log.warning("couldn't tidy the saved sleep timers: %s", e)
         log.info("sleep timer put back after switching off")
 
     def off_check(self, now: float) -> None:
@@ -566,6 +574,10 @@ class Session:
             return
         try:
             now = self.commands.sleep_minutes()
+            if now == 0 and not getattr(self, "off_until", 0.0):
+                # Seconds, not minutes: left over from a Switch off whose real timer is lost
+                self.commands.set_sleep_ms(True, 15 * 60000, soft=self.soft)
+                now = 15
             self.sleep_now = now
             if self.cfg.sleep < 0:
                 return
@@ -1190,7 +1202,7 @@ class Session:
         """Mic mute and headset volume, off the controller's own thread."""
         def run() -> None:
             if action == "audio:mute":  # the headset's sound, like G4 does by itself
-                name = audio.sink()
+                name = audio.sink(getattr(self, "node", None))
                 was = audio.muted("sink", name)
                 if was is None:
                     return
@@ -1491,9 +1503,6 @@ class Session:
         else:
             self.restore_audio()
 
-
-
-LIVE = livefeed.Feed()  # presses for the app's Test tab and macro recorder
 
 
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
@@ -1910,8 +1919,29 @@ def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
 
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "buff"
 SLEEP_RESTORE = STATE / "sleep-before-off.json"  # the real timer while a switch-off is pending
+ANY_CONTROLLER = ""  # an older Buff's file, which didn't say whose timer it was
 OFF_TIMER_MS = 5000  # the controller switches off this long after it's put down
 OFF_WAIT = 30.0  # still on after this: it was picked up again; put the timer back
+
+
+def saved_timers() -> dict[str, dict]:
+    """The real sleep timers of controllers being switched off: whose -> {"on", "ms"}."""
+    from buff.files import read_json
+    if not SLEEP_RESTORE.exists():
+        return {}
+    data = read_json(SLEEP_RESTORE)
+    if not data or "on" in data:  # an older Buff's, or damaged
+        return {ANY_CONTROLLER: data}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+def save_timers(timers: dict[str, dict]) -> None:
+    if not timers:
+        SLEEP_RESTORE.unlink(missing_ok=True)
+        return
+    SLEEP_RESTORE.parent.mkdir(parents=True, exist_ok=True)
+    tuning.write_file(SLEEP_RESTORE, json.dumps(timers))
+
 
 TICK = 0.02  # seconds between the main loop's background checks
 IDLE_WAIT = 0.5  # seconds between looks round the loop with no controller connected
@@ -1998,7 +2028,7 @@ def remember_players(players):
     try:
         order = [None] * MAX_PLAYERS
         for c in players:
-            order[c["player"] - 1] = c["ids"]
+            order[c["player"] - 1] = c.get("instance") or c["ids"]  # (two can be one model)
         tuning.write_file(PLAYER_ORDER, json.dumps(order))
     except OSError:
         log.debug("couldn't save player order", exc_info=True)
@@ -2053,7 +2083,15 @@ def main() -> int:
     kept = sdnotify.stored_fds() if held else {}
     from buff.files import read_json
     prior = read_json(PLAYER_ORDER, list) if kept else []
-    priority = {ids: i for i, ids in enumerate(prior) if isinstance(ids, str)}
+    priority: dict[str, int] = {}
+    for i, who in enumerate(prior):  # (twice the same, with no serials: the first counts)
+        if isinstance(who, str):
+            priority.setdefault(who, i)
+
+    def rank(m) -> int:
+        model = pins.ident(m.vendor, m.product)
+        return priority.get(pins.controller_key(m.node, model) or model,
+                            priority.get(model, MAX_PLAYERS))
     for n in range(2, MAX_PLAYERS + 1):  # players 2-4 kept across a restart
         if fd_name(n) in kept:
             m = Mixer()
@@ -2094,6 +2132,21 @@ def main() -> int:
         return [getattr(se, "cfg", cfg) for se in sessions()]
 
     last_slots = {}
+    sound = {"lead": None}
+
+    def hand_over_sound(joining=None) -> None:
+        """One controller's headset is the computer's: the lowest player's. When that becomes
+        another controller, the one before lets go of the sound and the new one takes it."""
+        here = sessions()
+        lead = min(here, key=lambda se: getattr(se, "player_no", 1), default=None)
+        before, sound["lead"] = sound["lead"], lead
+        if lead is before:
+            return
+        audio.lead_node = lead.node if lead else None
+        if before in here:
+            before.restore_audio()
+        if lead and lead is not joining:
+            lead.apply_audio()
 
     def drop(sl: Slot, now: float) -> None:
         if getattr(sl.session, "instance", None):
@@ -2101,8 +2154,9 @@ def main() -> int:
         log.info("player %d's controller disconnected", sl.player)
         try:  # for finding it: where it was last, and whether it was going flat
             gone = sl.session
-            status.note_last_seen(f"{gone.match.vendor:04x}:{gone.match.product:04x}", {
-                "name": gone.match.name, "battery": gone.battery,
+            model = pins.ident(gone.match.vendor, gone.match.product)
+            status.note_last_seen(getattr(gone, "instance", None) or model, {
+                "name": gone.match.name, "battery": gone.battery, "player": sl.player,
                 "connection": gone.kind})
         except Exception:  # never in the way of letting it go
             log.debug("couldn't note when it was last seen", exc_info=True)
@@ -2194,9 +2248,10 @@ def main() -> int:
                         next_look = now + 1
                         open_nodes = {se.node for se in sessions()}
                         found = device.controllers()
+                        coming = [m for m in found if m.decoder and m.node not in open_nodes]
                         if priority:
-                            found.sort(key=lambda m: priority.get(pins.ident(m.vendor, m.product), MAX_PLAYERS))
-                        new = [m.node for m in found if m.decoder and m.node not in open_nodes]
+                            coming.sort(key=rank)
+                        new = [m.node for m in coming]
                         for node in list(appeared):
                             if node not in new:
                                 del appeared[node]
@@ -2223,15 +2278,14 @@ def main() -> int:
                             n = free[0]
                             match = next(m for m in found if m.node == node)
                             model = pins.ident(match.vendor, match.product)
-                            preferred = priority.get(model, -1) + 1
-                            if preferred in free:
-                                n = preferred
                             instance = pins.controller_key(node, model)
+                            if rank(match) + 1 in free:
+                                n = rank(match) + 1
                             if instance and last_slots.get(instance) in free:
                                 n = last_slots[instance]
                             # (Not a SCUF switched off by Switch off: it still has the few-second
                             # timer that did it, so it goes off again unless that's put back now.)
-                            off_pending = SLEEP_RESTORE.exists()
+                            off_pending = bool({instance or model, ANY_CONTROLLER} & set(saved_timers()))
                             if n > 1 and not off_pending and now - appeared.setdefault(node, now) < JOIN_WAIT:
                                 continue  # maybe player 1 switching connection: wait for it to go
                             try:  # the pad is made only once the controller opens, never in vain
@@ -2277,9 +2331,9 @@ def main() -> int:
                             se.apply_sleep()  # first: a pending Switch off's short timer goes
                             se.check_eco()
                             se.apply_lights()
+                            hand_over_sound(joining=se)
                             se.apply_audio()
-                            if status.wanted_now(  # the app's "buzz it when it's switched on"
-                                    f"{se.match.vendor:04x}:{se.match.product:04x}"):
+                            if status.wanted_now(model, instance):  # "buzz it when it's switched on"
                                 status.found_it(se.match.name)
                                 se.find(now)
                                 log.info("player %d's controller was switched on while being "
@@ -2338,6 +2392,7 @@ def main() -> int:
                             min(sessions(), key=lambda se: getattr(se, "player_no", 1)).toggle_desktop()
                     if now >= next_find:
                         next_find = now + 0.5
+                    hand_over_sound()
                     resumed = woke_up()
                     if resumed:
                         log.info("the computer woke from sleep: checking the controllers")
@@ -2366,7 +2421,9 @@ def main() -> int:
                         next_note = now + 1
                         players = [{
                             "instance": getattr(sl.session, "instance", None),
+                            "node": sl.session.node,
                             "player": sl.player, "binding": sl.binding, "desktop": bool(sl.session.desktop),
+                            "light": light_hex(sl.session.shown_light) if sl.session.soft else None,
                             "name": sl.session.match.name,
                             "firmware": sl.session.firmware,
                             "ids": f"{sl.session.match.vendor:04x}:{sl.session.match.product:04x}",
@@ -2407,8 +2464,9 @@ def main() -> int:
                         }
                         if note != shown:
                             if held and players != shown.get("controllers") and (
-                                    [(c["player"], c["ids"]) for c in players] !=
-                                    [(c["player"], c["ids"]) for c in shown.get("controllers", [])]):
+                                    [(c["player"], c["instance"], c["ids"]) for c in players] !=
+                                    [(c["player"], c["instance"], c["ids"])
+                                     for c in shown.get("controllers", [])]):
                                 remember_players(players)
                             shown = note
                             try:

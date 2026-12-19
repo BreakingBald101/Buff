@@ -16,11 +16,13 @@ STALE = 30 * 60        # samples older than this (the controller was off) aren't
 
 
 class Drain:
-    def __init__(self, path: Path = STATE) -> None:
-        self.path = path
+    """One controller's. The file holds every controller's, by `key`."""
+
+    def __init__(self, path: Path | None = None, key: str = "") -> None:
+        self.path, self.key = path or STATE, key
         self.samples: list[tuple[float, int]] = []
         from buff.files import read_json
-        data = read_json(path, list)
+        data = read_json(self.path).get(key)
         try:
             if data and time.time() - float(data[-1][0]) < STALE:
                 self.samples = [(float(t), int(v)) for t, v in data]
@@ -51,11 +53,22 @@ class Drain:
         return v1 / per_hour if per_hour > 0 else None
 
     def save(self) -> None:
+        from buff.files import read_json
+        everyone = {k: v for k, v in read_json(self.path).items() if k != self.key and _fresh(v)}
+        everyone[self.key] = self.samples[-400:]
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.samples[-400:]))
+            self.path.write_text(json.dumps(everyone))
         except OSError:
             pass
+
+
+def _fresh(samples) -> bool:
+    """Whether another controller's saved samples are still worth keeping."""
+    try:
+        return time.time() - float(samples[-1][0]) < STALE
+    except (ValueError, TypeError, IndexError, KeyError):
+        return False
 
 
 def describe(hours: float | None) -> str:

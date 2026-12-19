@@ -47,9 +47,10 @@ def test_not_a_note_at_all():
         assert status.tidy(junk) == {}
 
 
-def test_waiting_to_find_and_last_seen(monkeypatch):
+def test_waiting_to_find_and_last_seen(monkeypatch, tmp_path):
     import time
     from buff import status, ui
+    monkeypatch.setattr(status, "LAST_SEEN_PATH", tmp_path / "last-seen.json")
     status.wait_to_find(60)
     assert status.waiting_until() > time.time()
     status.stop_waiting()

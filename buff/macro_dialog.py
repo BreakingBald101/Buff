@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from buff import device, livefeed, macros, status, tuning
+from buff import device, macros, tuning
 
 NOTHING = "—"
 CHOOSE_KEY = "__key__"
@@ -163,8 +163,8 @@ class MacroDialog(QDialog):
         col.addWidget(self.note)
         col.addWidget(buttons)
 
-        self.fd: int | None = None
-        self.notifier: QSocketNotifier | None = None
+        self.pads: dict[int, tuple] = {}  # each controller's open node -> (decoder, notifier)
+        self.source: int | None = None  # the one being recorded, once it's known
         self.frames: list[tuple[float, frozenset[str]]] = []
         self.last_held: frozenset[str] = frozenset()
         self.last_change = 0.0
@@ -219,7 +219,7 @@ class MacroDialog(QDialog):
 
     # ---- recording ------------------------------------------------------------------
     def recording(self) -> bool:
-        return self.fd is not None or (getattr(self, "live", None) is not None and self.live.on)
+        return bool(self.pads)
 
     def toggle_record(self) -> None:
         if not self.recording():
@@ -228,24 +228,22 @@ class MacroDialog(QDialog):
             self.stop_record()
 
     def start_record(self) -> None:
-        node = device.gamepad_hidraw()
-        if node is None:  # can't read it here: the driver passes its presses on
-            here = any(isinstance(c, dict) and c.get("connection")
-                       for c in status.read().get("controllers") or [])
-            self.live = livefeed.Listener("macro", self.take, self)
-            if not here or not self.live.start():
-                self.note.setText("The controller is off or asleep: switch it on, then Record.")
-                return
-            self.live.poke()
-        else:
+        """Listen to every controller that's on; the first one pressed is the one recorded."""
+        nodes, problem = device.gamepad_hidraws(), ""
+        for node in nodes:
             try:
-                self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
-                self.decoder = device.decoder_for(node)
+                fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
             except OSError as e:
-                self.note.setText(f"Can't read the controller ({e.strerror}).")
-                return
-            self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Type.Read, self)
-            self.notifier.activated.connect(lambda *_: self.read())
+                problem = e.strerror
+                continue
+            notifier = QSocketNotifier(fd, QSocketNotifier.Type.Read, self)
+            notifier.activated.connect(lambda *_, fd=fd: self.read(fd))
+            self.pads[fd] = (device.decoder_for(node), notifier)
+        if not self.pads:
+            self.note.setText(f"Can't read the controller ({problem})." if problem else
+                              "The controller is off or asleep: switch it on, then Record.")
+            return
+        self.source = next(iter(self.pads)) if len(self.pads) == 1 else None
         self.frames, self.last_held, self.last_change = [], frozenset(), time.monotonic()
         self.watch.start(100)
         self.record_button.setText("■ Stop recording")
@@ -253,52 +251,58 @@ class MacroDialog(QDialog):
                           "you want. It stops by itself 3 seconds after your last press. "
                           "(Sticks and the extra buttons aren't recorded.)")
 
-    def read(self) -> None:
-        while True:
+    def read(self, fd: int) -> None:
+        while fd in self.pads:
             try:
-                chunk = os.read(self.fd, 64)
+                chunk = os.read(fd, 64)
             except BlockingIOError:
                 break
-            except OSError:
-                self.stop_record()
+            except OSError:  # switched off: no loss unless it's the one being recorded
+                self.let_go(fd)
+                if not self.pads or self.source == fd:
+                    self.stop_record()
                 return
             if not chunk:
                 break
-            st = self.decoder.parse(chunk)
-            if st is not None:
+            st = self.pads[fd][0].parse(chunk)
+            if st is None:
+                continue
+            if self.source is None and self.held(st):
+                self.source = fd
+            if fd == self.source:
                 self.take(st)
 
-    def take(self, st) -> None:
+    def let_go(self, fd: int) -> None:
+        _decoder, notifier = self.pads.pop(fd)
+        notifier.setEnabled(False)
+        notifier.deleteLater()
+        os.close(fd)
+
+    @staticmethod
+    def held(st) -> frozenset[str]:
         held = set(st.pressed)
         if st.lt > 512:
             held.add("LT")
         if st.rt > 512:
             held.add("RT")
-        held = frozenset(n for n in held if n in macros.RECORDABLE)
+        return frozenset(n for n in held if n in macros.RECORDABLE)
+
+    def take(self, st) -> None:
+        held = self.held(st)
         if held != self.last_held:
             now = time.monotonic()
             self.frames.append((now, held))
             self.last_held, self.last_change = held, now
 
     def check_quiet(self) -> None:
-        live = getattr(self, "live", None)
-        if live is not None and live.on:
-            live.poke()  # (cheap: a file's time)
         started = any(h for _t, h in self.frames)
         if started and not self.last_held and time.monotonic() - self.last_change > QUIET_STOP:
             self.stop_record()
 
     def stop_record(self) -> None:
         self.watch.stop()
-        if self.notifier:
-            self.notifier.setEnabled(False)
-            self.notifier.deleteLater()
-            self.notifier = None
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-        if getattr(self, "live", None) is not None:
-            self.live.stop()
+        for fd in list(self.pads):
+            self.let_go(fd)
         self.record_button.setText("● Record from the controller")
         steps = macros.from_recording(self.frames, time.monotonic())
         if not steps:

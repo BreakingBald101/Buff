@@ -212,6 +212,15 @@ def gamepad_hidraw() -> str | None:
     return nodes[0] if nodes else None
 
 
+def node_of(player: dict | None) -> str | None:
+    """The node of one player's controller (its entry in the driver's status note), if it's
+    still there. No entry, or one that doesn't say: the first controller's."""
+    node = (player or {}).get("node")
+    if node is None:
+        return gamepad_hidraw()
+    return node if node in gamepad_hidraws() else None
+
+
 def gamepad_hidraws() -> list[str]:
     """Every controller Buff can drive (one per receiver or cable)."""
     return [m.node for m in controllers() if m.decoder]

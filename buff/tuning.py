@@ -106,7 +106,7 @@ EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "S
 RETIRED_BUTTONS = {"SHARE", "TOUCH_L", "TOUCH_C", "TOUCH_R",
                    "SWIPE_LEFT", "SWIPE_RIGHT", "SWIPE_UP", "SWIPE_DOWN"}
 # What the controller does by itself with an extra button Buff leaves alone ("none")
-OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "headset mute",
+OWN_JOBS = {"G2": "volume down", "G3": "volume up", "G4": "headset mute",
             "G5": "eco mode"}
 
 
@@ -117,7 +117,7 @@ def none_label(button: str, menu_button: str = "none", history_button: str = "no
     if button != "none" and button == history_button:
         return "Shows the button history"
     if button in OWN_JOBS:
-        return f"Its own job: {OWN_JOBS[button]}"
+        return f"Own: {OWN_JOBS[button]}"
     return "Nothing"
 
 

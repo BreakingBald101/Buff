@@ -388,7 +388,7 @@ class Menu:
             target = c.buttons.get(b, "none")
             if target == "none":
                 return tuning.none_label(b, "none", self.look.history_button).replace(
-                    "Its own job: ", "own: ")
+                    "Own: ", "own: ")
             return target_name(target)
         if row == "make_profile":
             appid, name = self.game()

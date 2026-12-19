@@ -58,7 +58,7 @@ from PySide6.QtWidgets import (
 
 from buff import app as calibrate
 from buff import __version__, caps, device, pins, profiles, status, tuning, updates
-from buff import control, livefeed, presets, rumble
+from buff import control, presets, rumble
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -72,8 +72,6 @@ EXTRA_NAMES = {
     "PADDLE_R1": "Paddle P3 (back, right inner)", "PADDLE_R2": "Paddle P4 (back, right outer)",
     "SAX_L": "S1 (left side)", "SAX_R": "S2 (right side)",
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
-    tuning.AUTO_MENU: "Automatic (per controller)",
-
     "PROFILE": "Player button (below the SCUF button)",
 }
 MAIN_NAMES = {
@@ -96,7 +94,7 @@ def model_name(ids: str) -> str:
     except (ValueError, AttributeError):
         return ids
     model = device.MODELS.get((vendor, product))
-    return model.name if model else "SCUF controller"
+    return f"{model.name}, {model.connection}" if model else "SCUF controller"
 
 
 def is_scuf_ids(ids: str) -> bool:
@@ -288,7 +286,6 @@ class TestPage(QWidget):
         self.cfg_cache: tuple[float, object, tuning.Config] | None = None
         self.fd: int | None = None
         self.notifier: QSocketNotifier | None = None
-        self.live: livefeed.Listener | None = None
         self.last = b""
         timer = QTimer(self)
         timer.timeout.connect(self.connect)
@@ -333,8 +330,10 @@ class TestPage(QWidget):
         items = [(c["player"], f"Player {c['player']}: {c.get('name') or 'Controller'}")
                  for c in cs]
         here = {c.get("ids") for c in cs}
+        names = {c.get("name") for c in cs}  # (one controller is two models: cable, receiver)
         for ids, known in sorted(caps.seen().items(), key=lambda kv: kv[1]["name"]):
-            if ids not in here and is_scuf_ids(ids):
+            if ids not in here and is_scuf_ids(ids) and known["name"] not in names:
+                names.add(known["name"])
                 items.append((None, f"{known['name']}: off"))
         if items != self.pick_items:
             self.pick_items = items
@@ -376,14 +375,15 @@ class TestPage(QWidget):
     def connect(self) -> None:
         note = status.read()
         light = note.get("light")
-        self.view.light = QColor(light) if light else None
         cs = self.controllers(note)
         self.refresh_pick(cs)
         c = self.chosen(cs)
-        key = (c.get("ids"), c.get("player"), c.get("binding")) if c else None
+        light = c.get("light", light) if c else light
+        self.view.light = QColor(light) if light else None
+        key = (c.get("ids"), c.get("player"), c.get("binding"), c.get("node")) if c else None
         if key != getattr(self, "_source", None):
             self._source = key
-            self.clear_readings()
+            self.drop()  # another controller: stop reading the one before
             self.cfg_cache = None
         self.dress(c)
         summary = ["Click a button to edit the selected Settings profile."]
@@ -397,13 +397,10 @@ class TestPage(QWidget):
             self.show_state(self.last_state)
         if self.fd is not None:
             return
-        node = device.gamepad_hidraw()
+        node = device.node_of(c)
         if node is None:
-            if self.live_listen():
-                return
             self.note.setText("Controller off or asleep: switch it on and this lights up.")
             return
-        self.live_stop()
         try:
             self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
             self.decoder = device.decoder_for(node)
@@ -435,29 +432,6 @@ class TestPage(QWidget):
         if st is None:
             return
         self.show_state(st)
-
-    # -- when the driver holds the controller, it passes the presses on ----------------------
-    def live_listen(self, player: int | None = None) -> bool:
-        """Show the presses the driver passes on (that player's only, if given). True while
-        a driven controller is there to show."""
-        note = status.read()
-        if not any(isinstance(c, dict) and c.get("connection") for c in note.get("controllers") or []):
-            self.live_stop()
-            return False
-        if self.live is None:
-            self.live = livefeed.Listener("test", self.show_state, self)
-        self.live.player = player
-        if not self.live.on:
-            if not self.live.start():
-                return False
-            self.note.setText("Press a button to see it light up. Rest the sticks to check for drift.")
-        if self.isVisible():
-            self.live.poke()
-        return True
-
-    def live_stop(self) -> None:
-        if self.live is not None:
-            self.live.stop()
 
     def clear_readings(self):
         self.last_state = None
@@ -865,6 +839,15 @@ def seen_ago(at: float, now: float | None = None) -> str:
     return _time.strftime("on %-d %b", when)
 
 
+def seen_name(ids: str, seen: dict) -> str:
+    """A remembered controller's name; with another of the same name, whose it was too."""
+    e = seen[ids]
+    name = e.get("name") or ids
+    if e.get("player") and sum(o.get("name") == e.get("name") for o in seen.values()) > 1:
+        name += f" (was Player {e['player']})"
+    return name
+
+
 def last_seen_lines(seen: dict, on_ids: set[str], now: float | None = None) -> list[str]:
     """For the Find box: each controller that's off, when it was last on, and whether its
     battery was going (most recent first)."""
@@ -872,7 +855,7 @@ def last_seen_lines(seen: dict, on_ids: set[str], now: float | None = None) -> l
     for ids, e in sorted(seen.items(), key=lambda kv: -float(kv[1].get("at") or 0)):
         if ids in on_ids or not e.get("at"):
             continue
-        line = f"{e.get('name') or ids}: last on {seen_ago(float(e['at']), now)}"
+        line = f"{seen_name(ids, seen)}: last on {seen_ago(float(e['at']), now)}"
         b = e.get("battery")
         if isinstance(b, (int, float)):
             line += f", battery {b:.0f}%"
@@ -914,13 +897,18 @@ class FindBox(QGroupBox):
         col.addLayout(wait_row)
         self.show_note({})
 
+    @staticmethod
+    def seen_wireless() -> dict[str, dict]:
+        """Unplugging a cable isn't losing a controller: it's then on its receiver, or off."""
+        return {k: e for k, e in status.last_seen().items() if e.get("connection") != "wired"}
+
     def off_ones(self) -> list[tuple[str, str]]:
         """(ids, name) of the remembered controllers that are off, most recent first."""
         note = self.note
-        on = {c.get("ids") for c in note.get("controllers") or [] if isinstance(c, dict)} \
-            if note.get("connected") else set()
-        seen = status.last_seen()
-        return [(ids, e.get("name") or ids)
+        on = {c.get(k) for c in note.get("controllers") or [] if isinstance(c, dict)
+              for k in ("ids", "instance")} if note.get("connected") else set()
+        seen = self.seen_wireless()
+        return [(ids, seen_name(ids, seen))
                 for ids, e in sorted(seen.items(), key=lambda kv: -float(kv[1].get("at") or 0))
                 if ids not in on]
 
@@ -962,7 +950,7 @@ class FindBox(QGroupBox):
             self.text.setText("No controller is on. One that's switched off can't be reached: "
                               "its radio is off too.")
         self.button.setEnabled(bool(reachable))
-        lines = last_seen_lines(status.last_seen(), {c.get("ids") for c in on})
+        lines = last_seen_lines(self.seen_wireless(), {c.get(k) for c in on for k in ("ids", "instance")})
         self.seen.setText("\n".join(lines))
         self.seen.setVisible(bool(lines))
         until, wanted = status.waiting_until(), status.waiting_for()
@@ -987,9 +975,9 @@ class FindBox(QGroupBox):
             self.wait_button.setText("Buzz it when it's switched on")
 
 
-def overlay_choice(choice: str) -> str:
+def overlay_choice(choice: str, automatic: str = "G1") -> str:
     if choice in ("none", tuning.AUTO_MENU):
-        return "No button" if choice == "none" else EXTRA_NAMES[choice]
+        return "No button" if choice == "none" else f"Automatic ({automatic})"
     key = tuning.overlay_key(choice)
     label = {"HOME": "SCUF button", "VIEW": "View", "MENU": "Menu"}.get(key, EXTRA_NAMES.get(key, key))
     return ("Tap " if key == choice else "Hold ") + label
@@ -1334,7 +1322,7 @@ def history_box() -> QGroupBox:
     history.setObjectName("button_pick")
     history.setProperty("overlayChoice", "history")
     for b in tuning.MENU_BUTTONS:
-        history.addItem(overlay_choice(b), b)
+        history.addItem(overlay_choice(b, "no button"), b)
     history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
 
     def history_picked(_i: int) -> None:
@@ -2080,12 +2068,11 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
     "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "chat_mic", "noise_filter", "mic_sensitivity", "voice", "voice_pitch", "volume",
                         "mic_level"),
     "Equalizer and effects": ("eq", "eq_bands", "surround", "night"),
-    "Rumble": ("rumble", "min_ms", "rumble_heavy", "rumble_light", "keep_eco_off"),
-    "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery",
-               "indicators"),
-    "Sleep": ("sleep",),
-    "Keyboard and mouse games": ("kbm", "look_speed"),
-    "Desktop mode": ("mouse_speed",),
+    "Rumble, lights and sleep": ("rumble", "min_ms", "rumble_heavy", "rumble_light",
+                                 "keep_eco_off", "light_mode", "light_colour",
+                                 "light_brightness", "dim_idle", "dim_low_battery",
+                                 "indicators", "sleep"),
+    "Mouse and keyboard": ("kbm", "look_speed", "mouse_speed"),
 }
 FIELD_NAMES = {
     "deadzone": "dead zone", "outer": "full push at", "curve": "aim feel",
@@ -2286,8 +2273,9 @@ class SettingsPage(QWidget):
         buttons = QGroupBox("Extra buttons: what each one presses")
         col = QVBoxLayout(buttons)
         col.addWidget(theme.muted(QLabel(
-            "A button can do two things: one when you tap it, and another when you hold it "
-            "for a quarter of a second. Leave <i>When held</i> on Nothing for a normal button.")))
+            "A button can do up to three things: when you press it, hold it for a quarter of a "
+            "second, or tap it twice quickly.<br>Leave the last two on Nothing for a normal "
+            "button: one with a double tap waits 250 ms before it sends a single one.")))
         col.addLayout(self.quick_row("Paddle layouts", [
             ("Face buttons", "P1 Y, P2 X, P3 A, P4 B: jump, crouch, reload and swap without "
                              "taking your thumb off the right stick.", "face"),
@@ -2298,38 +2286,31 @@ class SettingsPage(QWidget):
         col.addLayout(grid)
         self.hold_combos: dict[str, QComboBox] = {}
         self.extra_rows: dict[str, tuple[QWidget, ...]] = {}  # hidden if the controller lacks it
-        for c_, head in enumerate(("", "When pressed", "When held", "", "When pressed", "When held")):
+        self.double_combos: dict[str, QComboBox] = {}
+        for c_ in (1, 2, 3):
+            grid.setColumnStretch(c_, 1)
+        for c_, head in enumerate(("", "When pressed", "When held", "Double tap")):
             if head:
                 grid.addWidget(theme.muted(QLabel(head)), 0, c_)
-        for i, name in enumerate(tuning.EXTRA_BUTTONS):
+        for row, name in enumerate(tuning.EXTRA_BUTTONS, 1):
             combo = self.target_combo(EXTRA_NAMES[name])
             combo.setProperty("extra", name)
             self.combos[name] = combo
-            row, base = 1 + i // 2, (i % 2) * 3
-            label = QLabel(EXTRA_NAMES[name])
-            grid.addWidget(label, row, base)
-            grid.addWidget(combo, row, base + 1)
+            label = QLabel("Player button" if name == "PROFILE" else EXTRA_NAMES[name])
+            label.setToolTip("Below the SCUF button" if name == "PROFILE" else "")
+            grid.addWidget(label, row, 0)
+            grid.addWidget(combo, row, 1)
             hold = self.target_combo(EXTRA_NAMES[name] + " (held)")
             self.hold_combos[name] = hold
-            grid.addWidget(hold, row, base + 2)
-            self.extra_rows[name] = (label, combo, hold)
-        self.double_combos = {}
-        doubles = QGroupBox("Double tap")
-        doubles_form = QFormLayout(doubles)
-        description = QLabel("A double tap replaces the single tap when you press twice within 250 ms. "
-                             "Only buttons with a double tap wait before sending a single tap.")
-        description.setWordWrap(True)
-        doubles_form.addRow(description)
-        for key in self.hold_combos:
-            combo = self.target_combo(EXTRA_NAMES[key] + " (double tap)")
-            self.double_combos[key] = combo
-            doubles_form.addRow(EXTRA_NAMES[key], combo)
-            self.extra_rows[key] += (combo, doubles_form.labelForField(combo))
-        col.addWidget(doubles)
+            grid.addWidget(hold, row, 2)
+            double = self.target_combo(EXTRA_NAMES[name] + " (double tap)")
+            self.double_combos[name] = double
+            grid.addWidget(double, row, 3)
+            self.extra_rows[name] = (label, combo, hold, double)
         own = theme.muted(QLabel(
             "Giving G2, G3 or G4 another job stops their own one (headset volume and mute). "
             "To do that Buff has to run the controller's light, so its own lighting is "
-            "copied: a fading rainbow, unless you pick another on the Lights page."))
+            "copied: a fading rainbow, unless you pick another under Lights."))
         own.setWordWrap(True)
         col.addWidget(own)
         self.own_jobs_note = own
@@ -2424,13 +2405,8 @@ class SettingsPage(QWidget):
                 ("Equalizer and effects", self.audio_boxes[3:]),
             ]),
             ("Controller", [
-                ("Rumble", [rum]),
-                ("Lights", [self.light_group]),
-                ("Sleep", [self.sleep_group]),
-            ]),
-            ("Other ways to play", [
-                ("Keyboard and mouse games", [self.kbm_box()]),
-                ("Desktop mode", [self.desktop_box()]),
+                ("Rumble, lights and sleep", [rum, self.light_group, self.sleep_group]),
+                ("Mouse and keyboard", [self.kbm_box(), self.desktop_box()]),
             ]),
             ("Overlay", [
                 ("Quick Menu Overlay", [quick_menu_box()]),
@@ -2577,9 +2553,9 @@ class SettingsPage(QWidget):
             why = caps.why_not(found, feature)
             box.setEnabled(not why)
             page_no = next((k for k, boxes in enumerate(self.page_boxes) if box in boxes), None)
-            show = bool(why) and page_no not in said
+            show = bool(why) and (page_no, why) not in said
             if show:
-                said.add(page_no)
+                said.add((page_no, why))
             note = self.reasons.get(id(box))
             if note is None and why:
                 parent = box.parentWidget()
@@ -2697,7 +2673,7 @@ class SettingsPage(QWidget):
         for i, name in enumerate(tuning.TURBO_ABLE):
             box_ = QCheckBox(names.get(name, name).replace(" (full pull)", ""))
             self.turbo_checks[name] = box_
-            grid.addWidget(box_, i // 7, i % 7)
+            grid.addWidget(box_, i // 5, i % 5)
         col.addLayout(grid)
         f = QFormLayout()
         self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second", suffix="/s")
@@ -2714,7 +2690,7 @@ class SettingsPage(QWidget):
         for i, name in enumerate(tuning.TURBO_ABLE):
             box_ = QCheckBox(names.get(name, name).replace(" (full pull)", ""))
             self.toggle_checks[name] = box_
-            grid.addWidget(box_, i // 7, i % 7)
+            grid.addWidget(box_, i // 5, i % 5)
         return box
 
     def macros_box(self) -> QGroupBox:
@@ -3082,13 +3058,19 @@ class SettingsPage(QWidget):
         players = status.read().get("controllers") or []
         wired = bool(players) and all(pl.get("connection") == "wired" for pl in players)
         self.sleep.setEnabled(not wired)
-        now = players[0].get("sleep", "unknown") if players else "unknown"
+        known = [pl for pl in players if pl.get("connection") != "wired"
+                 and pl.get("sleep", "unknown") != "unknown"]
+        now = known[0]["sleep"] if known else "unknown"
         if wired:
             text = ("Connected by cable, the controller doesn't switch itself off, so this "
                     "can only be changed while it's wireless.")
             self.sleep_now.setText(text)
             return
-        if now == "unknown":
+        if len(known) > 1:
+            text = "Right now: " + ", ".join(
+                f"Player {pl['player']} " + ("never" if pl["sleep"] is None
+                                             else f"after {pl['sleep']} min") for pl in known) + "."
+        elif now == "unknown":
             text = "Switch the controller on wirelessly to see its current setting."
         else:
             text = ("Right now it never switches itself off." if now is None
@@ -3723,32 +3705,23 @@ class DriftCheck(QGroupBox):
         self.timer.timeout.connect(self.tick)
         self.fd: int | None = None
         self.suggested = 0.0
-        self.listener = None
+        self.who = ""
 
     def start(self) -> None:
         test = self.main.test
         on = test.controllers(status.read())
         pad = test.chosen(on)
-        if pad and len(on) > 1:  # the driver's copy of that player's presses (two on)
-            self.player, self.ids = pad["player"], pad.get("ids")
-            self.latest = None
-            self.listener = livefeed.Listener("drift", self.sample, self)
-            self.listener.player = self.player
-            if not self.listener.start():
-                self.finish("Can't read this controller. Check that the driver is running.")
-                return
-            self.next_check = 0.0
-        else:
-            node = device.gamepad_hidraw()
-            if node is None:
-                self.finish("Connect the controller and try again.")
-                return
-            try:
-                self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
-                self.decoder = device.decoder_for(node)
-            except OSError as e:
-                self.finish(f"Can't read the controller ({e.strerror}).")
-                return
+        self.who = f"<b>Player {pad['player']}'s controller.</b> " if pad and len(on) > 1 else ""
+        node = device.node_of(pad)
+        if node is None:
+            self.finish("Connect the controller and try again.")
+            return
+        try:
+            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            self.decoder = device.decoder_for(node)
+        except OSError as e:
+            self.finish(f"Can't read the controller ({e.strerror}).")
+            return
         self.began = time.monotonic()
         self.worst = {"Left": 0.0, "Right": 0.0}
         self.edge = {"Left": [0.0] * self.BINS, "Right": [0.0] * self.BINS}
@@ -3757,38 +3730,24 @@ class DriftCheck(QGroupBox):
         self.apply_button.setVisible(False)
         self.timer.start(20)
 
-    def sample(self, state):
-        self.latest = state
-
     def tick(self) -> None:
         now = time.monotonic()
         elapsed = now - self.began
-        if self.listener:
-            if now >= self.next_check:
-                self.next_check = now + .5
-                self.listener.poke()
-                if not any(c["player"] == self.player and c.get("ids") == self.ids
-                           for c in TestPage.controllers(status.read())):
-                    self.finish("Controller disconnected. Reconnect and try again.")
-                    return
-            # evdev sends changes only. A quiet stick holds its last position.
-            st = self.latest
-        else:
-            data = None
-            try:
-                while True:
-                    chunk = os.read(self.fd, 64)
-                    if not chunk:
-                        break
-                    data = chunk
-            except BlockingIOError:
-                pass
-            except OSError:
-                self.finish("The controller went away. Try again.")
-                return
-            st = self.decoder.parse(data) if data else None
+        data = None
+        try:
+            while True:
+                chunk = os.read(self.fd, 64)
+                if not chunk:
+                    break
+                data = chunk
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.finish("The controller went away. Try again.")
+            return
+        st = self.decoder.parse(data) if data else None
         if elapsed < self.WAIT:
-            self.text.setText(f"<b>Let go of both sticks</b> and put the controller down. "
+            self.text.setText(f"{self.who}<b>Let go of both sticks</b> and put the controller down. "
                               f"Measuring in {self.WAIT - elapsed:.0f}…")
             return
         resting = elapsed < self.WAIT + self.MEASURE
@@ -3821,7 +3780,7 @@ class DriftCheck(QGroupBox):
             self.finish("A stick was too far from center. Let go of both sticks and try again.")
             return
         self.suggested = 0.0 if worst < 0.01 else min(0.5, math.ceil((worst + 0.01) * 100) / 100)
-        result = (f"At rest, the left stick sits up to <b>{self.worst['Left']:.1%}</b> from "
+        result = (f"{self.who}At rest, the left stick sits up to <b>{self.worst['Left']:.1%}</b> from "
                   f"centre and the right up to <b>{self.worst['Right']:.1%}</b>. ")
         if worst < 0.01:
             result += "That's excellent: no dead zone is needed."
@@ -3855,9 +3814,6 @@ class DriftCheck(QGroupBox):
 
     def finish(self, text: str) -> None:
         self.timer.stop()
-        if self.listener:
-            self.listener.stop()
-            self.listener = None
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
@@ -4220,13 +4176,13 @@ class AdvancedPage(QWidget):
         here = {}
         for c in status.read().get("controllers") or []:
             if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection"):
-                here[c["ids"]] = c.get("name") or c["ids"]
+                here[c["ids"]] = model_name(c["ids"])  # (cable and receiver are two models)
         pinned = {k: v for k, v in pins.pins().items() if is_scuf_ids(k.split("@")[0])}
         local = pins.pins(pins.local_path())
         for c in status.read().get("controllers") or []:
             key = c.get("instance")
             if key and c.get("ids") in here:
-                here[key] = f"Player {c['player']} · {here[c['ids']]}"
+                here[key] = f"Player {c['player']} · {c.get('name') or c['ids']}"
                 if key in local:
                     pinned[key] = local[key]
         for ids in list(pinned):
@@ -4293,19 +4249,26 @@ class AdvancedPage(QWidget):
         col.addWidget(self.rumble_note)
         return box
 
+    def tested(self) -> tuple[str | None, str]:
+        """The controller picked on the Test tab: its node, and whose it is (with several)."""
+        on = TestPage.controllers(status.read())
+        c = self.main.test.chosen(on)
+        return device.node_of(c), (f"Player {c['player']} (picked on the Test tab): "
+                                   if c and len(on) > 1 else "")
+
     def buzz(self, heavy: int, light: int) -> None:
-        node = device.gamepad_hidraw()
+        node, who = self.tested()
         if node is None:
             self.rumble_note.setText("Switch the controller on first.")
             return
         try:
             rumble.buzz(node, heavy, light, 0.5)
-            self.rumble_note.setText("Sent. Felt nothing? Check eco mode.")
+            self.rumble_note.setText(who + "Sent. Felt nothing? Check eco mode.")
         except OSError as e:
             self.rumble_note.setText(f"Couldn't send it: {e}")
 
     def check_eco(self) -> None:
-        node = device.gamepad_hidraw()
+        node, who = self.tested()
         cmd_node = node and device.command_hidraw(node)
         if not cmd_node:
             self.rumble_note.setText("Switch the controller on first.")
@@ -4315,10 +4278,10 @@ class AdvancedPage(QWidget):
             try:
                 if c.eco_on():
                     c.turn_eco_off()
-                    self.rumble_note.setText("Eco mode was on, which silences rumble. "
+                    self.rumble_note.setText(who + "Eco mode was on, which silences rumble. "
                                              "Switched it off.")
                 else:
-                    self.rumble_note.setText("Eco mode is off: rumble is free to work.")
+                    self.rumble_note.setText(who + "Eco mode is off: rumble is free to work.")
             finally:
                 c.close()
         except (OSError, control.CommandError) as e:

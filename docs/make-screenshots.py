@@ -45,7 +45,6 @@ from buff import ui, device, theme, report  # noqa: E402
 ui.driver_active = lambda: True
 ui.driver_installed = lambda: True
 device.gamepad_hidraw = lambda: None  # never read a real controller for this
-ui.TestPage.live_listen = lambda *args: True
 app = QApplication(sys.argv)
 theme.start(app)
 w = ui.MainWindow()

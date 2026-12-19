@@ -478,7 +478,8 @@ def test_shared_keyboard_holds_every_players_keys():
     assert kbd.down == {E.KEY_R}
 
 
-def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, step=1.1):
+def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, step=1.1,
+                start=("/dev/hidrawA",), keys=None, held=False):
     """Run the real main loop on fake controllers. schedule: {step: ("add"|"remove", node)}.
     bugs: parts that raise a surprise error every time ("battery", "render", "game")."""
     import types
@@ -508,7 +509,9 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
         def service_ff(self, mixer): os.read(self.fd, 1)
         def close(self, wait=True): retire(self)
 
-    nodes = ["/dev/hidrawA"]
+    nodes = list(start)
+    if keys:  # each controller's own key, as its serial gives
+        monkeypatch.setattr(driver.pins, "controller_key", lambda node, model: keys.get(node))
     gone = set()
     made = {}
 
@@ -523,12 +526,14 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
             self.match = types.SimpleNamespace(name="SCUF Envision Pro V2", how="known",
                                                vendor=0x1B1C, product=0x3A08)
             self.firmware = "0.28.133"
+            self.sound = []
             made[node] = self
 
         def check_eco(self): pass
         def capabilities(self): return {"buttons": ["A"], "features": []}
         def apply_sleep(self): pass
-        def apply_audio(self): pass
+        def apply_audio(self): self.sound.append("take")
+        def restore_audio(self): self.sound.append("let go")
         def find_tick(self, now): pass
         def find(self, now): pass
         def apply_lights(self): pass
@@ -579,7 +584,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
     first = Pad()
     monkeypatch.setattr(driver, "make_devices", lambda m: (first, VirtualKeyboard(FakeUI()),
                                                            types.SimpleNamespace(release=lambda: None,
-                                                                                 close=lambda: None), False))
+                                                                                 close=lambda: None), held))
     monkeypatch.setattr(driver, "VirtualPad", Pad)
     monkeypatch.setattr(driver, "Session", FakeSession)
     monkeypatch.setattr(driver.device, "controllers", lambda: [
@@ -596,7 +601,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
     monkeypatch.setattr(driver.status, "write", lambda note: notes.append(note))
     monkeypatch.setattr(driver.status, "clear", lambda: None)
     monkeypatch.setattr(driver.status, "choice", lambda path=None: driver.status.AUTO)
-    monkeypatch.setattr(driver.sdnotify, "notify", lambda msg: False)
+    monkeypatch.setattr(driver.sdnotify, "notify", lambda msg, *fds: False)
     monkeypatch.setattr(driver, "follow_sound", lambda cfg=None: None)  # (no real sound)
     monkeypatch.setattr(driver.audio.SoundWatch, "start", lambda self: False)
     monkeypatch.setattr(driver, "select", types.SimpleNamespace(select=fake_select))
@@ -969,7 +974,7 @@ def test_headset_found_unplugged_while_switching_is_undone(monkeypatch):
     monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
     monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
     monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)
-    monkeypatch.setattr(audio, "sink", lambda: audio.SINK_PREFIX + "x")
+    monkeypatch.setattr(audio, "sink", lambda *a: audio.SINK_PREFIX + "x")
     monkeypatch.setattr(audio, "source", lambda: None)
     monkeypatch.setattr(audio, "defaults", lambda: ("speakers", "desk_mic"))
     monkeypatch.setattr(audio, "remember", lambda d: None)
@@ -990,7 +995,7 @@ def _audio_fakes(monkeypatch, calls):
     monkeypatch.setattr(driver, "apply_mic_filter", lambda cfg: None)
     monkeypatch.setattr(audio, "serial", lambda fn, wait=0: fn())
     monkeypatch.setattr(audio, "apply_sidetone", lambda *a: None)
-    monkeypatch.setattr(audio, "sink", lambda: audio.SINK_PREFIX + "x")
+    monkeypatch.setattr(audio, "sink", lambda *a: audio.SINK_PREFIX + "x")
     monkeypatch.setattr(audio, "source", lambda: None)
     monkeypatch.setattr(audio, "defaults", lambda: ("speakers", "desk_mic"))
     monkeypatch.setattr(audio, "remember", lambda d: None)

@@ -93,16 +93,26 @@ assert len(choices) == 4 and not choices[1].isEnabled()
 assert choices[0].text().startswith("Swap with Player 1")
 choices[0].trigger()
 assert status.take_assignment(2) == [1, "second", "first"]
+# the stick check reads the player picked, not whichever controller comes first
+pipe = os.path.join(tempfile.mkdtemp(), "pad")
+os.mkfifo(pipe)
+asked = []
+real_node_of, real_decoder_for = ui.device.node_of, ui.device.decoder_for
+ui.device.node_of = lambda c: asked.append(c["player"]) or pipe
+ui.device.decoder_for = lambda node: type("D", (), {"parse": lambda self, d: report.State(lx=1638)})()
 w.test.check_sticks.click()
 drift = w.advanced.drift
-assert tabs.currentWidget() == w.advanced.tools and drift.listener.player == 2
-drift.sample(report.State(lx=1638))
+assert tabs.currentWidget() == w.advanced.tools and asked[-1] == 2
+writer = os.open(pipe, os.O_WRONLY)
 drift.began -= drift.WAIT + .1
 for _ in range(25):
+    os.write(writer, b"x")
     drift.tick()
 assert .049 < drift.worst["Left"] < .051 and drift.worst["Right"] == 0
 drift.report()
-assert drift.suggested == .06 and drift.listener is None
+assert drift.suggested == .06 and drift.fd is None and "Player 2" in drift.text.text()
+os.close(writer)
+ui.device.node_of, ui.device.decoder_for = real_node_of, real_decoder_for
 tabs.setCurrentIndex(0)
 w.test.pick.setCurrentIndex(0)
 status.read = lambda: {"connected": True, "controllers": [
@@ -119,7 +129,6 @@ caps.forget_seen("1b1c:3a08")
 caps.forget_seen("1b1c:3a05")
 w.test.connect()
 assert w.test.pick_row.isHidden()  # forgotten: nothing left to list
-w.test.live_stop()
 status.read = real
 w.adapt(None)
 # every look builds and applies

@@ -56,7 +56,7 @@ the **rumble motors work** in games.
   when a game closes on a low battery, and a note when it's fully charged.
 - **Wireless signal bars** (from how quickly the controller answers, since it doesn't report
   its signal), a pop-up if it turns weak mid-game, and a tip if the connection keeps dropping.
-- **Sleep timer**: choose when the controller switches itself off (1 minute to 1 hour, or
+- **Sleep timer** (Settings → Rumble, lights and sleep): choose when the controller switches itself off (1 minute to 1 hour, or
   never), instead of its fixed 10 minutes.
 - **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
@@ -118,8 +118,9 @@ the **rumble motors work** in games.
   (Fedora) or `noise-suppression-for-voice` (Arch).
 - **Find my controller** (Tools): it buzzes at full strength and flashes for 10 seconds.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
-  virtual Xbox pad (player 1-4, in the order they switch on) and its own rumble. The
-  light strip can show the player number. A cable plugged in while the controller's
+  virtual Xbox pad (player 1-4, in the order they switch on), rumble, sleep timer and
+  battery estimate, also with two of the same model. The computer uses one headset and
+  mic: the lowest-numbered player's. The light strip can show the player number. A cable plugged in while the controller's
   switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
   it stays one player.
 - **Switch controllers mid-game** from the replacement controller’s Quick Menu.
@@ -128,7 +129,7 @@ the **rumble motors work** in games.
   moves just yours. You can also select a controller in **Test → Assign player**.
   Swapping keeps both virtual pads connected. Games that only detect pads at launch
   may ignore a newly created slot. Player numbers in Buff can differ from a game's.
-- **Stick check** that measures drift at rest and how far each stick reaches round its
+- **Stick check** (of the controller picked on the Test tab) that measures drift at rest and how far each stick reaches round its
   edge, then suggests a dead zone and a full-push point.
 - **Live preview**: the Test tab shows what you do and, next to it, what the game gets
   after your dead zones, curves, trigger points and sniper mode.

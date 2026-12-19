@@ -108,7 +108,7 @@ class Tray:
             d = m.addAction("Desktop mode (the controller works the mouse)")
             d.setCheckable(True)
             d.setChecked(bool(note.get("desktop")))
-            d.triggered.connect(status.ask_desktop)
+            d.triggered.connect(lambda _on: status.ask_desktop())
         m.addSeparator()
         if running:
             from buff import device

@@ -98,10 +98,11 @@ def waiting_for() -> list[str] | None:
     return None if w is None else w[1]
 
 
-def wanted_now(ids: str) -> bool:
-    """Whether this controller, just switched on, is the one being looked for."""
+def wanted_now(ids: str, instance: str | None = None) -> bool:
+    """Whether this controller, just switched on, is the one being looked for (by its
+    model, or by its own key)."""
     w = waiting_for()
-    return w is not None and (not w or ids in w)
+    return w is not None and (not w or ids in w or instance in w)
 
 
 def stop_waiting() -> None:
@@ -138,7 +139,8 @@ def waiting_until() -> float | None:
 
 
 def last_seen() -> dict[str, dict]:
-    """ids -> {"name", "at" (seconds since 1970), "battery" (% or None), "connection"}."""
+    """ids, or a controller's own key -> {"name", "at" (seconds since 1970), "battery" (% or
+    None), "connection", "player"}."""
     try:
         data = json.loads(LAST_SEEN_PATH.read_text())
     except (OSError, ValueError):
@@ -150,6 +152,7 @@ def note_last_seen(ids: str, entry: dict) -> None:
     """Remember a controller's last moments on (the driver, when it goes)."""
     import time
     seen = last_seen()
+    seen.pop(ids.split("@")[0], None)  # (from before its own key was known)
     seen[ids] = {"at": round(time.time()), **entry}
     try:
         LAST_SEEN_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -210,9 +213,13 @@ def desktop_request(player):
 
 
 def ask_desktop(player=None) -> None:
-    """Ask the driver to switch desktop mode on or off for player 1."""
+    """Ask the driver to switch a player's desktop mode on or off. No player given: off for
+    whoever has it on, else on for the lowest-numbered player."""
+    on = [c["player"] for c in read().get("controllers") or [] if c.get("desktop")]
     try:
-        (desktop_request(player) if player else DESKTOP_ASK_PATH).touch()
+        for path in ([desktop_request(player)] if player else
+                     [desktop_request(n) for n in on] or [DESKTOP_ASK_PATH]):
+            path.touch()
     except OSError:
         pass
 
@@ -239,7 +246,7 @@ def read(path: Path = STATUS_PATH) -> dict:
 
 
 _NUM, _TEXT, _FLAG = (int, float), (str,), (bool,)
-_PLAYER = {"instance": _TEXT, "binding": _TEXT, "player": (int,), "desktop": _FLAG, "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
+_PLAYER = {"node": _TEXT, "light": _TEXT, "instance": _TEXT, "binding": _TEXT, "player": (int,), "desktop": _FLAG, "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
            "connection": _TEXT, "battery": _NUM, "charging": (int,), "hours_left": _NUM,
            "power": (list,), "signal": (dict,), "dropouts": (int,), "sleep": _TEXT + _NUM, "can": (dict,)}
 _NOTE = {"connected": _FLAG, "connection": _TEXT, "battery": _NUM, "charging": (int,),

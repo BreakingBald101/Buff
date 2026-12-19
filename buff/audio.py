@@ -164,15 +164,37 @@ def outputs() -> list[str]:
     return [n for n in _names("sinks") if not n.startswith("buff_")]
 
 
-def sink() -> str | None:
+lead_node: str | None = None  # the controller whose headset counts (the driver sets it)
+
+
+def _pick(kind: str, names: list[str], node: str | None) -> str | None:
+    """With several controllers' headsets, the one on this controller (a hidraw node);
+    none given: on the lowest-numbered player's."""
+    if len(names) < 2:
+        return names[0] if names else None
+    from buff import device, status
+    cards = {d.get("name"): (d.get("properties") or {}).get("alsa.card") for d in _list(kind)}
+    node = node or lead_node
+    players = sorted(status.read().get("controllers") or [], key=lambda c: c.get("player") or 9)
+    for n in [node] if node else [c["node"] for c in players if c.get("node")]:
+        usb = device._usb_parent(n) + "/"
+        for name in names:
+            card = cards.get(name)
+            if card is not None and os.path.realpath(
+                    f"/sys/class/sound/card{card}/device").startswith(usb):
+                return name
+    return names[0]
+
+
+def sink(node: str | None = None) -> str | None:
     """The controller's headphones, as PipeWire names them."""
-    return next((n for n in _names("sinks") if n.startswith(SINK_PREFIX)), None)
+    return _pick("sinks", [n for n in _names("sinks") if n.startswith(SINK_PREFIX)], node)
 
 
-def source() -> str | None:
+def source(node: str | None = None) -> str | None:
     """The controller's mic (never a sink's monitor)."""
-    return next((n for n in _names("sources")
-                 if n.startswith(SOURCE_PREFIX) and not n.endswith(".monitor")), None)
+    return _pick("sources", [n for n in _names("sources") if n.startswith(SOURCE_PREFIX)
+                             and not n.endswith(".monitor")], node)
 
 
 def defaults() -> tuple[str | None, str | None]:
