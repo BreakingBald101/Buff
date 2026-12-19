@@ -9,7 +9,6 @@ BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.10
 Requires:       systemd
-Requires:       python3-evdev
 Recommends:     python3-pyside6
 Recommends:     pulseaudio-utils
 Recommends:     alsa-utils

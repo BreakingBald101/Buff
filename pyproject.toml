@@ -5,7 +5,7 @@ description = "Linux driver and setup app for the SCUF Envision Pro V2 wireless 
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = ["evdev", "tomli>=1.2; python_version < '3.11'"]
+dependencies = ["tomli>=1.2; python_version < '3.11'"]
 
 [project.optional-dependencies]
 app = ["PySide6>=6.5"]

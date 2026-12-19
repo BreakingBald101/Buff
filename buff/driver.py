@@ -16,6 +16,7 @@ import os
 import secrets
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -116,6 +117,40 @@ def make_pad(player: int, mixer: Mixer, kept: dict[str, int], held: bool) -> Vir
     if held:
         sdnotify.store_fd(pad.fd, name)
     return pad
+
+
+def at_the_screen() -> bool:
+    """Is this account the one logged in at the screen? Linux gives access to /dev/uinput
+    only then. True when it can't tell, so a real permission problem is still reported."""
+    try:
+        r = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "State", "--value"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or r.stdout.strip() not in ("lingering", "online", "opening")
+
+
+def may_create() -> bool:
+    return os.access("/dev/uinput", os.R_OK | os.W_OK)
+
+
+def wait_for_login(stopping: list, sleep=time.sleep) -> None:
+    """With lingering on (services that start at boot), Buff starts before anyone has logged
+    in, when it isn't allowed to make the pad yet. Wait quietly instead of failing and being
+    restarted every few seconds until then."""
+    if may_create() or not os.path.exists("/dev/uinput"):
+        return
+    if not at_the_screen():
+        log.info("nobody is logged in at the screen yet; waiting")
+        # Ready, or systemd would give up on a start that takes this long.
+        sdnotify.notify("READY=1\nSTATUS=Waiting for you to log in")
+        while not stopping and not may_create() and not at_the_screen():
+            sleep(2)
+        sdnotify.notify("STATUS=")
+    for _ in range(20):  # the access follows the login by a moment
+        if stopping or may_create():
+            return
+        sleep(0.25)
 
 
 def make_devices(mixer: Mixer) -> tuple[VirtualPad, VirtualKeyboard, extras.VirtualMouse, bool]:
@@ -2024,6 +2059,10 @@ def main() -> int:
         signal.signal(sig, lambda *_: stopping.append(True))
     mixer = Mixer()
     audio.background(audio.stop_soft_sidetone)  # a leftover from a crash
+    if not sdnotify.stored_fds():  # a restart already has its pad
+        wait_for_login(stopping)
+        if stopping:
+            return 0
     try:
         pad, kbd, mouse, held = make_devices(mixer)
     except Exception as e:  # noqa: BLE001 - say what to do instead of a traceback

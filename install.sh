@@ -34,11 +34,6 @@ if ! "$PY" -c 'import tomllib' 2>/dev/null && ! "$PY" -c 'import tomli' 2>/dev/n
     exit 1
 fi
 
-if ! "$PY" -c 'import evdev' 2>/dev/null; then
-    echo "Generic controllers need python3-evdev (Arch: python-evdev)."
-    echo "Install it with your package manager to enable them. SCUF still works."
-fi
-
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "Buff's driver runs as a systemd user service, and 'systemctl --user' isn't working"
     echo "here. Run the installer from your desktop session (not over ssh or with sudo), on a"
