@@ -130,22 +130,21 @@ def eq_name(cfg: tuning.Config) -> str:
 
 
 PAGES = {
-    "main": ("profile", "desktop", "find", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
+    "main": ("profile", "desktop", "assign", "find", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
              "go:controller", "make_profile", "restart"),
-    "sound": ("back", "mic_level", "noise", "changer", "pitch", "eq", "surround", "night",
-              "voice"),
-    "sticks": ("back", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
-               "sniper", "trigger_preset", "t_start", "t_end", "hair"),
+    "sound": ("back", "mic_level", "noise", "mic_sensitivity", "changer", "pitch", "eq", "surround", "night",
+              "voice", "sidetone_via"),
+    "sticks": ("back", "right_same", "stick_side", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
+               "swap_sticks", "sniper", "trigger_preset", "t_start", "t_end", "hair"),
     "controller": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
                                                if b != "PROFILE"),
-                   "rumble_preset", "rumble", "heavy", "light_motor", "light"),
+                   "rumble_preset", "rumble", "min_ms", "heavy", "light_motor", "light"),
 }
 PAGE_TITLES = {"main": "", "sound": "Sound", "sticks": "Sticks and triggers",
                "controller": "Buttons, rumble and light"}
+CONFIG_TOGGLES = ("swap_sticks", "right_same")
 BUTTON_NAMES = {"PADDLE_L1": "Paddle P1", "PADDLE_L2": "Paddle P2", "PADDLE_R1": "Paddle P3",
-                "PADDLE_R2": "Paddle P4", "SAX_L": "Side button S1", "SAX_R": "Side button S2",
-                "SHARE": "Share / Capture", "TOUCH_L": "Touchpad left",
-                "TOUCH_C": "Touchpad middle", "TOUCH_R": "Touchpad right"}
+                "PADDLE_R2": "Paddle P4", "SAX_L": "Side button S1", "SAX_R": "Side button S2"}
 # Choices that take effect on A, not while scrolling through them
 PRESETS = {
     "starter": [(k, v["title"]) for k, v in presets.STARTERS.items()],
@@ -159,30 +158,34 @@ PRESETS = {
 }
 # Sliders: (setting, step, lowest, highest, shown as percent)
 SLIDERS = {
-    "deadzone": ("deadzone", 0.01, 0.0, 0.5, True), "outer": ("outer", 0.02, 0.5, 1.0, True),
-    "curve": ("curve", 0.1, 0.4, 3.0, False), "x_speed": ("x_speed", 0.05, 0.25, 2.0, True),
-    "y_speed": ("y_speed", 0.05, 0.25, 2.0, True), "anti": ("anti", 0.01, 0.0, 0.5, True),
-    "t_start": ("t_start", 0.01, 0.0, 0.5, True), "t_end": ("t_end", 0.02, 0.5, 1.0, True),
-    "rumble": ("rumble", 0.25, 0.0, 5.0, True), "heavy": ("rumble_heavy", 0.1, 0.0, 2.0, True),
-    "light_motor": ("rumble_light", 0.1, 0.0, 2.0, True),
-    "sniper": ("sniper_speed", 0.05, 0.1, 0.9, True), "light": ("light_brightness", 0.1, 0.0, 1.0, True),
+    "mic_sensitivity": ("mic_sensitivity", 0.01, 0.0, 1.0, True),
+    "min_ms": ("min_ms", 1, 0, 300, False),
+    "deadzone": ("deadzone", 0.01, 0.0, 0.5, True), "outer": ("outer", 0.01, 0.5, 1.0, True),
+    "curve": ("curve", 0.01, 0.3, 3.0, False), "x_speed": ("x_speed", 0.01, 0.25, 2.0, True),
+    "y_speed": ("y_speed", 0.01, 0.25, 2.0, True), "anti": ("anti", 0.01, 0.0, 0.4, True),
+    "t_start": ("t_start", 0.01, 0.0, 0.9, True), "t_end": ("t_end", 0.01, 0.1, 1.0, True),
+    "rumble": ("rumble", 0.01, 0.0, 5.0, True), "heavy": ("rumble_heavy", 0.01, 0.0, 2.0, True),
+    "light_motor": ("rumble_light", 0.01, 0.0, 2.0, True),
+    "sniper": ("sniper_speed", 0.01, 0.1, 0.9, True), "light": ("light_brightness", 0.01, 0.0, 1.0, True),
 }
 NAMES = {"profile": "Settings", "volume": "Volume", "mic": "Mic",
          "starter": "Starter setup", "go:sound": "Sound", "go:sticks": "Sticks and triggers",
          "go:controller": "Buttons, rumble and light",
          "make_profile": "Profile for this game", "back": "Back",
-         "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
+         "mic_sensitivity": "Mic sensitivity", "mic_level": "Mic level", "noise": "Mic noise filter", "eq": "Equalizer",
          "surround": "Virtual surround", "night": "Night mode", "voice": "Hear your own voice",
-         "aim_preset": "Aim preset", "deadzone": "Dead zone", "outer": "Full push at",
+         "sidetone_via": "Monitor through",
+         "right_same": "Link both sticks", "stick_side": "Adjust", "swap_sticks": "Swap sticks",
+         "min_ms": "Shortest rumble", "aim_preset": "Aim preset", "deadzone": "Dead zone", "outer": "Full push at",
          "curve": "Aim feel", "x_speed": "Left/right speed", "y_speed": "Up/down speed",
          "anti": "Skip the game's dead zone", "trigger_preset": "Trigger preset",
          "t_start": "Triggers start at", "t_end": "Triggers full at", "hair": "Hair triggers",
          "paddle_preset": "Paddle layout", "rumble_preset": "Rumble preset",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
-         "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode",
+         "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode", "assign": "Player slot",
          "find": "Find the other controllers"}
-STICK_ROWS = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
+STICK_ROWS = tuple(presets.STICKS["default"])
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
 
@@ -215,9 +218,9 @@ def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
 
 
 # What a row needs from the controller (see caps); rows not listed work with any.
-ROW_NEEDS = {**{r: "headset" for r in ("mic", "changer", "mic_level", "noise", "pitch",
-                                       "voice")},  # (volume, eq, surround, night: any output)
-             **{r: "rumble" for r in ("rumble_preset", "rumble", "heavy", "light_motor")},
+ROW_NEEDS = {**{r: "headset" for r in ("mic", "changer", "mic_level", "noise", "mic_sensitivity", "pitch",
+                                       "voice", "sidetone_via")},  # (volume, eq, surround, night: any output)
+             **{r: "rumble" for r in ("rumble_preset", "rumble", "min_ms", "heavy", "light_motor")},
              "light": "lights"}
 PADDLES = ("PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2")
 
@@ -237,11 +240,16 @@ def row_label(row: str) -> str:
     return NAMES.get(row, row)
 
 
+def page_path(player):
+    return PAGE_FILE if player == 1 else PAGE_FILE.with_name(f"buff-menu-page-{player}")
+
+
 class Menu:
     """The pages of the quick menu and what left, right, A and B do on each. Kept free of
     Qt so it can be tested; the overlay draws it."""
 
-    def __init__(self, page_file: Path = PAGE_FILE) -> None:
+    def __init__(self, page_file: Path = PAGE_FILE, player=None) -> None:
+        self.player = player
         self.page = "main"
         self.row = 0
         self.page_file = page_file
@@ -264,30 +272,46 @@ class Menu:
     def rows(self, page: str) -> tuple[str, ...]:
         """The page's rows, without those the connected controller can't use (and links
         to pages left with nothing on them)."""
-        found = caps.combined(self.note)
+        found = self.note.get("can") if self.player else caps.combined(self.note)
         rows = page_rows(page, self.look.menu_order, self.look.menu_hidden)
         out = tuple(r for r in rows if usable(r, found))
+        if not self.player or not self.note.get("binding"):
+            out = tuple(r for r in out if r != "assign")
         if len(self.note.get("controllers") or []) < 2:  # (only one: it's the one in hand)
             out = tuple(r for r in out if r != "find")
         if page != "main":
             return out
         return tuple(r for r in out if not r.startswith("go:")
-                     or any(x != "back" for x in self.rows(r[3:])))
+                     or any(x != "back" for x in self.rows(r[3:]))) or ("profile",)
 
     def go(self, page: str) -> None:
         came_from = self.page
         self.page, self.message = page, ""
         rows = self.rows(page)
         self.row = rows.index("go:" + came_from) if page == "main" and "go:" + came_from in rows \
-            else (1 if page != "main" else 0)
+            else (1 if page != "main" and len(rows) > 1 else 0)
         try:
             self.page_file.write_text(page)
         except OSError:
             pass
 
+    def player_note(self):
+        note = status.read()
+        if self.player:
+            players = sorted(note.get("controllers", []), key=lambda c: c.get("player") != self.player)
+            if players and players[0].get("player") == self.player:
+                note = note | players[0] | {"controllers": players}
+                from buff import pins
+                pid = pins.controller_pin(note.get("ids", ""), note.get("instance"))
+                if pid and profiles.is_id(pid) and profiles.path_for(pid).exists():
+                    note.update(profile=pid, profile_name=profiles.profiles().get(pid, pid), pinned=True)
+        return note
+
     def reload(self) -> None:
-        self.note = status.read()
+        self.destination = self.player
+        self.note = self.player_note()
         self.path = config_path(self.note)
+        self.edit_right = True
         self.cfg = tuning.load(self.path)
         self.look = tuning.load(tuning.CONFIG_PATH)  # the menu's own layout: all games
         self.read_sound()
@@ -304,10 +328,10 @@ class Menu:
     def switch_desktop(self) -> None:
         if not self.note.get("connected"):
             return
-        status.ask_desktop()
+        status.ask_desktop(self.player) if self.player else status.ask_desktop()
         on = not self.note.get("desktop")
         self.note["desktop"] = on  # the driver's note catches up within a second
-        self.message = ("Desktop mode on: left stick moves the mouse, A clicks"
+        self.message = ("Desktop mouse: A or RT clicks, B right-clicks"
                         if on else "Desktop mode off: games get the controller again")
 
     def show_choice(self, pick: str) -> None:
@@ -321,6 +345,7 @@ class Menu:
                                            else names.get(self.path.stem, self.path.stem))
         else:
             self.path, label = profiles.path_for(pick), names.get(pick, pick)
+        self.edit_right = True
         self.cfg = tuning.load(self.path)
         self.note["profile_name"] = label
 
@@ -334,6 +359,12 @@ class Menu:
 
     def value(self, row: str) -> str:
         s, c = self.sound, self.cfg
+        if row == "stick_side":
+            return "Both sticks" if c.right_same else ("Right stick" if self.edit_right else "Left stick")
+        if row == "min_ms":
+            return f"{c.min_ms} ms" if c.min_ms else "Off"
+        if row in CONFIG_TOGGLES:
+            return "On" if getattr(c, row) else "Off"
         if row == "profile":
             return self.note.get("profile_name") or "All games (default)"
         if row.startswith("go:") or row == "back":
@@ -350,7 +381,7 @@ class Menu:
             if row == "anti" and v == 0:
                 return "off"
             if row == "curve":
-                return "normal" if abs(v - 1) < 0.05 else (f"finer ({v:g})" if v > 1 else f"quicker ({v:g})")
+                return "normal" if v == 1 else (f"finer ({v:g})" if v > 1 else f"quicker ({v:g})")
             return _pct(v) if pct else f"{v:g}"
         if row.startswith("btn:"):
             b = row[4:]
@@ -380,6 +411,11 @@ class Menu:
             return "A twice: restart" if not self.confirm_restart else "A again to restart"
         if row == "find":
             return "A: buzz and flash them"
+        if row == "assign":
+            if self.destination == self.player:
+                return f"P{self.player} (current)"
+            occupied = any(c["player"] == self.destination for c in self.note["controllers"])
+            return ("Swap with " if occupied else "Move to ") + f"P{self.destination}"
         if row == "desktop":
             if not self.note.get("connected"):
                 return "no controller"
@@ -387,8 +423,11 @@ class Menu:
         if row == "volume":
             if s.get("volume") is None:
                 return "no sound output"
-            return f"{s['volume']}%" + (" (muted)" if s.get("muted") else "")
+            suffix = " (boost)" if s["volume"] > 100 else ""
+            return f"{s['volume']}%" + (" (muted)" if s.get("muted") else suffix)
         if row == "mic":
+            if self.note.get("ptt"):
+                return "Push to talk"
             return "no mic" if s.get("mic_muted") is None else ("Muted" if s["mic_muted"] else "On")
         if row == "mic_level":
             return "no mic" if s.get("mic_level") is None else f"{s['mic_level']}%"
@@ -399,6 +438,8 @@ class Menu:
             missing = (row == "night" and eq.plugin(eq.COMPRESSOR) is None) or (
                 row == "noise" and eq.plugin(eq.NOISE) is None)
             return "needs a plugin (see the app)" if missing else ("On" if getattr(c, key) else "Off")
+        if row == "sidetone_via":
+            return {"raw": "Direct mic", "buff": "Buff effects"}.get(c.sidetone_via, "Controller")
         if row == "voice":
             if c.sidetone < 0:
                 return "As it is"
@@ -406,13 +447,13 @@ class Menu:
         return ""
 
     def field(self, row: str) -> str:
-        """The setting a slider row changes: with separate sticks, the aiming (right) one."""
+        """The setting a slider row changes: respect the selected stick."""
         key = SLIDERS[row][0]
-        return "r_" + key if row in STICK_ROWS and not self.cfg.right_same else key
+        return "r_" + key if row in STICK_ROWS and not self.cfg.right_same and self.edit_right else key
 
     def name(self, row: str) -> str:
-        if row in STICK_ROWS and not self.cfg.right_same:
-            return "Aim: " + NAMES[row].lower()
+        if row in (*STICK_ROWS, "aim_preset") and not self.cfg.right_same:
+            return ("R · " if self.edit_right else "L · ") + NAMES[row]
         if row.startswith("btn:"):
             b = row[4:]
             return BUTTON_NAMES.get(b, b)
@@ -428,7 +469,7 @@ class Menu:
             return "back", None
         if row in PRESETS or row in ("make_profile", "restart"):
             return "action", None
-        if row in ("surround", "night", "noise", "hair", "desktop"):
+        if row in ("surround", "night", "noise", "hair", "desktop", *CONFIG_TOGGLES):
             v = self.value(row)
             return ("toggle", 1.0 if v == "On" else 0.0) if v in ("On", "Off") else ("value", None)
         if row == "mic":
@@ -439,7 +480,7 @@ class Menu:
             v = getattr(c, self.field(row))
             return "slider", (v - lo) / (hi - lo) if hi > lo else 0.0
         if row == "volume" and self.sound.get("volume") is not None:
-            return "slider", self.sound["volume"] / 100
+            return "slider", min(1.0, self.sound["volume"] / tuning.PLAYBACK_MAX)
         if row == "mic_level" and self.sound.get("mic_level") is not None:
             return "slider", self.sound["mic_level"] / 300
         if row == "voice" and c.sidetone >= 0:
@@ -472,6 +513,14 @@ class Menu:
             self.use_preset(row)
         elif button == "a" and row == "make_profile":
             self.make_profile()
+        elif row == "assign" and button in ("a", "left", "right"):
+            if button != "a":
+                self.destination = (self.destination - 1 + (1 if button == "right" else -1)) % 4 + 1
+                self.message = "Press confirm to switch players"
+            elif self.destination != self.player:
+                self.save_now()
+                sent = status.ask_assignment(self.note["controllers"], self.player, self.destination)
+                self.message = "Switching players…" if sent else "Couldn't switch players"
         elif button in ("a", "left", "right") and row == "desktop":
             self.switch_desktop()
         elif button == "a" and row == "find":
@@ -502,7 +551,7 @@ class Menu:
         if row == "starter":
             self.cfg = presets.starter(c, key)
         elif row == "aim_preset":
-            presets.sticks(c, key)
+            presets.sticks(c, key, right=self.edit_right)
         elif row == "trigger_preset":
             presets.set_values(c, presets.TRIGGERS[key])
         elif row == "paddle_preset":
@@ -524,12 +573,36 @@ class Menu:
 
     def change(self, row: str, d: int) -> None:
         c, s = self.cfg, self.sound
+        if row == "stick_side":
+            if c.right_same:
+                self.message = "Turn off Link both sticks to adjust one stick"
+            else:
+                self.edit_right = not self.edit_right
+            return
+        if row == "right_same" and c.right_same:
+            for field in STICK_ROWS:
+                setattr(c, "r_" + field, getattr(c, field))
+        if row in CONFIG_TOGGLES:
+            setattr(c, row, not getattr(c, row))
+            self.dirty = True
+            return
         if row in PRESETS:
             self.picks[row] = (self.picks.get(row, 0) + d) % len(PRESETS[row])
             return
         if row in SLIDERS:
+            if row == "mic_sensitivity" and not (c.noise_filter and micfilter.available()):
+                self.message = "Enable the mic noise filter to use sensitivity"
+                return
             _key, step, lo, hi, _pct_ = SLIDERS[row]
             key = self.field(row)
+            if row == "deadzone":
+                hi = min(hi, getattr(c, self.field("outer")) - step)
+            elif row == "outer":
+                lo = max(lo, getattr(c, self.field("deadzone")) + step)
+            elif row == "t_start":
+                hi = min(hi, c.t_end - step)
+            elif row == "t_end":
+                lo = max(lo, c.t_start + step)
             setattr(c, key, _step(getattr(c, key), step * d, lo, hi))
             self.dirty = True
             return
@@ -554,10 +627,13 @@ class Menu:
             order = list(micfilter.VOICES)
             i = order.index(c.voice) if c.voice in order else 0
             c.voice = order[(i + d) % len(order)]
+            if c.voice != "off":
+                self.message = ("Use Buff clean mic in your game" if c.sidetone_via == "buff" and c.sidetone > 0
+                                else "To hear it, choose Sound → Monitor through → Buff effects and raise your voice level")
             self.dirty = True
             return
         if row == "pitch":
-            c.voice_pitch = _step(c.voice_pitch, 0.05 * d, 0.5, 2.0)
+            c.voice_pitch = _step(c.voice_pitch, 0.01 * d, 0.5, 2.0)
             if c.voice != "custom" and micfilter.voices_available():
                 c.voice = "custom"
             self.dirty = True
@@ -567,6 +643,9 @@ class Menu:
         if row == "make_profile":
             return
         if row == "profile":
+            if self.note.get("pinned"):
+                self.message = "This controller has a fixed profile in Tools"
+                return
             self.save_now()
             order = [status.AUTO, status.DEFAULT] + list(profiles.profiles())
             current = status.choice()
@@ -576,12 +655,13 @@ class Menu:
             self.show_choice(pick)
             return
         if row == "volume":
-            audio.nudge_volume(5 * d)
+            audio.nudge_volume(d)
         elif row == "mic":
-            audio.toggle_mic()
+            if not status.read().get("ptt"):
+                audio.toggle_mic()
         elif row == "mic_level":
             if s.get("mic_level") is not None:
-                audio.set_volume("source", s["mic"], s["mic_level"] + 10 * d)
+                audio.set_volume("source", s["mic"], s["mic_level"] + d)
         elif row == "eq":
             names = ["Off", *eq.PRESETS]
             now = eq_name(c)
@@ -595,8 +675,16 @@ class Menu:
             key = {"surround": "surround", "night": "night", "noise": "noise_filter"}[row]
             setattr(c, key, not getattr(c, key))
             self.dirty = True
+        elif row == "sidetone_via":
+            modes = ("controller", "buff", "raw")
+            old = c.sidetone_via
+            c.sidetone_via = modes[(modes.index(old) + d) % len(modes)]
+            if old == "controller" and c.sidetone > 20:
+                c.sidetone = 20
+                self.message = "Starting at 20% to avoid a sudden volume jump"
+            self.dirty = True
         elif row == "voice":
-            c.sidetone = int(_step(max(0, c.sidetone), 10 * d, 0, 100))
+            c.sidetone = int(_step(max(0, c.sidetone), d, 0, 100))
             self.dirty = True
         self.read_sound()
         self.keep_levels()

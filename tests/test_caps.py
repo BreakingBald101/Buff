@@ -12,11 +12,9 @@ BARE = {"buttons": sorted(["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "LS",
 
 def test_the_envision_pro_v2_can_do_everything():
     found = caps.of_session(v2_decoder(), object(), object(), V2, True)
-    others = {"SHARE", "TOUCH_L", "TOUCH_C", "TOUCH_R"}  # (other makes' only)
-    assert set(tuning.EXTRA_BUTTONS) - others <= set(found["buttons"])
-    assert not others & set(found["buttons"])
+    assert set(tuning.EXTRA_BUTTONS) <= set(found["buttons"])
     assert {"A", "HOME", "DUP"} <= set(found["buttons"])
-    assert found["features"] == sorted(set(caps.FEATURES) - {"gyro"})  # (no motion sensors)
+    assert found["features"] == sorted(caps.FEATURES)
 
 
 def test_without_its_channels_it_says_so():
@@ -102,14 +100,14 @@ def test_damaged_capabilities_in_the_note_are_passed_over():
 
 def test_controllers_seen_are_remembered_until_forgotten(tmp_path):
     path = tmp_path / "seen.json"
-    xbox = {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless",
-            "can": {"family": "xbox", "buttons": ["A"], "features": []}}
-    caps.note_seen([xbox, {"name": "off one", "ids": "1:2", "connection": None}, "junk"], path)
-    assert caps.seen(path) == {"045e:0b13": {"name": "Xbox controller", "can": xbox["can"]}}
+    pad = {"player": 2, "name": "SCUF Envision Pro V2", "ids": "1b1c:3a08", "connection": "wireless",
+           "can": {"buttons": ["A"], "features": []}}
+    caps.note_seen([pad, {"name": "off one", "ids": "1:2", "connection": None}, "junk"], path)
+    assert caps.seen(path) == {"1b1c:3a08": {"name": "SCUF Envision Pro V2", "can": pad["can"]}}
     stamp = path.stat().st_mtime_ns
-    caps.note_seen([xbox], path)
+    caps.note_seen([pad], path)
     assert path.stat().st_mtime_ns == stamp  # nothing new: not written again
-    caps.forget_seen("045e:0b13", path)
+    caps.forget_seen("1b1c:3a08", path)
     assert caps.seen(path) == {}
     path.write_text('{"a": 5, "b": {"name": 3}, "c": {"name": "ok"}}')  # damaged: the good kept
     assert caps.seen(path) == {"c": {"name": "ok"}}

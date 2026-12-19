@@ -40,11 +40,12 @@ status.write({
     "desktop": False, "light": "#4fc3f7"})
 
 from PySide6.QtWidgets import QApplication, QTabWidget  # noqa: E402
-from buff import ui, device, theme  # noqa: E402
+from buff import ui, device, theme, report  # noqa: E402
 
 ui.driver_active = lambda: True
 ui.driver_installed = lambda: True
 device.gamepad_hidraw = lambda: None  # never read a real controller for this
+ui.TestPage.live_listen = lambda *args: True
 app = QApplication(sys.argv)
 theme.start(app)
 w = ui.MainWindow()
@@ -55,14 +56,9 @@ for _ in range(5):
 tabs = w.centralWidget().findChild(QTabWidget)
 
 # Test tab: A, RB, P4 held, right trigger most of the way, left stick pushed up-left
-v = w.test.view
-v.pressed = {"A", "RB", "PADDLE_R2"}
-v.triggers = {"LT": 0.0, "RT": 0.7}
-v.sticks = {"LS": (-0.35, -0.3), "RS": (0.0, 0.0)}
-v.out_sticks = {"LS": (-0.33, -0.28), "RS": (0.0, 0.0)}
-v.out_triggers = {"LT": 0.0, "RT": 0.7}
-w.test.note.setText("Press anything: it lights up. This shows what the controller sends, "
-                    "before your settings.")
+w.test.show_state(report.State(lx=-11469, ly=-9830, rt=716, pressed={"A", "RB", "PADDLE_R2"}))
+w.test.update_readings()
+w.test.note.setText("Press a button to see it light up. Rest the sticks to check for drift.")
 for name, index in (("test", 0), ("settings", 1)):
     tabs.setCurrentIndex(index)
     for _ in range(10):

@@ -6,7 +6,7 @@ pkgdesc="Linux driver and app for SCUF Envision Pro controllers: correct layout,
 arch=('any')
 url="https://github.com/BreakingBald101/Buff"
 license=('MIT')
-depends=('python>=3.10' 'systemd' 'hicolor-icon-theme')
+depends=('python>=3.10' 'python-evdev' 'systemd' 'hicolor-icon-theme')
 optdepends=('pyside6: the settings app and tray icon'
             'libpulse: headset volume, mic and switching to the headset (pactl)'
             "alsa-utils: the controller's own sidetone (amixer)"

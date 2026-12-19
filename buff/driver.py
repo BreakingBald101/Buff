@@ -13,16 +13,15 @@ import json
 from pathlib import Path
 import logging
 import os
+import secrets
 import select
-import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, caps, control, generic, layout, livefeed, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, status, tuning
+from buff import audio, battery, caps, control, livefeed, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, pins, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -31,7 +30,10 @@ log = logging.getLogger("buff")
 
 SHIFT_KEYS = ("G1", "G2", "G3", "G4")
 AUDIO_KEYS = {"DUP": "audio:up", "DDOWN": "audio:down", "DLEFT": "audio:mic"}  # with Player
-VOLUME_STEP = 5
+VOLUME_STEP = 1
+VOLUME_DELAY = 0.40
+VOLUME_INTERVAL = 0.10
+VOLUME_ACTIONS = {"audio:up", "audio:down"}
 
 IDLE_HANDBACK = 600  # seconds without input before the controller gets its own lighting back
 
@@ -92,6 +94,7 @@ class Slot:
 
     def __init__(self, player: int, pad: VirtualPad, mixer: Mixer):
         self.player, self.pad, self.mixer = player, pad, mixer
+        self.binding = None
         self.session: Session | None = None
         self.gone_at: float | None = None
         self.rumbling = False
@@ -198,6 +201,14 @@ def set_desktop(player: int, on: bool) -> None:
         pass
 
 
+class OverlayHold:
+    def __init__(self, key: str):
+        self.key = key
+        self.since: float | None = None
+        self.fired = False
+        self.tap_until = 0.0
+
+
 class Session:
     """One connection to the controller: from switch-on (or plug-in) to switch-off."""
 
@@ -280,21 +291,16 @@ class Session:
         self._ready(mouse)
 
     OPEN: "set[Session]" = set()  # every session now open (for which one leads the sound)
-    IS_SCUF = True  # (GenericSession: False) Buff knows a SCUF's sound devices and battery
-    motion = None  # (GenericSession: a pad's gyro and touchpad, when it has them)
-    touch = None
 
     def sound_lead(self) -> bool:
         """Does this controller look after the computer's sound (the headset as default,
-        the equalizer, the mic)? The lowest-numbered SCUF does; other makes never do."""
-        if not self.IS_SCUF:
-            return False
+        the equalizer, the mic)? The lowest-numbered player's does."""
         me = getattr(self, "player_no", 1)
-        return not any(o is not self and o.IS_SCUF and getattr(o, "player_no", 1) < me
+        return not any(o is not self and getattr(o, "player_no", 1) < me
                        for o in list(Session.OPEN))
 
     def _ready(self, mouse) -> None:
-        """What every session starts with, whatever the controller (see GenericSession)."""
+        """What every session starts with."""
         Session.OPEN.add(self)
         self.g5_down = False
         self.last = b""
@@ -303,6 +309,7 @@ class Session:
         self.macros_down: set[str] = set()
         self.player = extras.MacroPlayer()
         self.taphold = tuning.TapHold()
+        self.flick = extras.FlickStick()
         self.kbm_on = False
         self.mouse = mouse
         self.desktop: extras.Desktop | None = None
@@ -365,7 +372,7 @@ class Session:
         return self.battery_now(level, charge)
 
     def battery_now(self, level: int | None, charge) -> bool:
-        """A fresh battery reading (any make): warnings, the light, the tray badge."""
+        """A fresh battery reading: warnings, the light, the tray badge."""
         if not hasattr(self, "charge_watch"):
             self.charge_watch = battery.ChargeWatch()
         if level is not None and self.battery is not None and self.battery - level >= 20 \
@@ -390,13 +397,14 @@ class Session:
         self.battery, self.charge = level, charge
         if changed and self.cfg.light_mode == "battery":
             self.apply_lights()
-        if getattr(self, "player_no", 1) == 1 and self.IS_SCUF:  # one SCUF's drain is learned
-            # (its saved history gives the SCUF's time left: another make's would muddle it)
+        if getattr(self, "player_no", 1) == 1:  # player 1's drain is learned (one saved history)
             if not hasattr(self, "drain"):
                 self.drain = battery.Drain()
             self.drain.add(level, charge in (status.CHARGING, status.FULL) or self.kind == "wired")
-        message, self.warned = status.battery_warning(
-            level, charge in (status.CHARGING, status.FULL) or self.kind == "wired", self.warned)
+        message = None
+        if level is not None:
+            message, self.warned = status.battery_warning(
+                level, charge in (status.CHARGING, status.FULL) or self.kind == "wired", self.warned)
         if message:
             who = f"player {self.player_no}'s controller" if self.many else "controller"
             log.info("%s: %s", who, message)
@@ -600,11 +608,13 @@ class Session:
             self.apply_lights()
         elif not self.resting and (self.soft or (self.cfg.indicators and self.indicator_flags())):
             self.apply_lights()  # only writes if the colour changed (dimming, indicators)
-        if self.cfg.indicators and getattr(self, "player_no", 1) == 1 \
-                and now - _MIC["checked"] > 3:
+        if (_PTT["on"] or self.cfg.indicators) and now - _MIC["checked"] > 3:
             _MIC["checked"] = now
             def look() -> None:
-                _MIC["muted"] = bool(audio.muted("source", audio.source()))
+                muted = audio.muted("source", audio.source())
+                _MIC["muted"] = bool(muted)
+                if _PTT["on"] and not _PTT["talking"] and muted is False:
+                    _sync_mic()  # a mic that appeared after the controller
             audio.background(look)
 
     def handle(self, data: bytes) -> None:
@@ -633,8 +643,17 @@ class Session:
         self.g5_down = g5
         st = self.decopier.apply(st)
         now = time.monotonic()
-        self.take_menu_button(st, now)
-        self.take_history_button(st)
+        menu, history = self.overlay_buttons()
+        if (history == "CHORD" and tuning.overlay_key(menu) not in ("HOME", "LS")
+                and {"HOME", "LS"} <= st.pressed):
+            history = "CHORD"
+            self.history_chord = True
+            st.pressed.add("CHORD")
+        if getattr(self, "history_chord", False):
+            self.history_chord = bool({"HOME", "LS"} & st.pressed)
+            st.pressed.difference_update(("HOME", "LS"))
+        self.take_menu_button(st, now, menu)
+        self.take_history_button(st, history, now)
         self.own_jobs(st)
         self.player_shortcuts(st)
         self.show_history(st)
@@ -643,19 +662,44 @@ class Session:
         self.render(now)
 
     # ---- what the pad, keyboard and mouse show ---------------------------------------
+    def release_voice(self) -> None:
+        if self in _talkers:
+            push_to_talk(False, self)
+        getattr(self, "audio_down", set()).discard("audio:ptt")
+
+    def change_config(self, cfg: tuning.Config) -> None:
+        self.release_voice()
+        self.cancel_volume()
+        self.own_volume = set()
+        self.cfg = cfg
+        self.flick = extras.FlickStick()
+        self.latched, self.toggle_down = set(), set()
+        self.taphold = tuning.TapHold()
+        self.player = extras.MacroPlayer()
+        self.refresh_output = self.state is not None
+
     def render(self, now: float) -> None:
+        self.refresh_output = False
         st, cfg = self.state, self.cfg
         if st is None:
             return
-        if self.menu_button() == tuning.HOME_HOLD:
+        if getattr(self, "overlay_holds", None):
             self.home_hold(st, now)
-        turned = self.motion.take_turn() if self.motion is not None else (0.0, 0.0)
+        if getattr(self, "wait_confirm_release", False):
+            if "A" in st.pressed:
+                return
+            self.wait_confirm_release = False
         if self.menu_step(st, now):  # the quick menu has the controller: the game gets nothing
+            self.release_voice()
+            if self.mouse:
+                self.mouse.release()
             self.pad.neutral()
             if self.kbd:
                 self.kbd.show(set())
             return
         if self.desktop:
+            self.repeat_volume(now)
+            self.release_voice()
             self.pad.neutral()
             keys = self.desktop.show(st.lx, st.ly, st.ry, st.rt / 1023, st.pressed,
                                      cfg.mouse_speed, now)
@@ -681,9 +725,10 @@ class Session:
         held_audio = {o for o in outs if o in tuning.AUDIO_TARGETS}
         was = getattr(self, "audio_down", set())
         if ("audio:ptt" in held_audio) != ("audio:ptt" in was):
-            push_to_talk("audio:ptt" in held_audio)
+            push_to_talk("audio:ptt" in held_audio, self)
         for a in held_audio - was - {"audio:ptt"}:
             self.audio_action(a)
+        self.repeat_volume(now, held_audio)
         self.audio_down = held_audio
         outs -= held_audio
         if self.player.busy:
@@ -698,11 +743,13 @@ class Session:
             if "RT" in cfg.turbo:
                 rt = 0.0
         lx, ly, rx, ry = tuning.sticks(st.lx, st.ly, st.rx, st.ry, st.pressed, cfg)
-        if self.motion is not None and tuning.gyro_on(st.pressed, st.lt, st.rt, cfg):
-            if cfg.gyro_mode == "stick":
-                rx, ry = tuning.gyro_stick(rx, ry, *self.motion.rate, cfg)
-            elif getattr(self, "mouse", None):
-                extras.gyro_mouse(self.mouse, *tuning.gyro_mouse(*turned, cfg))
+        if cfg.flick and self.mouse:
+            if not hasattr(self, "flick"):
+                self.flick = extras.FlickStick()
+            dx = self.flick.turn(rx, ry, cfg.turn_pixels)
+            if dx:
+                extras.mouse_move(self.mouse, dx, 0)
+            rx = ry = 0
         keys = {c for c in map(tuning.key_code, outs) if c is not None}
         if cfg.kbm and getattr(self, "mouse", None):
             self.kbm_on = True
@@ -744,8 +791,12 @@ class Session:
         st = self.state
         if st is None:
             return False
+        if getattr(self, "refresh_output", False):
+            return True
         if getattr(self, "menu_open", False):
             return True  # held d-pad repeats, and closing by itself when left alone
+        if getattr(self, "volume_direction", None):
+            return True
         if self.home_waiting(time.monotonic()):
             return True  # the Guide/PS hold, or its tap, is timed
         if self.desktop:
@@ -757,6 +808,7 @@ class Session:
             return True  # the view keeps turning while a stick is held over
         if self.cfg.turbo:
             outs = tuning.outputs(st.pressed, self.cfg)
+            outs |= getattr(self, "latched", set())
             held = (outs & set(self.cfg.turbo)
                     or ("LT" in self.cfg.turbo and st.lt > 30)
                     or ("RT" in self.cfg.turbo and st.rt > 30))
@@ -793,18 +845,21 @@ class Session:
             has = self.buttons() or set()
             how = "Player + G4" if {"PROFILE", "G4"} <= has else "the Quick Menu"
             self.say(f"Desktop mode on: left stick moves the mouse ({how} to stop)")
+        self.release_voice()
+        self.refresh_output = True
         set_desktop(self.player_no, self.desktop is not None)
 
     # ---- the quick menu ------------------------------------------------------------------
     NAV = {"DUP": "up", "DDOWN": "down", "DLEFT": "left", "DRIGHT": "right", "A": "a", "B": "b"}
 
-    def take_menu_button(self, st: report.State, now: float) -> None:
+    def take_menu_button(self, st: report.State, now: float, choice: str | None = None) -> None:
         """The quick menu's button opens and closes it, and never reaches the game."""
-        b = self.menu_button()
-        if b == tuning.HOME_HOLD:  # held: the menu; tapped: the game gets it (home_hold)
-            self.home_down = "HOME" in st.pressed
-            st.pressed.discard("HOME")
-            self.home_hold(st, now)
+        b = choice or self.menu_button()
+        if "PROFILE" in st.pressed and tuning.overlay_key(b) in SHIFT_KEYS:
+            getattr(self, "overlay_holds", {}).pop("menu", None)
+            self.menu_btn_down = tuning.overlay_key(b) in st.pressed
+            return  # Player combinations belong to player_shortcuts
+        if self.take_hold("menu", b, st, now):
             return
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
@@ -817,20 +872,34 @@ class Session:
                      "open, closing it" if getattr(self, "menu_open", False) else "closed, opening it")
             if getattr(self, "menu_open", False):
                 self.menu_close()
-            elif getattr(self, "player_no", 1) == 1 or not self.many:
+            else:
                 self.menu_try_open(st, now)
         self.menu_btn_down = down
 
-    def menu_button(self) -> str:
-        """The Quick Menu's button on this controller: the one chosen, or, on a controller
-        that hasn't got it (G1 on a PlayStation pad), holding Guide / PS."""
-        b = menu_button()
-        if b in ("none", tuning.HOME_HOLD):
-            return b
+    def overlay_buttons(self) -> tuple[str, str]:
+        """Resolve global preferences against this player's actual inputs."""
+        menu, history = menu_button() or "none", _global("history") or "none"
         has = self.buttons()
         if has is None:
-            return b
-        return b if b in has or "HOME" not in has else tuning.HOME_HOLD
+            return ("G1" if menu == tuning.AUTO_MENU else menu,
+                    "none" if history == tuning.AUTO_MENU else history)
+        auto_menu = menu != "none" and tuning.overlay_key(menu) not in has
+        auto_history = history != "none" and tuning.overlay_key(history) not in has
+        if auto_menu:
+            order = ("G1", "HOME", "VIEW", "MENU", "LS", "RS", "A")
+            menu = next((k for k in order if k in has and k != tuning.overlay_key(history)), "none")
+        if auto_history:
+            if history != tuning.AUTO_MENU and {"HOME", "LS"} <= has and menu != "HOME":
+                history = "CHORD"
+            else:
+                history = "none"
+        return menu, "none" if tuning.same_shortcut(menu, history) else history
+
+    def menu_button(self) -> str:
+        return self.overlay_buttons()[0]
+
+    def history_button(self) -> str:
+        return self.overlay_buttons()[1]
 
     def buttons(self) -> set[str] | None:
         """The buttons this controller has (None: not known yet)."""
@@ -839,40 +908,60 @@ class Session:
             return None
         cached = getattr(self, "buttons_cache", None)
         if cached is None or cached[0] is not decoder:  # (asked on every message: kept)
-            self.buttons_cache = cached = (decoder, set(caps.buttons_of(decoder)))
+            buttons = set(caps.buttons_of(decoder))
+            self.buttons_cache = cached = (decoder, buttons)
         return cached[1]
 
-    def home_hold(self, st: report.State, now: float) -> None:
-        """Guide / PS as the menu button (for pads with no spare button): held for half a
-        second it opens or closes the menu; a quick tap still reaches the game (Steam's
-        Guide button), as a short press when it's let go."""
-        since = getattr(self, "home_since", None)
-        if getattr(self, "home_down", False):
-            if since is None:
-                self.home_since = since = now
-                self.home_fired = False
-            if not self.home_fired and now - since >= tuning.HOME_HOLD_S:
-                self.home_fired = True
-                self.toggle_menu(st, now, "held Guide/PS")
-        elif since is not None:
-            if not self.home_fired:
-                self.home_tap_until = now + tuning.TAP_S
-            self.home_since = None
-        if now < getattr(self, "home_tap_until", 0.0):
-            st.pressed.add("HOME")
-        else:
-            st.pressed.discard("HOME")
+    def take_hold(self, action: str, choice: str, st: report.State, now: float) -> bool:
+        """Only explicit holds defer a press. A short tap is replayed to the game."""
+        if not hasattr(self, "overlay_holds"):
+            self.overlay_holds = {}
+        if not choice.endswith("_HOLD"):
+            self.overlay_holds.pop(action, None)
+            return False
+        key = tuning.overlay_key(choice)
+        hold = self.overlay_holds.get(action)
+        if hold is None or hold.key != key:
+            hold = self.overlay_holds[action] = OverlayHold(key)
+        down = key in st.pressed
+        st.pressed.discard(key)
+        if down and hold.since is None:
+            hold.since = now
+            hold.fired = False
+        self.home_hold(st, now, action)
+        if not down and hold.since is not None:
+            if not hold.fired:
+                hold.tap_until = now + tuning.TAP_S
+                st.pressed.add(key)
+            hold.since = None
+        return True
+
+    def home_hold(self, st: report.State, now: float, only: str | None = None) -> None:
+        """Advance both optional hold timers even when there are no new reports."""
+        for action, hold in self.overlay_holds.items():
+            if only and only != action:
+                continue
+            if hold.since is not None and not hold.fired and now - hold.since >= tuning.HOME_HOLD_S:
+                hold.fired = True
+                if action == "menu":
+                    self.toggle_menu(st, now, "held " + hold.key)
+                else:
+                    self.toggle_history()
+            if now < hold.tap_until:
+                st.pressed.add(hold.key)
+            else:
+                st.pressed.discard(hold.key)
 
     def home_waiting(self, now: float) -> bool:
-        return getattr(self, "home_since", None) is not None and not self.home_fired \
-            or now < getattr(self, "home_tap_until", 0.0)
+        return any((h.since is not None and not h.fired) or now < h.tap_until
+                   for h in getattr(self, "overlay_holds", {}).values())
 
     def toggle_menu(self, st: report.State, now: float, why: str) -> None:
         log.info("quick menu %s: menu %s", why,
                  "open, closing it" if getattr(self, "menu_open", False) else "closed, opening it")
         if getattr(self, "menu_open", False):
             self.menu_close()
-        elif getattr(self, "player_no", 1) == 1 or not self.many:
+        else:
             self.menu_try_open(st, now)
 
     OWN_ACTIONS = {"G2": "audio:down", "G3": "audio:up", "G4": "audio:mute"}
@@ -881,28 +970,56 @@ class Session:
         """In software mode (Buff's lights) the controller stops doing G2-G4's own jobs,
         headset volume and mute: Buff does them then, for those left unassigned."""
         down = {g for g in self.OWN_ACTIONS if g in st.pressed} if self.soft else set()
+        self.own_volume = getattr(self, "own_volume", set()) & down
+        if "PROFILE" in st.pressed:
+            self.own_volume.clear()
         for g in down - getattr(self, "own_down", set()):
-            if self.cfg.buttons.get(g, "none") == "none" and g != menu_button() \
+            if self.cfg.buttons.get(g, "none") == "none" and g not in self.cfg.double and g not in self.cfg.hold and g != self.menu_button() \
                     and g != _global("history") and "PROFILE" not in st.pressed:
                 self.audio_action(self.OWN_ACTIONS[g])
+                if self.OWN_ACTIONS[g] in VOLUME_ACTIONS:
+                    self.own_volume.add(g)
         self.own_down = down
 
-    def take_history_button(self, st: report.State) -> None:
+    def send_overlay(self, message):
+        if message.get("menu") == "open" or message.get("history") == "on":
+            menu, history = self.overlay_buttons()
+            choice = menu if "menu" in message else history
+            if choice not in (menu_button(), _global("history")) or choice.endswith("_HOLD") \
+                    or choice in ("HOME", "VIEW", "MENU"):
+                key = tuning.overlay_key(choice)
+                label = key
+                message = dict(message, shortcut=("Hold " if key != choice else "") + label)
+        player = getattr(self, "player_no", 1)
+        return quickmenu.send(message if player == 1 else dict(message, player=player))
+
+    def take_history_button(self, st: report.State, choice: str | None = None,
+                            now: float | None = None) -> None:
         """The button history's button shows or hides it, and never reaches the game."""
-        b = _global("history")
+        b = choice or self.history_button()
+        if now is None:
+            now = time.monotonic()
+        if self.take_hold("history", b, st, now):
+            return
         down = b != "none" and b in st.pressed
         st.pressed.discard(b)
-        now = time.monotonic()
-        if down and not getattr(self, "history_btn_down", False) \
-                and getattr(self, "player_no", 1) == 1 \
-                and now - getattr(self, "history_toggled", -9.0) >= TOGGLE_GAP:
-            self.history_toggled = now
-            self.history_on = not getattr(self, "history_on", False)
-            self.history_prev = frozenset()
-            if not quickmenu.send({"history": "on" if self.history_on else "off"}):
-                self.history_on = False
-                self.say("The button history needs Buff's tray program running")
+        if down and not getattr(self, "history_btn_down", False):
+            self.history_press(now)
         self.history_btn_down = down
+
+    def history_press(self, now: float) -> None:
+        if now - getattr(self, "history_toggled", -9.0) >= TOGGLE_GAP:
+            self.history_toggled = now
+            self.toggle_history()
+
+    def toggle_history(self) -> None:
+        self.history_on = not getattr(self, "history_on", False)
+        self.history_prev = frozenset()
+        log.info("player %d button history %s", getattr(self, "player_no", 1),
+                 "on" if self.history_on else "off")
+        if not self.send_overlay({"history": "on" if self.history_on else "off"}):
+            self.history_on = False
+            self.say("The button history needs Buff's tray program running")
 
     def show_history(self, st: report.State) -> None:
         if not getattr(self, "history_on", False):
@@ -910,14 +1027,18 @@ class Session:
         now = input_labels(st, _global("history_rstick"))
         fresh = now - self.history_prev
         if fresh or now != self.history_prev:
-            quickmenu.send({"history": "input", "new": ordered(fresh), "held": ordered(now)})
+            self.send_overlay({"history": "input", "new": ordered(fresh), "held": ordered(now)})
         self.history_prev = now
 
     def menu_try_open(self, st: report.State, now: float) -> None:
-        if not quickmenu.send({"menu": "open"}):
+        if not self.send_overlay({"menu": "open"}):
             self.say("The Quick Menu Overlay needs Buff's tray program running: open Buff once, "
                      "or log out and back in")
             return
+        self.cancel_volume()
+        # Pending taps and macro steps belong to gameplay before the overlay opened.
+        self.taphold = tuning.TapHold()
+        self.player = extras.MacroPlayer()
         self.menu_open = True
         self.menu_last = now
         self.apply_lights()
@@ -927,7 +1048,7 @@ class Session:
     def menu_close(self) -> None:
         if getattr(self, "menu_open", False):
             self.menu_open = False
-            sent = quickmenu.send({"menu": "close"})
+            sent = self.send_overlay({"menu": "close"})
             log.info("quick menu closed%s", "" if sent else " (the overlay didn't get it)")
             self.apply_lights()
 
@@ -948,15 +1069,15 @@ class Session:
             else:
                 continue
             self.menu_last = now
-            if name == "b" and menu_page() == "main":
+            if name == "b" and (menu_page() if getattr(self, "player_no", 1) == 1 else menu_page(self.player_no)) == "main":
                 self.nav_down = held
                 self.menu_close()
                 return True
-            quickmenu.send({"menu": "nav", "button": name})
+            self.send_overlay({"menu": "nav", "button": name})
         self.nav_down = held
         if now - getattr(self, "menu_ping", 0.0) >= 1.0:
             self.menu_ping = now
-            if not quickmenu.send({"menu": "ping"}):
+            if not self.send_overlay({"menu": "ping"}):
                 # The overlay is gone (it crashed, or the tray was closed): give the game
                 # its controller back now, not after the menu's time-out (or never).
                 log.info("the Quick Menu Overlay stopped answering: giving the game its input back")
@@ -1026,7 +1147,25 @@ class Session:
             rec["steps"].append((rec["held"], round((now - rec["since"]) * 1000)))
             rec["held"], rec["since"] = held, now
 
-    def audio_action(self, action: str) -> None:
+    def cancel_volume(self):
+        self.volume_direction = self.volume_pending = None
+
+    def repeat_volume(self, now, mapped=()):
+        """The press already sent one step. Repeat only while one direction is held."""
+        held = VOLUME_ACTIONS.intersection(mapped)
+        held.update(self.OWN_ACTIONS[g] for g in getattr(self, "own_volume", ()))
+        held.update(AUDIO_KEYS[k] for k in ("DUP", "DDOWN") if k in getattr(self, "shift_down", ()))
+        direction = next(iter(held)) if len(held) == 1 else None
+        if direction != getattr(self, "volume_direction", None):
+            self.cancel_volume()
+            self.volume_direction = direction
+            self.volume_next = now + VOLUME_DELAY
+        elif direction and now >= self.volume_next and self.volume_pending is None:
+            # Never catch up missed intervals in a burst after a slow audio command.
+            self.volume_next = now + VOLUME_INTERVAL
+            self.audio_action(direction, repeat=True)
+
+    def audio_action(self, action: str, *, repeat=False) -> None:
         """Mic mute and headset volume, off the controller's own thread."""
         def run() -> None:
             if action == "audio:mute":  # the headset's sound, like G4 does by itself
@@ -1038,6 +1177,8 @@ class Session:
                 log.info("headset %s", "on" if was else "muted")
                 quickmenu.send({"osd": "text", "text": "Headset on" if was else "Headset muted"})
             elif action == "audio:mic":
+                if _PTT["on"]:
+                    return
                 now = audio.toggle_mic()
                 if now is not None:
                     _MIC["muted"] = now
@@ -1051,15 +1192,35 @@ class Session:
                     log.info("headset volume %d%%", now)
                     self.buzz_until = time.monotonic() + 0.05
                     quickmenu.send({"osd": "volume", "value": now})
-        audio.background(run)
+        if action in VOLUME_ACTIONS:
+            if not repeat:
+                audio.volume_jobs(run)
+                return
+            self.volume_pending = token = object()
+
+            def step():
+                if self.volume_pending is token:
+                    try:
+                        run()
+                    finally:
+                        if self.volume_pending is token:
+                            self.volume_pending = None
+            audio.volume_jobs(step)
+        else:
+            (audio.mic_jobs if action == "audio:mic" else audio.background)(run)
 
     def apply_audio(self) -> None:
         """On connecting: the sidetone setting, and the headset as the default device if
         the settings ask (remembering what was default, to put it back)."""
         cfg, first = self.cfg, self.sound_lead()
+        self.monitor_job = job = object()
+
         def run() -> None:
-            if first:
-                apply_mic_filter(cfg)
+            if self.monitor_job is not job or not first:
+                return
+            apply_mic_filter(cfg)
+            if self.monitor_job is not job:
+                return  # a newer voice selection is queued
             # through Buff, hear the voice as others do (filtered, changed)
             heard = micfilter.NODE if micfilter.running() else None
             audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
@@ -1067,8 +1228,13 @@ class Session:
                 self.switch_to_headset()
             if cfg.sidetone >= 0:  # the sound system can reset the controller's mixer
                 # as it picks the headset up: set it again a little later, in its turn
-                again = threading.Timer(3, audio.serial, args=(
-                    lambda: audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard),))
+                def retry():
+                    if self.monitor_job is not job or self.cfg is not cfg or not self.sound_lead():
+                        return
+                    if cfg.sidetone_via in ("buff", "raw") and cfg.sidetone > 0 and audio._soft_input():
+                        return
+                    audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, heard)
+                again = threading.Timer(3, audio.serial, args=(retry,))
                 again.daemon = True
                 again.start()
         audio.serial(run)
@@ -1086,15 +1252,17 @@ class Session:
     def switch_to_headset(self) -> None:
         """Make the headset and mic the default sound devices, remembering what was
         default to put it back. Runs on the sound jobs' thread."""
+        # Settings saves also call apply_audio. Respect a later manual output choice.
+        if getattr(self, "audio_before", None) or not self.cfg.switch_audio or not self.headset_there():
+            return
         headset, mic = audio.sink(), audio.source()
         out = headset  # (Buff's sound chain, if on, follows it there: follow_sound)
         mic = micfilter.NODE if mic and micfilter.running() else mic
         if not (out or mic):
             return
-        if not getattr(self, "audio_before", None):
-            self.audio_before = audio.defaults()
-            audio.remember(self.audio_before)
-            log.info("headset and mic are now the default sound devices")
+        self.audio_before = audio.defaults()
+        audio.remember(self.audio_before)
+        log.info("headset and mic are now the default sound devices")
         audio.set_defaults(out, mic)
         follow_sound()
         if getattr(self, "headset_plugged", None) is False:
@@ -1130,6 +1298,8 @@ class Session:
         self.audio_before = None
         def run() -> None:
             now_out, now_mic = audio.defaults()
+            if now_out == eq.NODE:
+                now_out = eq.target() or now_out
             audio.remember((now_out, now_mic))  # something the person picked themselves
             out, mic = audio.to_restore(before)
             audio.set_defaults(out if audio.is_ours(now_out) else None,
@@ -1252,6 +1422,8 @@ class Session:
         so the other players' pads never stall while it does.
         Every step runs whatever happened in the one before: first of all, nothing the
         game sees may stay held down (a trigger, a stick, a macro's key)."""
+        self.cancel_volume()
+        self.monitor_job = None
         Session.OPEN.discard(self)
 
         def step(what: str, job) -> None:
@@ -1269,7 +1441,10 @@ class Session:
             step("let go of the keys", self.kbd.release_all)
         if getattr(self, "link_watch", None):
             step("stop the signal watch", self.link_watch.stop)
+        step("release push to talk", self.release_voice)
         step("close the Quick Menu", self.menu_close)
+        if getattr(self, "history_on", False):
+            step("close history", lambda: self.send_overlay({"history": "off"}))
         step("put the sound back", lambda: self._close_sound(wait))
         if self.motors:
             step("stop the rumble", self.motors.close)
@@ -1278,25 +1453,19 @@ class Session:
                 step("give the controller its own light back", self.commands.hardware_mode)
             step("close the command channel", self.commands.close)
         if self.hidden:
-            step("give back the hidden device", lambda: (self.hidden.ungrab(), self.hidden.close()))
-        for side_dev, _handler in getattr(self, "side", {}).values():
-            step("give back the touchpad or motion sensors",
-                 lambda d=side_dev: (d.ungrab(), d.close()))
+            step("give back the hidden device", self.hidden.ungrab)
+            step("close the hidden device", self.hidden.close)
         step("close the controller", lambda: os.close(self.fd))
 
     def _close_sound(self, wait: bool = True) -> None:
         if self.sound_lead():
             self.restore_audio()
-            ptt = _PTT["on"]
-            _PTT["on"] = False  # don't leave the mic muted once Buff lets go of it
             def tidy() -> None:
                 audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
                 if eq.running():
                     eq.stop()
                 if micfilter.running():
                     micfilter.stop()
-                if ptt:
-                    audio.set_muted("source", audio.source(), False)
             audio.serial(tidy, wait=10 if wait else 0)
         else:
             self.restore_audio()
@@ -1306,251 +1475,10 @@ class Session:
 LIVE = livefeed.Feed()  # presses for the app's Test tab and macro recorder
 
 
-class _NoCopies:
-    """Only SCUF controllers copy presses onto their extra buttons (see report.Decopier)."""
-    @staticmethod
-    def apply(st: report.State) -> report.State:
-        return st
-
-
-class GenericSession(Session):
-    """Any other gamepad (Xbox, PlayStation, Switch Pro…), read through the input device
-    Linux makes for it, once the person chose to use it with Buff (see generic). Everything
-    after reading is the same as for a SCUF: settings, macros, menus, profiles."""
-    # Buff's sound features (headset as default, equalizer, mic chain, sidetone) work on
-    # the SCUF's own sound devices; another make's jack (a PS4 pad's, over USB) shows up
-    # as an ordinary sound card the desktop already offers. So these leave sound alone.
-    IS_SCUF = False
-
-    def apply_audio(self) -> None:
-        pass
-
-    BATTERY_EVERY = 5.0  # a file Linux keeps up to date: cheap to look at often
-
-    def __init__(self, node: str, pad: VirtualPad, cfg: tuning.Config,
-                 kbd: VirtualKeyboard | None = None, mouse: extras.VirtualMouse | None = None,
-                 others: bool = False):
-        import evdev
-        from evdev import ecodes
-        from buff.files import read_json
-        from buff.rumble import EvdevMotors
-        self.node = node
-        self.motors, self.commands, self.link_watch, self.hidden = None, None, None, None
-        self.fd = -1
-        dev = evdev.InputDevice(node)  # PermissionError: the main loop waits and says
-        try:
-            info = dev.info
-            found = dev.capabilities(absinfo=True)
-            keys = set(found.get(ecodes.EV_KEY, []))
-            absinfo = {code: (ai.min, ai.max) for code, ai in found.get(ecodes.EV_ABS, [])}
-            if not generic.is_gamepad(keys, set(absinfo)):
-                raise ValueError("not a gamepad")
-            taught = read_json(layout.learned_path(info.vendor, info.product)) or None
-            self.decoder = generic.decoder_for(keys, absinfo, generic.driver_of(node), taught,
-                                                  product=dev.info.product)
-            wireless = info.bustype == generic.BUS_BLUETOOTH or "wireless" in dev.name.lower()
-            self.bt_address = generic.bluetooth_address(getattr(dev, "uniq", None), info.bustype)
-            self.kind = "wireless" if wireless else "wired"
-            self.match = device.Match(node, info.vendor, info.product,
-                                      generic.nice_name(dev.name, info.vendor), self.kind, None,
-                                      "taught" if taught and self.decoder.buttons else "generic")
-            self.dev = dev
-            self.fd = os.dup(dev.fd)  # (closed on its own; the device closes its fd)
-            dev.grab()  # games and Steam stop seeing it directly: only Buff's pad
-            self.hidden = dev
-            if generic.FF_RUMBLE in found.get(ecodes.EV_FF, []):
-                self.motors = EvdevMotors(dev)
-            self.supply = generic.battery_supply(node)
-            self.sound_jack = False  # (see IS_SCUF)
-            self.private = False
-            self.pad, self.cfg, self.kbd = pad, cfg, kbd
-            self.decopier = _NoCopies()
-            self._ready(mouse)
-            self.dropped = False
-            self.side = self.open_side(node)
-            self.decoder.reset(set(dev.active_keys()),
-                               {code: ai.value for code, ai in found.get(ecodes.EV_ABS, [])})
-        except BaseException:
-            for d, _h in getattr(self, "side", {}).values():
-                for undo in (d.ungrab, d.close):
-                    try:
-                        undo()
-                    except OSError:
-                        pass
-            for undo in (dev.ungrab, dev.close, lambda: self.fd >= 0 and os.close(self.fd)):
-                try:
-                    undo()
-                except OSError:
-                    pass
-            raise
-
-    touch: generic.Touch | None = None
-    motion: generic.Motion | None = None
-    share: generic.ShareKey | None = None
-    share_locked = False  # it has a Share button Buff isn't allowed to read yet
-
-    def open_side(self, node: str) -> dict:
-        """The pad's touchpad and motion sensors, grabbed too (the desktop would take the
-        touchpad for a mouse pad): {fd: (device, reader)}. Missing ones are skipped."""
-        import evdev
-        from evdev import ecodes
-        side = {}
-        for kind, there in generic.siblings(node).items():
-            try:
-                d = evdev.InputDevice(there)
-            except OSError as e:
-                if kind == "keys" and isinstance(e, PermissionError):
-                    self.share_locked = True
-                    log.info("the controller's Share button needs Tools -> Other controllers' "
-                             "rule before Buff can read it")
-                else:
-                    log.info("couldn't open the controller's %s (%s); going on without it", kind, e)
-                continue
-            try:
-                absinfo = dict(d.capabilities(absinfo=True).get(ecodes.EV_ABS, []))
-                if kind == "keys":
-                    self.share = generic.ShareKey()
-                    handler = self.share
-                elif kind == "touchpad":
-                    code = generic.ABS_X if generic.ABS_X in absinfo else generic.ABS_MT_POSITION_X
-                    ai = absinfo[code]
-                    self.touch = generic.Touch(code, ai.min, ai.max)
-                    handler = self.touch
-                else:
-                    self.motion = generic.Motion(
-                        {c: absinfo[c].resolution for c in (generic.ABS_RX, generic.ABS_RY,
-                                                           generic.ABS_RZ) if c in absinfo},
-                        generic.driver_of(node))
-                    handler = self.motion
-                d.grab()
-            except (OSError, KeyError) as e:
-                log.info("couldn't use the controller's %s (%s); going on without it", kind, e)
-                d.close()
-                continue
-            side[d.fd] = (d, handler)
-        return side
-
-    def fds(self) -> list[int]:
-        return [self.fd, *getattr(self, "side", {})]
-
-    bt_address: str | None = None
-
-    def power_off(self, now: float) -> bool:
-        """A Bluetooth pad: end its connection, which switches it off. (On a cable it's
-        powered by USB and stays on.) Never raises."""
-        if not self.bt_address or not shutil.which("bluetoothctl"):
-            return False
-        try:
-            subprocess.Popen(generic.switch_off_command(self.bt_address),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-        except OSError as e:
-            log.warning("couldn't switch player %d's controller off: %s",
-                        getattr(self, "player_no", 1), e)
-            return False
-        log.info("switching player %d's controller off (ending its Bluetooth connection)",
-                 getattr(self, "player_no", 1))
-        return True
-
-    def read_side(self, fd: int) -> None:
-        """Events from the touchpad or the motion sensors."""
-        d, handler = self.side[fd]
-        try:
-            events = list(d.read())
-        except BlockingIOError:
-            return
-        now = time.monotonic()
-        moved = touched = False
-        for ev in events:
-            if handler is self.share:
-                touched |= self.share.event(ev.type, ev.code, ev.value)
-            elif handler is self.touch:
-                touched |= self.touch.event(ev.type, ev.code, ev.value)
-            else:
-                moved |= self.motion.event(ev.type, ev.code, ev.value, now)
-        if touched:
-            self.take((self.state_in or report.State()).copy())
-        if moved:
-            if LIVE.wanted(now):
-                LIVE.gyro(getattr(self, "player_no", 1), self.motion.rate)
-            if (self.state is not None and self.cfg.gyro_mode != "off"
-                    and now - getattr(self, "gyro_drawn", 0.0) >= 0.004):
-                self.gyro_drawn = now
-                self.render(now)  # the aim moves without any button changing
-
-    def capabilities(self) -> dict:
-        found = super().capabilities()
-        more = [f for f, there in (("battery", getattr(self, "supply", None)), ("gyro", self.motion),
-                                   ("switch_off", self.bt_address and shutil.which("bluetoothctl")))
-                if there and f not in found["features"]]
-        zones = [z for z in generic.TOUCH_ZONES if self.touch and z not in found["buttons"]]
-        if (self.share or self.share_locked) and "SHARE" not in found["buttons"] + zones:
-            zones.append("SHARE")
-        if self.share_locked and "share_locked" not in found["features"]:
-            more.append("share_locked")  # (the app draws it dimmed, and says how to fix it)
-        if more or zones:
-            found = {**found, "features": sorted(found["features"] + more),
-                     "buttons": sorted(found["buttons"] + zones)}
-            self.caps_cache = (self.caps_cache[0], found)
-        return found
-
-    def read(self) -> None:
-        """Every group of events waiting (OSError: the controller went away)."""
-        try:
-            events = list(self.dev.read())
-        except BlockingIOError:
-            return
-        for ev in events:
-            if ev.type == generic.EV_SYN and ev.code == generic.SYN_DROPPED:
-                self.dropped = True  # events were lost: skip to the next report, then re-read
-                continue
-            if self.dropped:
-                if ev.type == generic.EV_SYN and ev.code == generic.SYN_REPORT:
-                    self.dropped = False
-                    st = self.resync()
-                    if st is not None:
-                        self.take(st)
-                continue
-            st = self.decoder.event(ev.type, ev.code, ev.value)
-            if st is not None and st != self.state_in:
-                self.state_in = st.copy()
-                self.take(st)
-
-    state_in: report.State | None = None  # the last state read, before Buff's changes
-
-    def take(self, st: report.State, raw: str = "") -> None:
-        if self.touch is not None and self.touch.down:
-            st.pressed |= self.touch.pressed()
-        if self.share is not None and self.share.down:
-            st.pressed |= self.share.pressed()
-        if LIVE.wanted(time.monotonic()):
-            LIVE.send(getattr(self, "player_no", 1), st)  # as it arrived, before any setting
-        super().take(st, raw)
-
-    def resync(self) -> report.State | None:
-        try:
-            values = {code: self.dev.absinfo(code).value for code in self.decoder.ranges}
-            return self.decoder.reset(set(self.dev.active_keys()), values)
-        except OSError:
-            return None
-
-    def poll_battery(self, now: float) -> bool:
-        """The battery as Linux's driver reports it (most wireless pads do)."""
-        if not getattr(self, "supply", None) or now < self.next_battery:
-            return False
-        self.next_battery = now + self.BATTERY_EVERY
-        level, state = generic.read_battery(self.supply)
-        if level is None:
-            return False
-        charge = (status.CHARGING if state == "charging" else status.FULL if state == "full"
-                  else status.ON_BATTERY)
-        return self.battery_now(level, charge)
-
-
 MENU_LIGHT = (255, 140, 0)  # amber while the quick menu has the controller
 
-_MENU = {"checked": 0.0, "stamp": None, "button": "none", "popups": True, "light": True,
-         "history": "none", "close_after": quickmenu.IDLE_CLOSE, "history_rstick": False}
+_MENU = {"checked": 0.0, "stamp": None, "button": tuning.AUTO_MENU, "popups": True, "light": True,
+         "history": tuning.AUTO_MENU, "close_after": quickmenu.IDLE_CLOSE, "history_rstick": False}
 
 
 def _global(key: str):
@@ -1577,7 +1505,7 @@ def pinned_path(se) -> Path | None:
     m = getattr(se, "match", None)
     if m is None:
         return None
-    pid = generic.pins().get(f"{m.vendor:04x}:{m.product:04x}")
+    pid = pins.controller_pin(f"{m.vendor:04x}:{m.product:04x}", getattr(se, "instance", None))
     if not pid or not profiles.is_id(pid):
         return None
     path = profiles.path_for(pid)
@@ -1591,11 +1519,23 @@ def own_settings(se, cfg: tuning.Config) -> None:
     if stamp == getattr(se, "pin_stamp", None):
         return
     se.pin_stamp = stamp
-    se.cfg = load_config(path) if path else cfg
+    selected = load_config(path) if path else cfg
+    if hasattr(se, "change_config"):
+        se.change_config(selected)
+    else:
+        se.cfg = selected
     log.info("player %d's controller: %s", getattr(se, "player_no", 1),
              f"its own settings ({path.stem})" if path else "the shared settings")
     se.apply_lights()
     se.apply_sleep()
+    if hasattr(se, "apply_audio"):
+        se.apply_audio()
+
+
+def configure_slot(sl: Slot, cfg: tuning.Config) -> None:
+    if sl.session:
+        own_settings(sl.session, cfg)
+    tune_mixer(sl.mixer, getattr(sl.session, "cfg", cfg))
 
 
 def menu_button() -> str:
@@ -1667,56 +1607,73 @@ def recorded_text(steps: list[tuple[frozenset, int]]) -> str:
 def play_sound(name: str) -> None:
     """The soundboard: into the mic chain (others hear it) and the headset (so do you)."""
     def run() -> None:
-        if not micfilter.running():
-            log.info("sound %s not played: the mic chain isn't running", name)
-            return
-        if micfilter.play(name, audio.sink()):
-            log.info("played %s", name)
-        else:
-            log.info("sound %s not found in %s", name, micfilter.sounds_dir())
-    audio.background(run)
+        to_mic = micfilter.running() and micfilter.MIX in audio._names("sinks")
+        output = audio.output_in_use()
+        if not micfilter.play(name, output, to_mic=to_mic):
+            log.warning("soundboard playback failed")
+            quickmenu.send({"osd": "text", "text": "Sound unavailable. Check the clip and pw-play."})
+    micfilter.play_async(run)
 
 
 _PTT = {"on": False, "talking": False}  # Buff holds the mic muted for push to talk
 _MIC = {"muted": False, "checked": 0.0}  # the mic's mute, looked at every few seconds
 
 
-def push_to_talk(talking: bool) -> None:
-    """The push-to-talk button went down (talking) or up."""
+_talkers: set = set()
+_original_mutes: dict[str, bool] = {}  # only accessed on the mic worker
+
+
+def _sync_mic(wait: float = 0) -> None:
+    def run():
+        # Read current intent on the worker so a queued press cannot outlive release.
+        if not _PTT["on"]:
+            for name, muted in _original_mutes.items():
+                audio.set_muted("source", name, muted)
+            _original_mutes.clear()
+            return
+        name = audio.source()
+        if not name:
+            return
+        if name not in _original_mutes:
+            # If the prior state is unknown, leave it muted on exit.
+            _original_mutes[name] = audio.muted("source", name) is not False
+        audio.set_muted("source", name, not _PTT["talking"])
+    audio.mic_jobs(run, wait=wait)
+
+
+def push_to_talk(talking: bool, owner=None) -> None:
+    if talking:
+        _talkers.add(owner)
+    else:
+        _talkers.discard(owner)
+    talking = bool(_talkers)
+    if _PTT["talking"] == talking:
+        return
     _PTT["talking"] = talking
-    def run() -> None:
-        audio.set_muted("source", audio.source(), not talking)
-    audio.background(run)
+    _sync_mic()
     if _global("popups"):
         quickmenu.send({"osd": "mic", "muted": not talking, "ptt": True})
 
 
-def apply_ptt(cfg: tuning.Config) -> None:
-    """With a push-to-talk button, the mic waits muted; without one, Buff lets it go."""
-    want = tuning.uses_ptt(cfg)
-    if want == _PTT["on"]:
+def apply_ptt(*configs: tuning.Config, force=False, wait=0) -> None:
+    want = any(tuning.uses_ptt(c) for c in configs)
+    if want == _PTT["on"] and not (force and want):
         return
     _PTT["on"] = want
-    def run() -> None:
-        audio.set_muted("source", audio.source(), want)
-    audio.background(run)
-    log.info("push to talk %s", "on: the mic is muted until the button is held" if want else "off")
+    if not want:
+        _talkers.clear()
+        _PTT["talking"] = False
+    _sync_mic(wait)
 
 
-def ptt_on_connect(cfg: tuning.Config) -> None:
-    """Player 1's controller connected (its mic may be new). With push to talk, mute it
-    again until the button is held. Without, leave the mic exactly as it is: someone who
-    muted it themselves must never find it live because the controller woke up or
-    reconnected after a dropout."""
-    if tuning.uses_ptt(cfg):
-        _PTT["on"] = False  # so apply_ptt mutes this mic afresh
-    apply_ptt(cfg)
+def ptt_on_connect(*configs: tuning.Config) -> None:
+    apply_ptt(*configs, force=True)
 
 
-def menu_page() -> str:
+def menu_page(player=1) -> str:
     """Which page of the quick menu is showing: B goes back from the others."""
     try:
-        return quickmenu.PAGE_FILE.read_text().strip() or "main"
+        return quickmenu.page_path(player).read_text().strip() or "main"
     except OSError:
         return "main"
 
@@ -1842,8 +1799,9 @@ def follow_sound(cfg: tuning.Config | None = None) -> None:
     running = eq.running()
     if not (cfg.eq or cfg.surround or night):
         if running:
-            back = eq.target() or wanted_output(None, None, audio.outputs())
-            if audio.defaults()[0] == eq.NODE:
+            current = audio.defaults()[0]
+            back = wanted_output(current, eq.target(), audio.outputs())
+            if current == eq.NODE:
                 audio.set_defaults(back, None)
             audio.move_streams(eq.NODE, back)
             eq.stop()
@@ -1855,39 +1813,79 @@ def follow_sound(cfg: tuning.Config | None = None) -> None:
     want = wanted_output(default, target, present)
     if not want:
         return
-    if not (running and eq.current(cfg.surround, night) and (target or eq.node_id() is not None)):
-        eq.start(gains, want, cfg.surround, night)
-        for _ in range(20):
-            if eq.node_id() is not None:
+
+    def bypass():
+        current = audio.defaults()[0]
+        if current == eq.NODE:
+            audio.set_defaults(want, None)
+        audio.move_streams(eq.NODE, current if current in present else want)
+
+    restart = not (running and eq.current(cfg.surround, night) and (target or eq.node_id() is not None))
+    if not restart and target != want:
+        restart = not eq.retarget(want)
+        if not restart:
+            log.info("Buff's sound now goes to %s", want)
+    if restart:
+        if running:
+            bypass()
+        started = eq.start(gains, want, cfg.surround, night)
+        for _ in range(20 if started else 0):
+            if eq.node_id() is not None and eq.target() == want:
                 break
             time.sleep(0.15)
+        else:
+            bypass()
+            log.warning("sound effects unavailable, keeping playback on the physical output")
+            return
         SOUND["gains"] = gains
         log.info("sound chain on for %s (equalizer %s, surround %s, night mode %s)", want,
                  "on" if cfg.eq else "off", "on" if cfg.surround else "off",
                  "on" if night else "off")
-    elif target != want:
-        if not eq.retarget(want):  # (couldn't move it: start it again, there)
-            eq.start(gains, want, cfg.surround, night)
-        log.info("Buff's sound now goes to %s", want)
     elif gains != SOUND["gains"]:
         eq.set_live(gains)
         SOUND["gains"] = gains
-    if default != eq.NODE:
-        for was in {want, default} - {None}:  # what plays there now: through Buff's sound
-            audio.move_streams(was, eq.NODE)
-        audio.set_defaults(eq.NODE, None)
+    # Keep the tray's chosen default. Route playback through the filter per stream.
+    # A new stream wakes SoundWatch. Moving it must not trigger another pass.
+    current = audio.defaults()[0]
+    if current == want:
+        audio.move_streams(want, eq.NODE)
+    elif current != eq.NODE:
+        return  # the selection changed while the filter was starting
     audio.remember((want, None))  # (not the controller's headset: what to put back)
 
 
-def apply_mic_filter(cfg: tuning.Config) -> None:
+def recover_mic(session, job):
+    """Repair a lost mic chain after a sound server restart. Leave output selection alone."""
+    if not job or session.monitor_job is not job or not session.sound_lead():
+        return
+    cfg = session.cfg
+    effects = (cfg.noise_filter and micfilter.available() or
+               cfg.voice != "off" and micfilter.voices_available() or cfg.chat_mic or tuning.uses_sounds(cfg))
+    monitor = cfg.sidetone > 0 and cfg.sidetone_via in ("buff", "raw")
+    if not (effects or monitor) or not audio.source():
+        return
+    missing = effects and (not micfilter.running() or micfilter.NODE not in audio._names("sources")
+                           or micfilter.MIX not in audio._names("sinks"))
+    if session.monitor_job is not job:
+        return
+    if missing:
+        apply_mic_filter(cfg, repair=True)
+    if monitor and (missing or not audio._soft_input()) and session.monitor_job is job:
+        audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, micfilter.NODE if micfilter.running() else None)
+
+
+def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
     """Start or stop the mic's chain (noise filter, voice changer), moving what records the
     mic onto it (or back)."""
     mic = audio.source()
     noise = cfg.noise_filter and micfilter.available()
     voice = cfg.voice if micfilter.voices_available() else "off"
-    if (noise or voice != "off" or tuning.uses_sounds(cfg)) and mic:
-        if not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch)):
-            micfilter.start(mic, noise, voice, cfg.voice_pitch)
+    if (noise or voice != "off" or cfg.chat_mic or tuning.uses_sounds(cfg)) and mic:
+        monitor = cfg.sidetone_via == "buff" and cfg.sidetone > 0
+        if repair or not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity)):
+            if not micfilter.start(mic, noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity):
+                log.warning("could not start the microphone effects")
+                return
             for _ in range(20):
                 if micfilter.NODE in (audio._run("pactl", "list", "sources", "short") or ""):
                     break
@@ -1942,6 +1940,75 @@ def light_hex(frame) -> str | None:
     return "#%02x%02x%02x" % tuple(frame[0]) if frame else None
 
 
+PLAYER_ORDER = Path(RUNTIME) / "buff-player-order.json"
+
+
+def assign_player(slots, source, request, keys, mouse, cfg, held):
+    """Move physical sessions while games keep their existing pad and rumble handles."""
+    target, expected, other = request
+    a, b = slots[source], slots.get(target)
+    if (not a.session or not expected or a.binding != expected or source == target
+            or not 1 <= target <= MAX_PLAYERS or other != (b.binding if b else None)):
+        return False
+    if b is None:
+        mixer = Mixer()
+        b = slots[target] = Slot(target, make_pad(target, mixer, {}, held), mixer)
+    for slot in (a, b):
+        se = slot.session
+        if se:
+            if getattr(se, "menu_open", False):
+                se.menu_close()
+                se.wait_confirm_release = True
+            if getattr(se, "history_on", False):
+                se.toggle_history()
+            se.change_config(se.cfg)
+            if se.mouse:
+                se.mouse.release()
+            if se.kbd:
+                se.kbd.release_all()
+        slot.pad.neutral()
+        slot.mixer.stop_all()
+        slot.rumbling = False
+    a.session, b.session = b.session, a.session
+    for slot in (a, b):
+        se, n = slot.session, slot.player
+        slot.binding = secrets.token_hex(8) if se else None
+        slot.gone_at = None  # keep even a vacated player available to the running game
+        if se:
+            se.player_no, se.pad, se.kbd = n, slot.pad, keys.view(n)
+            if isinstance(mouse, extras.VirtualMouse):
+                se.mouse = mouse.view(n)
+            if se.desktop:
+                se.desktop = extras.Desktop(se.mouse)
+        set_desktop(n, bool(se and se.desktop))
+        tune_mixer(slot.mixer, se.cfg if se else cfg)
+    for slot in (a, b):
+        if slot.session:
+            slot.session.apply_lights()
+    return True
+
+
+def remember_players(players):
+    """Keep the player labels in discovery order on a driver restart."""
+    try:
+        order = [None] * MAX_PLAYERS
+        for c in players:
+            order[c["player"] - 1] = c["ids"]
+        tuning.write_file(PLAYER_ORDER, json.dumps(order))
+    except OSError:
+        log.debug("couldn't save player order", exc_info=True)
+
+
+def readable(fds, wait):
+    """Linux select cannot handle descriptor numbers above 1023."""
+    if max(fds, default=0) < 1024:
+        return select.select(fds, [], [], wait)[0]
+    watcher = select.poll()
+    for fd in fds:
+        watcher.register(fd, select.POLLIN)
+    return [fd for fd, _ in watcher.poll(round(wait * 1000))]
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     log.addHandler(LogToCapture())
@@ -1975,6 +2042,9 @@ def main() -> int:
     keys = SharedKeys(kbd)
     slots: dict[int, Slot] = {1: Slot(1, pad, mixer)}
     kept = sdnotify.stored_fds() if held else {}
+    from buff.files import read_json
+    prior = read_json(PLAYER_ORDER, list) if kept else []
+    priority = {ids: i for i, ids in enumerate(prior) if isinstance(ids, str)}
     for n in range(2, MAX_PLAYERS + 1):  # players 2-4 kept across a restart
         if fd_name(n) in kept:
             m = Mixer()
@@ -2011,7 +2081,14 @@ def main() -> int:
     def sessions() -> list[Session]:
         return [sl.session for sl in slots.values() if sl.session]
 
+    def effective_configs():
+        return [getattr(se, "cfg", cfg) for se in sessions()]
+
+    last_slots = {}
+
     def drop(sl: Slot, now: float) -> None:
+        if getattr(sl.session, "instance", None):
+            last_slots[sl.session.instance] = sl.player
         log.info("player %d's controller disconnected", sl.player)
         try:  # for finding it: where it was last, and whether it was going flat
             gone = sl.session
@@ -2022,11 +2099,13 @@ def main() -> int:
             log.debug("couldn't note when it was last seen", exc_info=True)
         if sl.session.kind == "wireless" and now - sl.session.last_input < 5:
             dropout(now)  # it was in use a moment ago: the link dropped, it wasn't switched off
+        sl.binding = None
         se, sl.session = sl.session, None  # forgotten whatever the clean-up does
         try:
             se.close(wait=False)
         finally:
             sl.mixer.stop_all()
+            apply_ptt(*effective_configs())
         if sl.player > 1:
             sl.gone_at = now
         else:
@@ -2044,7 +2123,8 @@ def main() -> int:
             if now >= next_tick:
                 next_tick = now + TICK
                 try:
-                    if now >= next_game or not path.exists():  # profile game started/quit/deleted?
+                    disk_stamp = config_stamp(path)
+                    if now >= next_game or not disk_stamp[1]:  # profile game started/quit/deleted?
                         next_game = now + 2
                         was, appid = appid, running_game()
                         if was and not appid:
@@ -2060,33 +2140,32 @@ def main() -> int:
                                 name = profiles.profiles().get(path.stem, f"game {appid}")
                                 log.info("%s started: using its profile", name)
                                 popup(f"Using your {name} settings")
-                    if now >= next_check:  # settings changed?
+                    # Reuse the file check above to notice Quick Menu saves on the next tick.
+                    if now >= next_check or disk_stamp != stamp:
                         next_check = now + 1
                         was = CAPTURE.active
                         CAPTURE.check()
                         if CAPTURE.active and not was:
                             log.info("recording for a problem report (settings %s, %d controller(s))",
                                      path.name, len(sessions()))
-                        if config_stamp(path) != stamp:
+                        if disk_stamp != stamp:
                             stamp = config_stamp(path)
                             cfg = load_config(path)
-                            for sl in slots.values():
-                                tune_mixer(sl.mixer, cfg)
                             for se in sessions():
                                 if getattr(se, "pin_stamp", None) is not None:
                                     continue  # it has its own settings (see own_settings)
-                                se.cfg = cfg
+                                se.change_config(cfg)
+                                se.apply_audio()
                                 se.check_eco()
                                 se.apply_sleep()
                                 se.apply_lights()
-                                se.apply_audio()
                                 if not cfg.switch_audio:
                                     se.restore_audio()
                             apply_levels(cfg, path)
-                            apply_ptt(cfg)
                             log.info("settings reloaded")
-                        for se in sessions():  # controllers given their own settings
-                            own_settings(se, cfg)
+                        for sl in slots.values():
+                            configure_slot(sl, cfg)
+                        apply_ptt(*effective_configs())
                     if now >= next_sound or (sound_watch.changed.is_set() and now >= sound_soon):
                         # Buff's sound chain on the output in use: as soon as the sound
                         # system says something changed, else now and then to be sure
@@ -2099,32 +2178,23 @@ def main() -> int:
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))
+                        for se in sessions():
+                            if se.sound_lead():
+                                audio.serial(lambda s=se, job=getattr(se, "monitor_job", None): recover_mic(s, job))
                     if now >= next_look:  # a controller switched on or plugged in?
                         next_look = now + 1
                         open_nodes = {se.node for se in sessions()}
-                        found = device.controllers() + generic.find()
+                        found = device.controllers()
+                        if priority:
+                            found.sort(key=lambda m: priority.get(pins.ident(m.vendor, m.product), MAX_PLAYERS))
                         new = [m.node for m in found if m.decoder and m.node not in open_nodes]
-                        driven = {m.node for m in found if m.decoder}
-                        for sl in list(slots.values()):  # chosen to be left alone after all
-                            if isinstance(sl.session, GenericSession) and sl.session.node not in driven \
-                                    and os.path.exists(sl.session.node):
-                                log.info("player %d's controller: left as Linux sees it, as chosen", sl.player)
-                                drop(sl, now)
                         for node in list(appeared):
                             if node not in new:
                                 del appeared[node]
                         strangers = [m for m in found if m.decoder is None]
                         for m in strangers:  # say once per controller; never take it over
                             key = (m.vendor, m.product, m.how)
-                            if key not in announced and m.how == "ask":
-                                announced.add(key)
-                                log.info("%s (%04x:%04x) found: left as Linux sees it until "
-                                         "it's chosen in the app", m.name, m.vendor, m.product)
-                                status.notify(f"Buff found a {m.name}",
-                                              "It works as it always has. To remap it and use "
-                                              "profiles and the Quick Menu with it, open Buff and "
-                                              "choose Use with Buff.")
-                            elif key not in announced and m.how != "left":
+                            if key not in announced:
                                 announced.add(key)
                                 log.warning("%s (%04x:%04x) left as Linux sees it: %s", m.name,
                                             m.vendor, m.product, m.reason)
@@ -2142,14 +2212,21 @@ def main() -> int:
                                 log.warning("more than %d controllers: %s is left alone", MAX_PLAYERS, node)
                                 continue
                             n = free[0]
+                            match = next(m for m in found if m.node == node)
+                            model = pins.ident(match.vendor, match.product)
+                            preferred = priority.get(model, -1) + 1
+                            if preferred in free:
+                                n = preferred
+                            instance = pins.controller_key(node, model)
+                            if instance and last_slots.get(instance) in free:
+                                n = last_slots[instance]
                             # (Not a SCUF switched off by Switch off: it still has the few-second
                             # timer that did it, so it goes off again unless that's put back now.)
-                            off_pending = not node.startswith("/dev/input/") and SLEEP_RESTORE.exists()
+                            off_pending = SLEEP_RESTORE.exists()
                             if n > 1 and not off_pending and now - appeared.setdefault(node, now) < JOIN_WAIT:
                                 continue  # maybe player 1 switching connection: wait for it to go
                             try:  # the pad is made only once the controller opens, never in vain
-                                kind = GenericSession if node.startswith("/dev/input/") else Session
-                                se = kind(node, slots[n].pad if n in slots else None, cfg,
+                                se = Session(node, slots[n].pad if n in slots else None, cfg,
                                              keys.view(n), mouse, others=bool(open_nodes))
                             except PermissionError as e:
                                 # Normal for a second after the controller appears, while the
@@ -2159,7 +2236,7 @@ def main() -> int:
                                     log.warning("still can't open %s (%s): is the permission rule "
                                                 "installed? Run install.sh, or see the README", node, e)
                                 continue
-                            except (OSError, ValueError) as e:
+                            except (ImportError, OSError, ValueError) as e:
                                 log.warning("couldn't open %s: %s", node, e)
                                 next_look = now + 2
                                 continue
@@ -2170,8 +2247,14 @@ def main() -> int:
                                 se.pad = slots[n].pad
                             sl = slots[n]
                             appeared.pop(node, None)
+                            sl.binding = secrets.token_hex(8)
+                            se.instance = instance
                             se.player_no = n
+                            if isinstance(mouse, extras.VirtualMouse):
+                                se.mouse = mouse.view(n)
                             sl.session, sl.gone_at = se, None
+                            configure_slot(sl, cfg)
+                            ptt_on_connect(*effective_configs())
                             open_nodes.add(node)
                             waiting_said = False
                             denied = 0
@@ -2194,7 +2277,6 @@ def main() -> int:
                                          "looked for: buzzing and flashing it", n)
                             if n == 1:
                                 apply_levels(cfg, path, force=True)
-                                ptt_on_connect(cfg)
                             popup((f"Player {n}'s controller" if n > 1 or len(sessions()) > 1
                                    else "Controller") + f" connected ({se.kind})")
                             if n in desktop_players() and se.mouse:  # kept across a driver restart
@@ -2228,6 +2310,19 @@ def main() -> int:
                         status.POWER_OFF_PATH.unlink(missing_ok=True)
                         if not [se for se in sessions() if se.power_off(now)]:
                             log.info("asked to switch off, but no wireless controller is connected")
+                    if now >= next_find:
+                        for n in list(slots):
+                            request = status.take_assignment(n)
+                            if request and assign_player(slots, n, request, keys, mouse, cfg, held):
+                                next_note = 0.0
+                                priority.clear()
+                                popup(f"Controller moved from Player {n} to Player {request[0]}")
+                        for n, slot in slots.items():
+                            request = status.desktop_request(n)
+                            if request.exists():
+                                request.unlink(missing_ok=True)
+                                if slot.session:
+                                    slot.session.toggle_desktop()
                     if now >= next_find and status.DESKTOP_ASK_PATH.exists():  # menu, app or tray
                         status.DESKTOP_ASK_PATH.unlink(missing_ok=True)
                         if sessions():
@@ -2261,7 +2356,8 @@ def main() -> int:
                     if now >= next_note:  # tell the app and tray what changed
                         next_note = now + 1
                         players = [{
-                            "player": sl.player,
+                            "instance": getattr(sl.session, "instance", None),
+                            "player": sl.player, "binding": sl.binding, "desktop": bool(sl.session.desktop),
                             "name": sl.session.match.name,
                             "firmware": sl.session.firmware,
                             "ids": f"{sl.session.match.vendor:04x}:{sl.session.match.product:04x}",
@@ -2295,11 +2391,16 @@ def main() -> int:
                             "choice": status.choice(),
                             "game": appid,
                             "version": __version__,
+                            "ptt": _PTT["on"],
                             "playing": any(now - se.last_input < 120 for se in sessions()),
                             "desktop": any(se.desktop for se in sessions()),
                             "light": light_hex(lead.shown_light) if lead and lead.soft else None,
                         }
                         if note != shown:
+                            if held and players != shown.get("controllers") and (
+                                    [(c["player"], c["ids"]) for c in players] !=
+                                    [(c["player"], c["ids"]) for c in shown.get("controllers", [])]):
+                                remember_players(players)
                             shown = note
                             try:
                                 status.write(note)
@@ -2309,9 +2410,7 @@ def main() -> int:
                     trouble("status note")
             try:  # the controllers' input: always reached, whatever failed above
                 pads = {sl.pad.fd: sl for sl in slots.values()}
-                reading = {fd: sl for sl in slots.values() if sl.session
-                           for fd in (sl.session.fds() if hasattr(sl.session, "fds")
-                                      else [sl.session.fd])}
+                reading = {sl.session.fd: sl for sl in slots.values() if sl.session}
                 key_fds = {sl.session.commands.fd: sl for sl in slots.values()
                         if sl.session and getattr(sl.session, "commands", None)
                         and getattr(sl.session, "soft", False)}
@@ -2320,8 +2419,7 @@ def main() -> int:
                 # controller; with none, twice a second is plenty to notice one arriving
                 # (and spares a laptop's battery). A game's rumble wakes it at once anyway.
                 wait = 0.008 if busy else 0.05 if reading else IDLE_WAIT
-                ready, _, _ = select.select(list(pads) + list(reading) + list(key_fds), [], [],
-                                            wait)
+                ready = readable(list(pads) + list(reading) + list(key_fds), wait)
                 for fd in ready:
                     if fd in pads:
                         try:
@@ -2337,9 +2435,6 @@ def main() -> int:
                     try:
                         if se.fd in ready:
                             se.read()
-                        for fd in getattr(se, "side", {}):
-                            if fd in ready:
-                                se.read_side(fd)
                         cmds = getattr(se, "commands", None)
                         if cmds and (cmds.fd in ready or getattr(cmds, "events", None)):
                             se.read_keys()  # (or key messages kept while waiting for a reply)
@@ -2363,7 +2458,7 @@ def main() -> int:
                     except Exception:  # noqa: BLE001 - a bug mustn't stop the driver
                         trouble(f"player {sl.player}")
                         se = sl.session  # (None if the error came after it was dropped)
-                        for let_go in (sl.pad.neutral,  # never leave anything held down
+                        for let_go in (getattr(se, "release_voice", None), sl.pad.neutral,  # never leave anything held down
                                        getattr(getattr(se, "kbd", None), "release_all", None),
                                        getattr(getattr(se, "mouse", None), "release", None)):
                             try:
@@ -2381,6 +2476,7 @@ def main() -> int:
                     sl.session.close()
                 except Exception:  # noqa: BLE001 - let go of the others whatever happens
                     log.exception("couldn't close player %d's controller cleanly", sl.player)
+        apply_ptt(wait=10)
         if held:
             # systemd keeps the pads open: a restart takes them back, a real stop removes them.
             for sl in slots.values():

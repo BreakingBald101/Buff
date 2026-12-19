@@ -6,6 +6,7 @@ and the defaults change nothing: the pad behaves exactly like the hardware.
 
 from __future__ import annotations
 
+import json
 import math
 try:
     import tomllib  # Python 3.11+
@@ -18,6 +19,7 @@ from pathlib import Path
 from buff.mapping import CONFIG_DIR
 
 CONFIG_PATH = CONFIG_DIR / "config.toml"
+PLAYBACK_MAX = 150
 
 # What a button can be set to do on the virtual Xbox pad.
 TARGETS = {"A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
@@ -67,13 +69,20 @@ def is_sound(target: str) -> bool:
     return target.startswith(SOUND_PREFIX) and bool(name) and "/" not in name and name[0] != "."
 
 
+def _bindings(c: "Config") -> set[str]:
+    result = set(c.buttons.values()) | set(c.hold.values()) | set(c.double.values())
+    if c.shift_button != "none":
+        result.update(c.shift_buttons.values())
+    return result
+
+
 def uses_sounds(c: "Config") -> bool:
-    return any(is_sound(t) for t in set(c.buttons.values()) | set(c.hold.values()))
+    return any(is_sound(t) for t in _bindings(c))
 
 
 def uses_ptt(c: "Config") -> bool:
     """Whether any button is push to talk (then the mic stays muted unless it's held)."""
-    return "audio:ptt" in set(c.buttons.values()) | set(c.hold.values())
+    return "audio:ptt" in _bindings(c)
 
 
 def parse_macro(text: str) -> list[tuple[frozenset[str], int]] | None:
@@ -95,9 +104,11 @@ def parse_macro(text: str) -> list[tuple[frozenset[str], int]] | None:
 STANDARD = ["A", "B", "X", "Y", "LB", "RB", "VIEW", "MENU", "HOME", "LS", "RS",
             "DUP", "DDOWN", "DLEFT", "DRIGHT"]
 EXTRA_BUTTONS = ["PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2", "SAX_L", "SAX_R",
-                 "G1", "G2", "G3", "G4", "G5", "PROFILE",
-                 "SHARE",  # other makes: Xbox Series Share, Switch Capture
-                 "TOUCH_L", "TOUCH_C", "TOUCH_R"]  # a PlayStation touchpad's click: where
+                 "G1", "G2", "G3", "G4", "G5", "PROFILE"]
+# Buttons of other makes an older Buff could drive (Share, touchpad, swipes): skipped
+# quietly in an older settings file, and gone from it the next time it's saved
+RETIRED_BUTTONS = {"SHARE", "TOUCH_L", "TOUCH_C", "TOUCH_R",
+                   "SWIPE_LEFT", "SWIPE_RIGHT", "SWIPE_UP", "SWIPE_DOWN"}
 # What the controller does by itself with an extra button Buff leaves alone ("none")
 OWN_JOBS = {"G2": "headset volume down", "G3": "headset volume up", "G4": "headset mute",
             "G5": "eco mode"}
@@ -118,6 +129,8 @@ MENU_POSITIONS = ("top_left", "top", "top_right", "left", "center", "right",
                   "bottom_left", "bottom", "bottom_right", "custom")
 MENU_SIZES = {"small": 0.85, "normal": 1.0, "large": 1.25}
 MENU_PAGES = ("main", "sound", "sticks", "controller")
+# Quick menu rows of the gyro page an older Buff had (for other makes): dropped on load
+RETIRED_ROWS = {"go:gyro", "gyro_mode", "gyro_button", "gyro_speed", "gyro_invert_x", "gyro_invert_y"}
 # Settings only the all-games file decides, changed straight away from the Quick Menu
 # Overlay page: saving a page of settings keeps them as they are on disk
 GLOBAL_FIELDS = ("menu_button", "history_button", "popups", "menu_light", "menu_position",
@@ -127,7 +140,18 @@ GLOBAL_FIELDS = ("menu_button", "history_button", "popups", "menu_light", "menu_
                  "history_opacity", "history_right_stick", "history_timing")
 HOME_HOLD = "HOME_HOLD"  # the Guide / PS button, held: for pads with no spare button
 HOME_HOLD_S = 0.5  # how long: longer than a tap-hold, so Steam's Guide presses stay quick
-MENU_BUTTONS = ("none", *(b for b in EXTRA_BUTTONS if b != "PROFILE"), HOME_HOLD)  # Player is a shift
+AUTO_MENU = "auto"
+OVERLAY_KEYS = ("HOME", "VIEW", "MENU", *(b for b in EXTRA_BUTTONS if b != "PROFILE"))
+MENU_BUTTONS = (AUTO_MENU, "none", *OVERLAY_KEYS, *(b + "_HOLD" for b in OVERLAY_KEYS))
+
+
+def overlay_key(choice: str) -> str:
+    return choice.removesuffix("_HOLD")
+
+
+def same_shortcut(menu: str, history: str) -> bool:
+    return menu not in (AUTO_MENU, "none") and overlay_key(menu) == overlay_key(history)
+
 
 DEFAULT_TEXT = """\
 # Buff settings. Changes apply within a second, even mid-game.
@@ -176,22 +200,23 @@ indicators = true    # the light flashes red while the mic is muted, glows green
 # The headset plugged into the controller.
 switch_to_headset = false  # true = headset and mic become the computer's default while the controller is on
 sidetone = -1        # hear your own voice: -1 = leave it as it is; 0 = off; 1-100 = on, this loud
-sidetone_via = "controller"  # "controller" (its own, no delay) or "buff" (louder, for quiet mics)
+sidetone_via = "controller"  # "controller" (its own, no delay), "buff" (filtered) or "raw" (unfiltered mic)
 eq = false           # true = the headset's sound goes through Buff's equalizer
 eq_bands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]  # dB, -12 to 12: 31, 62, 125, 250, 500 Hz, 1, 2, 4, 8, 16 kHz
 surround = false     # true = virtual 7.1 surround in the headphones
 night = false        # true = night mode: loud parts quieter, quiet parts louder (needs swh-plugins)
+mic_sensitivity = 0.5 # 0-1, higher lets quieter speech through the noise filter
 noise_filter = false # true = clean background noise off the mic (needs noise-suppression-for-voice)
 voice = "off"        # voice changer: off, deep, high, chipmunk, robot, radio, monster, alien, custom
 voice_pitch = 1      # the "custom" voice's pitch: 0.5 (an octave down) to 2 (an octave up)
-volume = -1          # headset volume for these settings (a game's profile): -1 = leave it; 0-100
+volume = -1          # headset volume for these settings (a game's profile): -1 = leave it; 0-150 (over 100 boosts)
 mic_level = -1       # mic level for these settings: -1 = leave it; 0-300 (over 100 boosts)
 
 [quick_menu]
 # A button that opens Buff's quick menu over the game, in every game. Only the
-# all-games settings file's choice counts. "none", "G1"-"G5" or a paddle or side button.
-button = "none"
-history_button = "none"  # a button that shows the buttons you press over the game (for practising combos)
+# all-games settings file's choice counts. "auto" chooses per controller. Or "HOME_HOLD", "none", "G1"-"G5" or a paddle or side button.
+button = "auto"
+history_button = "auto"  # a button that shows the buttons you press over the game (for practising combos)
 popups = true        # show battery, profile and connection news over the game
 menu_light = true    # the controller's light turns amber while the quick menu is open
 position = "top_right" # where the quick menu shows: "top_left", "top", "top_right", "left",
@@ -255,14 +280,6 @@ button = "none"      # e.g. "PADDLE_R1"
 speed = 0.4          # 0.1-0.9: how much of its normal speed the stick keeps
 stick = "right"      # "right", "left" or "both"
 
-[gyro]
-# Controllers with motion sensors (PlayStation, Switch Pro): turn and tilt it to aim.
-mode = "off"         # "off", "stick" (added to the right stick) or "mouse"
-button = "always"    # "always", or a button to hold while aiming, e.g. "LT"
-speed = 1.0          # 0.2-4: how far the aim moves for a turn of the controller
-invert_x = false     # turning it right looks left
-invert_y = false     # tilting it up looks down
-
 [keyboard_mode]
 # For games without controller support: the left stick presses W A S D, the right stick
 # moves the mouse to look around, RT clicks and LT right-clicks. Set buttons to keys
@@ -285,10 +302,6 @@ G3 = "none"
 G4 = "none"
 G5 = "none"
 PROFILE = "none"
-SHARE = "none"
-TOUCH_L = "none"
-TOUCH_C = "none"
-TOUCH_R = "none"
 
 # What each extra button does. Choices: a pad button
 #   A B X Y LB RB VIEW MENU HOME LS RS DUP DDOWN DLEFT DRIGHT LT RT none
@@ -309,10 +322,6 @@ G3 = "none"
 G4 = "none"
 G5 = "none"
 PROFILE = "none"
-SHARE = "none"
-TOUCH_L = "none"
-TOUCH_C = "none"
-TOUCH_R = "none"
 # The main buttons can be changed here too, e.g.  A = "B"
 
 # While the [shift] button is held: what buttons do instead, e.g.  A = "key:F5"
@@ -341,11 +350,6 @@ class Config:
     sniper_button: str = "none"
     sniper_speed: float = 0.4
     sniper_stick: str = "right"
-    gyro_mode: str = "off"
-    gyro_button: str = "always"
-    gyro_speed: float = 1.0
-    gyro_invert_x: bool = False
-    gyro_invert_y: bool = False
     r_deadzone: float = 0.0
     r_outer: float = 1.0
     r_curve: float = 1.0
@@ -360,6 +364,9 @@ class Config:
     kbm: bool = False
     look_speed: float = 1.0
     hold: dict[str, str] = field(default_factory=dict)
+    double: dict[str, str] = field(default_factory=dict)
+    flick: bool = False
+    turn_pixels: int = 2400
     macros: dict[str, str] = field(default_factory=dict)
     mouse_speed: float = 1.0
     light_mode: str = "controller"
@@ -369,8 +376,8 @@ class Config:
     dim_low_battery: bool = True
     indicators: bool = True
     sleep: int = -1
-    menu_button: str = "none"
-    history_button: str = "none"
+    menu_button: str = AUTO_MENU
+    history_button: str = AUTO_MENU
     popups: bool = True
     menu_light: bool = True
     menu_position: str = "top_right"
@@ -400,7 +407,9 @@ class Config:
     eq_bands: list = field(default_factory=lambda: [0.0] * 10)
     surround: bool = False
     night: bool = False
+    chat_mic: bool = False
     noise_filter: bool = False
+    mic_sensitivity: float = 0.5
     voice: str = "off"
     voice_pitch: float = 1.0
     buttons: dict[str, str] = field(default_factory=dict)
@@ -419,7 +428,10 @@ def load(path: Path = CONFIG_PATH) -> Config:
     if not path.exists():
         if path.parent.name == "profiles":  # a profile that has gone: never recreate it blank
             return Config()
-        write_file(path, DEFAULT_TEXT)
+        try:
+            write_file(path, DEFAULT_TEXT)
+        except OSError as e:
+            return Config(problems=[f"couldn't create {path}: {e}; using defaults"])
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:  # (ValueError: not text, or not valid TOML)
@@ -430,7 +442,7 @@ def load(path: Path = CONFIG_PATH) -> Config:
         return Config(problems=[f"couldn't understand {path} ({e}); using defaults"])
 
 
-SECTIONS = ("audio", "buttons", "desktop", "hold", "keyboard_mode", "lights", "macros", "power",
+SECTIONS = ("double", "flick", "audio", "buttons", "desktop", "hold", "keyboard_mode", "lights", "macros", "power",
             "quick_menu", "right_stick", "rumble", "shift_buttons", "sniper", "sticks", "toggle",
             "triggers", "turbo")
 
@@ -479,26 +491,13 @@ def _from_raw(raw: dict) -> Config:
             setattr(c, attr, v)
         else:
             c.problems.append(f"{section}: button = {v!r} isn't a button; ignoring it")
-    gy = raw.get("gyro", {})
-    mode = gy.get("mode", "off")
-    if mode in GYRO_MODES:
-        c.gyro_mode = mode
-    else:
-        c.problems.append(f"gyro: mode = {mode!r} isn't a choice; using \"off\"")
-    hold = gy.get("button", "always")
-    if hold in holdable | {"always", "LT", "RT"} - {"none"}:
-        c.gyro_button = hold
-    else:
-        c.problems.append(f"gyro: button = {hold!r} isn't a button; using \"always\"")
-    c.gyro_speed = _num(gy, "speed", 1.0, 0.2, 4.0, c.problems)
-    for key in ("invert_x", "invert_y"):
-        v = gy.get(key, False)
-        setattr(c, "gyro_" + key, v if isinstance(v, bool) else False)
     sn = raw.get("sniper", {})
     c.sniper_speed = _num(sn, "speed", 0.4, 0.1, 0.9, c.problems)
     stick_choice = sn.get("stick", "right")
     c.sniper_stick = stick_choice if stick_choice in ("right", "left", "both") else "right"
     for name, target in raw.get("shift_buttons", {}).items():
+        if name in RETIRED_BUTTONS:
+            continue
         if name not in holdable - {"none"} or not isinstance(target, str) or not is_target(target):
             c.problems.append(f"shift_buttons: {name} = {target!r} isn't a choice; ignoring it")
         else:
@@ -534,12 +533,14 @@ def _from_raw(raw: dict) -> Config:
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
-    hb = raw.get("quick_menu", {}).get("history_button", "none")
-    if hb in MENU_BUTTONS and hb != HOME_HOLD:  # (only the Quick Menu takes the Guide hold)
+    hb = raw.get("quick_menu", {}).get("history_button", AUTO_MENU)
+    if hb in MENU_BUTTONS:
         c.history_button = hb
-    mb = raw.get("quick_menu", {}).get("button", "none")
+    mb = raw.get("quick_menu", {}).get("button", AUTO_MENU)
     if mb in MENU_BUTTONS:
         c.menu_button = mb
+    elif isinstance(mb, str) and mb.removesuffix("_HOLD") in RETIRED_BUTTONS:
+        pass  # an older Buff's touchpad or Share choice: back to automatic
     else:
         c.problems.append(f"[quick_menu] button: {mb!r} isn't one of the extra buttons")
     for key in ("popups", "menu_light"):
@@ -557,7 +558,7 @@ def _from_raw(raw: dict) -> Config:
         c.menu_accent = qm["accent"].lower()
     c.menu_close = int(_num(qm, "close_after", 30, 0, 600, c.problems))
     names = lambda v: [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
-    c.menu_hidden = names(qm.get("hidden"))
+    c.menu_hidden = [x for x in names(qm.get("hidden", [])) if x not in RETIRED_ROWS]
     c.menu_order = {page: names(qm.get("order_" + page)) for page in MENU_PAGES
                     if names(qm.get("order_" + page))}
     c.history_rows = int(_num(qm, "history_rows", 12, 4, 30, c.problems))
@@ -578,15 +579,16 @@ def _from_raw(raw: dict) -> Config:
         c.voice = v
     else:
         c.problems.append(f"[audio] voice: {v!r} isn't one of {', '.join(VOICES)}")
+    c.mic_sensitivity = _num(au, "mic_sensitivity", 0.5, 0, 1, c.problems)
     c.voice_pitch = _num(au, "voice_pitch", 1.0, 0.5, 2.0, c.problems)
-    c.volume = int(_num(au, "volume", -1, -1, 100, c.problems))
+    c.volume = int(_num(au, "volume", -1, -1, PLAYBACK_MAX, c.problems))
     c.mic_level = int(_num(au, "mic_level", -1, -1, 300, c.problems))
     sw = au.get("switch_to_headset", False)
     c.switch_audio = sw if isinstance(sw, bool) else False
     c.sidetone = int(_num(au, "sidetone", -1, -1, 100, c.problems))
     on = au.get("eq", False)
     c.eq = on if isinstance(on, bool) else False
-    for key in ("surround", "night", "noise_filter"):
+    for key in ("surround", "night", "noise_filter", "chat_mic"):
         v = au.get(key, False)
         setattr(c, key, v if isinstance(v, bool) else False)
     bands = au.get("eq_bands", [0] * 10)
@@ -596,10 +598,10 @@ def _from_raw(raw: dict) -> Config:
     else:
         c.problems.append("[audio] eq_bands: needs 10 numbers from -12 to 12")
     via = au.get("sidetone_via", "controller")
-    if via in ("controller", "buff"):
+    if via in ("controller", "buff", "raw"):
         c.sidetone_via = via
     else:
-        c.problems.append(f"[audio] sidetone_via: {via!r} isn't \"controller\" or \"buff\"")
+        c.problems.append(f"[audio] sidetone_via: {via!r} must be controller, buff or raw")
     dl = lt.get("dim_low_battery", True)
     c.dim_low_battery = dl if isinstance(dl, bool) else True
     ind = lt.get("indicators", True)
@@ -609,6 +611,10 @@ def _from_raw(raw: dict) -> Config:
         c.keep_eco_off = eco
     else:
         c.problems.append(f"keep_eco_off = {eco!r} must be true or false; using true")
+    for prefix, section in (("", "sticks"), ("r_", "right_stick")):
+        if getattr(c, prefix + "outer") <= getattr(c, prefix + "deadzone"):
+            c.problems.append(f"{section}: outer must exceed deadzone; using outer = 1")
+            setattr(c, prefix + "outer", 1.0)
     if c.t_end <= c.t_start:
         c.problems.append("triggers: end must be above start; using 0 and 1")
         c.t_start, c.t_end = 0.0, 1.0
@@ -618,14 +624,22 @@ def _from_raw(raw: dict) -> Config:
     on = km.get("enabled", False)
     c.kbm = on if isinstance(on, bool) else False
     c.look_speed = _num(km, "look_speed", 1.0, 0.2, 3.0, c.problems)
-    for name, target in raw.get("hold", {}).items():
-        if name not in EXTRA_BUTTONS:
-            c.problems.append(f"hold: unknown button {name!r}")
-        elif not isinstance(target, str) or not is_target(target):
-            c.problems.append(f"hold: {name} = {target!r} isn't a choice; ignoring it")
-        elif target != "none":
-            c.hold[name] = target
+    flick = raw.get("flick", {})
+    c.flick = flick.get("enabled") is True
+    c.turn_pixels = int(_num(flick, "turn_pixels", 2400, 100, 30000, c.problems))
+    for action in ("hold", "double"):
+        for name, target in raw.get(action, {}).items():
+            if name in RETIRED_BUTTONS:
+                continue
+            if name not in EXTRA_BUTTONS:
+                c.problems.append(f"{action}: unknown button {name!r}")
+            elif not isinstance(target, str) or not is_target(target):
+                c.problems.append(f"{action}: {name} = {target!r} isn't a choice; ignoring it")
+            elif target != "none":
+                getattr(c, action)[name] = target
     for name, target in b.items():
+        if name in RETIRED_BUTTONS:
+            continue
         if name not in EXTRA_BUTTONS and name not in STANDARD:
             c.problems.append(f"buttons: unknown button {name!r}")
         elif not isinstance(target, str) or not is_target(target):
@@ -647,6 +661,8 @@ def stick(x: int, y: int, c: Config, right: bool = False) -> tuple[int, int]:
     else:
         dz, outer, curve = c.deadzone, c.outer, c.curve
         xs, ys, anti = c.x_speed, c.y_speed, c.anti
+    if outer <= dz:
+        outer = 1.0
     if anti > 0:
         dz = max(dz, ANTI_FLOOR)  # or the stick's own resting wobble would be boosted into drift
     if dz == 0 and outer == 1 and curve == 1:
@@ -708,25 +724,51 @@ class TapHold:
     def __init__(self) -> None:
         self.since: dict[str, float] = {}
         self.taps: dict[str, float] = {}
+        self.pending: dict[str, float] = {}
+        self.second: set[str] = set()
+        self.fired: dict[str, float] = {}
 
     def apply(self, pressed: set[str], c: Config, now: float) -> tuple[set[str], set[str]]:
         """-> (buttons to treat as pressed, extra outputs from holds)."""
-        for name in c.hold:
-            if name in pressed:
-                self.since.setdefault(name, now)
-        for name in list(self.since):
-            if name not in pressed or name not in c.hold:
-                if now - self.since[name] < HOLD_S:
-                    self.taps[name] = now + TAP_S
-                del self.since[name]
+        timed = c.hold.keys() | c.double.keys()
         self.taps = {n: t for n, t in self.taps.items() if now < t}
-        effective = (pressed - set(c.hold)) | set(self.taps)
-        held = {c.hold[n] for n, t in self.since.items() if now - t >= HOLD_S}
-        return effective, held
+        self.fired = {n: t for n, t in self.fired.items() if now < t}
+        for n, deadline in list(self.pending.items()):
+            if now >= deadline:
+                self.taps[n] = now + TAP_S
+                del self.pending[n]
+        for n in timed & pressed:
+            if n not in self.since:
+                self.since[n] = now
+                if n in self.pending:
+                    del self.pending[n]
+                    self.second.add(n)
+                    self.fired[n] = now + TAP_S
+        normal = pressed - timed
+        held = {c.double[n] for n in self.fired if n in c.double}
+        for n, start in list(self.since.items()):
+            if n in self.second:
+                if n not in pressed:
+                    self.second.remove(n)
+                    del self.since[n]
+                continue
+            if n not in pressed:
+                if now - start < HOLD_S:
+                    if n in c.double:
+                        self.pending[n] = now + HOLD_S
+                    else:
+                        self.taps[n] = now + TAP_S
+                del self.since[n]
+            elif now - start >= HOLD_S:
+                if n in c.hold:
+                    held.add(c.hold[n])
+                else:
+                    normal.add(n)
+        return normal | set(self.taps), held
 
     @property
     def busy(self) -> bool:
-        return bool(self.since or self.taps)
+        return bool(self.since or self.taps or self.pending or self.fired)
 
 
 def outputs(pressed: set[str], c: Config) -> set[str]:
@@ -747,44 +789,6 @@ def outputs(pressed: set[str], c: Config) -> set[str]:
 
 def sniper_on(pressed: set[str], c: Config) -> bool:
     return c.sniper_button != "none" and c.sniper_button in pressed
-
-
-GYRO_MODES = ("off", "stick", "mouse")
-GYRO_FULL = 120.0  # degrees a second: at speed 1, turning this fast is a full stick push
-GYRO_MOUSE = 30.0  # mouse steps per degree turned, at speed 1
-
-
-def gyro_on(pressed: set[str], lt: int, rt: int, c: Config) -> bool:
-    """Whether the gyro aims now: always, or while its button is held."""
-    if c.gyro_mode == "off":
-        return False
-    b = c.gyro_button
-    if b == "always":
-        return True
-    if b in ("LT", "RT"):
-        return (lt if b == "LT" else rt) > 300  # (of 1023)
-    return b in pressed
-
-
-def gyro_stick(rx: int, ry: int, yaw: float, pitch: float, c: Config) -> tuple[int, int]:
-    """The right stick with the gyro's turn added (yaw: degrees a second to the right,
-    pitch: upwards). Past the game's dead zone like the stick, if that's set."""
-    anti = c.anti if c.right_same else c.r_anti
-    out = []
-    for v, rate, flip in ((rx, yaw, c.gyro_invert_x), (ry, -pitch, c.gyro_invert_y)):
-        g = rate * c.gyro_speed / GYRO_FULL * (-1 if flip else 1)
-        if g:
-            g = max(-1.0, min(1.0, g))
-            g = (anti + (1 - anti) * abs(g)) * (1 if g > 0 else -1)
-        out.append(max(-32768, min(32767, int(v + g * 32767))))
-    return out[0], out[1]
-
-
-def gyro_mouse(yaw_deg: float, pitch_deg: float, c: Config) -> tuple[float, float]:
-    """Mouse steps for degrees turned (right, up) since last time."""
-    k = c.gyro_speed * GYRO_MOUSE
-    return (yaw_deg * k * (-1 if c.gyro_invert_x else 1),
-            -pitch_deg * k * (-1 if c.gyro_invert_y else 1))
 
 
 def sticks(lx: int, ly: int, rx: int, ry: int, pressed: set[str],
@@ -812,7 +816,7 @@ OWN_JOB_KEYS = ("G2", "G3", "G4")  # their own jobs stop only in software mode
 def stops_own_jobs(c: "Config") -> bool:
     """Whether G2-G4 have other jobs, so the controller must be kept in software mode, where
     it doesn't also change the headset volume for them."""
-    return any(c.buttons.get(g, "none") != "none" or c.hold.get(g, "none") != "none"
+    return any(c.buttons.get(g, "none") != "none" or g in c.hold or g in c.double
                for g in OWN_JOB_KEYS)
 
 
@@ -838,7 +842,12 @@ def keyboard_use(c: Config) -> list[str]:
     """Plain lines saying which buttons press keyboard keys, directly or in a macro (shown
     before importing someone else's settings)."""
     lines = []
-    for button, target in sorted(c.buttons.items()):
+    bindings = dict(c.buttons)
+    for label, group in (("Hold", c.hold), ("Double tap", c.double), ("Shift", c.shift_buttons)):
+        bindings.update({f"{label} {button}": target for button, target in group.items()})
+    if c.flick:
+        lines.append("Flick stick moves the mouse with the right stick")
+    for button, target in sorted(bindings.items()):
         if key_code(target) is not None:
             lines.append(f"{button} presses the {target[len(KEY_PREFIX):].upper()} key")
         elif target.startswith("macro:"):
@@ -942,6 +951,11 @@ def write_file(path: Path, text: str) -> None:
         raise
 
 
+def _quote(value: str) -> str:
+    # JSON string escapes are valid in TOML basic strings. Escape DEL as well.
+    return json.dumps(value, ensure_ascii=False).replace(chr(127), "\\u007f")
+
+
 def render(c: Config) -> str:
     """The settings as text, in the same commented layout as the default file."""
     text = DEFAULT_TEXT
@@ -997,6 +1011,7 @@ def render(c: Config) -> str:
     for key in ("history_right_stick", "history_timing"):
         text = _swap(text, "[quick_menu]", key, "true" if getattr(c, key) else "false")
     text = _swap(text, "[audio]", "voice", f'"{c.voice}"')
+    text = _swap(text, "[audio]", "mic_sensitivity", f"{c.mic_sensitivity:g}")
     text = _swap(text, "[audio]", "voice_pitch", f"{c.voice_pitch:g}")
     text = _swap(text, "[audio]", "volume", str(c.volume))
     text = _swap(text, "[audio]", "mic_level", str(c.mic_level))
@@ -1004,13 +1019,13 @@ def render(c: Config) -> str:
     text = _swap(text, "[audio]", "sidetone", str(c.sidetone))
     text = _swap(text, "[audio]", "sidetone_via", f'"{c.sidetone_via}"')
     text = _swap(text, "[audio]", "eq", "true" if c.eq else "false")
-    for key in ("surround", "night", "noise_filter"):
+    for key in ("surround", "night", "noise_filter", "chat_mic"):
         text = _swap(text, "[audio]", key, "true" if getattr(c, key) else "false")
     text = _swap(text, "[audio]", "eq_bands",
                  "[" + ", ".join(f"{b:g}" for b in c.eq_bands) + "]")
     for name in EXTRA_BUTTONS:
-        text = _swap(text, "[buttons]", name, f'"{c.buttons.get(name, "none")}"')
-        text = _swap(text, "[hold]", name, f'"{c.hold.get(name, "none")}"')
+        text = _swap(text, "[buttons]", name, _quote(c.buttons.get(name, "none")))
+        text = _swap(text, "[hold]", name, _quote(c.hold.get(name, "none")))
     text = _swap(text, "[rumble]", "heavy", f"{c.rumble_heavy:g}")
     text = _swap(text, "[rumble]", "light", f"{c.rumble_light:g}")
     text = _swap(text, "[keyboard_mode]", "enabled", "true" if c.kbm else "false")
@@ -1020,17 +1035,41 @@ def render(c: Config) -> str:
     text = _swap(text, "[sniper]", "button", f'"{c.sniper_button}"')
     text = _swap(text, "[sniper]", "speed", f"{c.sniper_speed:g}")
     text = _swap(text, "[sniper]", "stick", f'"{c.sniper_stick}"')
-    text = _swap(text, "[gyro]", "mode", f'"{c.gyro_mode}"')
-    text = _swap(text, "[gyro]", "button", f'"{c.gyro_button}"')
-    text = _swap(text, "[gyro]", "speed", f"{c.gyro_speed:g}")
-    for key in ("invert_x", "invert_y"):
-        text = _swap(text, "[gyro]", key, "true" if getattr(c, "gyro_" + key) else "false")
-    extra = [f'{n} = "{t}"' for n, t in c.buttons.items() if n in STANDARD and t != n]
+    extra = [f'{n} = {_quote(t)}' for n, t in c.buttons.items() if n in STANDARD and t != n]
     marker = "\n# While the [shift] button is held"
     if extra:
         text = text.replace(marker, "".join("\n" + line for line in extra) + marker, 1)
-    text += "".join(f'{n} = "{t}"\n' for n, t in c.shift_buttons.items())
+    text += "".join(f'{n} = {_quote(t)}\n' for n, t in c.shift_buttons.items())
+    if c.double:
+        text += "\n[double]\n" + "".join(f"{n} = {_quote(t)}\n" for n, t in c.double.items())
+    if c.flick or c.turn_pixels != 2400:
+        text += f"\n[flick]\nenabled = {str(c.flick).lower()}\nturn_pixels = {c.turn_pixels}\n"
     return text
+
+
+def conflicts(c, reserved=()):
+    """Report competing uses of a physical input, not intentional tap/hold pairs."""
+    roles = {}
+    def add(key, job):
+        if key not in ("none", "auto", "always"):
+            roles.setdefault(key, []).append(job)
+    for key in reserved:
+        add(key, "overlay shortcut")
+    add(c.shift_button, "Shift")
+    add(c.sniper_button, "Sniper")
+    for key in sorted(set(c.buttons) | set(c.hold) | set(c.double)):
+        if c.buttons.get(key, "none") not in ("none", key) or key in c.hold or key in c.double:
+            add(key, "button mapping")
+    warnings = [(k, " / ".join(jobs)) for k, jobs in roles.items() if len(jobs) > 1]
+    for key in sorted(c.shift_buttons):
+        if key == c.shift_button or key in reserved:
+            warnings.append((key, "shifted action cannot be reached"))
+    for key in sorted(set(c.toggle) & set(c.turbo)):
+        warnings.append((key, "toggle and turbo both active"))
+    for target in sorted(_bindings(c)):
+        if target.startswith("macro:") and not c.macros.get(target[6:], "").strip():
+            warnings.append((target, "empty macro"))
+    return warnings
 
 
 def _comment_at(line: str) -> int:
@@ -1048,7 +1087,7 @@ def _comment_at(line: str) -> int:
 
 
 def _list(items: list) -> str:
-    return "[" + ", ".join(f'"{x}"' for x in items) + "]"
+    return "[" + ", ".join(_quote(x) for x in items) + "]"
 
 
 def _swap(text: str, section: str, key: str, value: str) -> str:

@@ -43,3 +43,19 @@ def test_restore_refuses_other_files_and_paths(tmp_path):
     folder.mkdir()
     assert backup.restore(sneaky, folder)[0] == 1
     assert not (tmp_path / ".bashrc").exists() and not (tmp_path / "x.toml").exists()
+
+
+def test_bluetooth_identity_stays_local(tmp_path):
+    import json
+    from buff import pins
+    path = tmp_path / "controllers.json"
+    path.write_text('{"powera_bluetooth":"local-only"}')  # (an older Buff's, for another make)
+    pins.pin("1b1c:3a08", "p1", path)
+    target = tmp_path / "settings.zip"
+    backup.save(target, tmp_path)
+    for file in (path, target):
+        assert file.stat().st_mode & 0o077 == 0
+    with zipfile.ZipFile(target) as z:
+        assert json.loads(z.read(path.name)) == {"pins": {"1b1c:3a08": "p1"}}
+    backup.restore(target, tmp_path)
+    assert json.loads(path.read_text())["powera_bluetooth"] == "local-only"

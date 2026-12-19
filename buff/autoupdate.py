@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -137,8 +138,19 @@ def switch_over(target: str) -> bool:
     # A restart, not a stop and start: systemd keeps the virtual pad open across it, so
     # even a game Buff can't tell is running (one without a profile, from Heroic or
     # Lutris, left idle for a cutscene) keeps its controller through the update.
-    subprocess.run(["systemctl", "--user", "restart", "buff.service"], capture_output=True,
-                   timeout=30)
+    try:
+        subprocess.run(["systemctl", "--user", "restart", "buff.service"],
+                       capture_output=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        notify(f"Buff {target} was installed but the driver restart failed: {e}")
+        return False
+    for _ in range(50):
+        if status.read().get("version") == target:
+            break
+        time.sleep(0.1)
+    else:
+        notify(f"Buff {target} was installed but the driver hasn't confirmed the update.")
+        return False
     subprocess.run(["pkill", "-f", "python.* -m buff.tray"], capture_output=True)
     tray = Path.home() / ".local" / "bin" / "buff-tray"
     if tray.exists():

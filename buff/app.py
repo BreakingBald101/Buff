@@ -125,14 +125,10 @@ class Window(QMainWindow):
     # -- device --------------------------------------------------------------
 
     def connect_device(self) -> None:
-        dev = device.find_gamepad() or other_gamepad()
+        dev = device.find_gamepad()
         if dev is None:
             return
         self.dev = dev
-        from buff import caps, view
-        family = caps.FAMILIES.get(dev.info.vendor, "other")
-        self.view.family = family if family in view.SHAPES else None  # its own outline
-        self.view.labels = view.FAMILY_GLYPHS.get(family, {})
         self.ranges = device.axis_ranges(dev)
         self.state = InputState(self.ranges)
         self.notifier = QSocketNotifier(dev.fd, QSocketNotifier.Type.Read, self)
@@ -329,10 +325,9 @@ class Window(QMainWindow):
         if not self.dev:
             self.say(f"Saved to {path}", T.good)
             return
-        from buff import generic, layout
+        from buff import layout
         ids = (self.dev.info.vendor, self.dev.info.product)
-        complete = (layout.from_map(data) is not None if ids[0] in device.VENDORS
-                    else generic.taught_ok(data))  # (another make is read by generic)
+        complete = layout.from_map(data) is not None
         if ids in device.MODELS and device.MODELS[ids].layout:
             self.say(f"Saved to {path}. Buff already knows this model, so this is a check: "
                      "nothing about the driver changes.", T.good)
@@ -341,8 +336,6 @@ class Window(QMainWindow):
                      "directions, both triggers and the main buttons). Run it again.", T.bad)
         else:
             mapping.save(data, layout.learned_path(*ids))
-            if ids[0] not in device.VENDORS:  # another make: taught means "use it"
-                generic.choose(*ids, True)
             self.say("Learned. Buff now drives this controller: it takes over within a "
                      "second once the driver runs again.", T.good)
 
@@ -494,18 +487,6 @@ class Window(QMainWindow):
             self.prompt.setText(step.prompt)
         if self.mode == "letgo" and not self.detail.text():
             self.say("Let go…", T.muted)
-
-
-def other_gamepad():
-    """A gamepad of another make (Xbox, PlayStation…), when no SCUF is on."""
-    import evdev
-    from buff import generic
-    for m in generic.find():
-        try:
-            return evdev.InputDevice(m.node)
-        except OSError:
-            continue
-    return None
 
 
 def main() -> int:

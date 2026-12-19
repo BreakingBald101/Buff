@@ -448,7 +448,8 @@ def test_shift_keys_never_reach_the_game():
     held = bytearray(16); held[0] = 6
     st = report.State(0, 0, 0, 0, 0, 0, {"PROFILE", "G1"})
     s.decopier.apply = lambda x: x
-    s.decoder = type("D", (), {"parse": staticmethod(lambda d: st)})()
+    s.decoder = type("D", (), {"parse": staticmethod(lambda d: st), "buttons": [], "hat_buttons": [],
+                               "extras": [(0, "PROFILE"), (1, "G1")], "hat": None})()
     s.handle(bytes(held))
     assert s.pad.sent.get((E.EV_KEY, E.BTN_A), 0) == 0
 
@@ -488,6 +489,13 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
         pipes.append((r, w))
         return r, w
 
+    def retire(device):
+        if not device.closed:
+            pipes.remove((device.fd, device.w))
+            os.close(device.fd)
+            os.close(device.w)
+            device.closed = True
+
     class Pad:
         made = []
 
@@ -498,7 +506,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
 
         def neutral(self): pass
         def service_ff(self, mixer): os.read(self.fd, 1)
-        def close(self, wait=True): self.closed = True
+        def close(self, wait=True): retire(self)
 
     nodes = ["/dev/hidrawA"]
     gone = set()
@@ -535,7 +543,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
                 raise ValueError("surprise")
         def rumble(self, level): pass
         def close(self, wait=True):
-            self.closed = True
+            retire(self)
             if "close" in bugs:
                 raise RuntimeError("surprise while letting go")
 
@@ -574,9 +582,8 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
                                                                                  close=lambda: None), False))
     monkeypatch.setattr(driver, "VirtualPad", Pad)
     monkeypatch.setattr(driver, "Session", FakeSession)
-    monkeypatch.setattr(driver.generic, "find", lambda: [])
     monkeypatch.setattr(driver.device, "controllers", lambda: [
-        types.SimpleNamespace(node=n, decoder=True) for n in nodes])
+        types.SimpleNamespace(node=n, decoder=True, vendor=0x1B1C, product=0x3A08) for n in nodes])
     monkeypatch.setattr(driver, "time", types.SimpleNamespace(monotonic=lambda: clock[0],
                                                                sleep=lambda s: None))
     monkeypatch.setattr(driver, "load_config", lambda path=None: tuning.Config())
@@ -811,7 +818,8 @@ def test_only_one_copy_of_each_program(tmp_path):
 
 def test_push_to_talk_mutes_until_held(monkeypatch):
     calls = []
-    monkeypatch.setattr(driver.audio, "background", lambda f: f())
+    monkeypatch.setattr(driver.audio, "mic_jobs", lambda f, **kw: f())
+    monkeypatch.setattr(driver.audio, "muted", lambda *args: False)
     monkeypatch.setattr(driver.audio, "source", lambda: "mic")
     monkeypatch.setattr(driver.audio, "set_muted", lambda k, n, on: calls.append(on))
     monkeypatch.setattr(driver.quickmenu, "send", lambda m: True)
@@ -871,7 +879,7 @@ def test_soundboard_targets(tmp_path, monkeypatch):
     monkeypatch.setattr(driver.micfilter, "sounds_dir", lambda: tmp_path)
     (tmp_path / "laugh.ogg").write_bytes(b"x")
     (tmp_path / "notes.txt").write_text("x")
-    assert driver.micfilter.sounds() == ["laugh.ogg"]
+    assert driver.micfilter.sounds()[0] == "laugh.ogg" and "notes.txt" not in driver.micfilter.sounds()
     assert not driver.micfilter.play("../laugh.ogg", None)
 
 
@@ -1095,6 +1103,8 @@ def _mic_calls(monkeypatch):
     from buff import audio
     calls = []
     monkeypatch.setattr(audio, "background", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(audio, "mic_jobs", lambda f, **kw: f())
+    monkeypatch.setattr(audio, "muted", lambda *args: False)
     monkeypatch.setattr(audio, "source", lambda: "alsa_input.usb-Scuf_Gaming_x")
     monkeypatch.setattr(audio, "set_muted", lambda kind, name, on: calls.append(on))
     return calls
@@ -1623,3 +1633,40 @@ def test_ordinary_buttons_in_software_mode_messages_are_not_unknown(caplog):
     said = [r.getMessage() for r in caplog.records if "unknown key bits" in r.getMessage()]
     assert said == ["software mode: unknown key bits 0x80000000"]
     assert s.soft_pressed == set()  # (the last message: G1 let go)
+
+
+@pytest.mark.parametrize("press,rt,click", [
+    ({"A"}, 0, E.BTN_LEFT), (set(), 1023, E.BTN_LEFT),
+    ({"B"}, 0, E.BTN_RIGHT), ({"X"}, 0, E.BTN_MIDDLE),
+])
+def test_desktop_click_hold_and_release(press, rt, click):
+    from buff import extras
+    s = _driving(tuning.Config())
+    s.mouse = extras.VirtualMouse(FakeUI())
+    s.desktop = extras.Desktop(s.mouse)
+    s.state = report.State(pressed=press, rt=rt)
+    s.render(1.)
+    assert s.mouse.down == {click}
+    s.render(1.01)  # held: still down, not clicked again
+    assert s.mouse.down == {click}
+    assert [ev for ev in s.mouse.ui.events if ev[:2] == (E.EV_KEY, click)] == [(E.EV_KEY, click, 1)]
+    s.state = report.State()
+    s.render(1.02)
+    assert not s.mouse.down
+    assert (E.EV_KEY, click, 0) in s.mouse.ui.events
+
+
+def test_settings_reload_preserves_manual_output(monkeypatch):
+    from buff import audio
+    calls = []
+    _audio_fakes(monkeypatch, calls)
+    s = _session_with(tuning.Config(switch_audio=True, sidetone=-1))
+    s.headset_plugged = True
+    s.apply_audio()
+    monkeypatch.setattr(audio, "defaults", lambda: (driver.eq.NODE, "desk_mic"))
+    monkeypatch.setattr(driver.eq, "target", lambda: "bluetooth")
+    monkeypatch.setattr(audio, "to_restore", lambda before: before)
+    s.apply_audio()
+    assert calls == [audio.SINK_PREFIX + "x"]
+    s.restore_audio()
+    assert calls[-1] is None

@@ -21,15 +21,15 @@ FEEL = ("deadzone", "outer", "curve", "anti", "x_speed", "y_speed",
         "shift_button", "shift_buttons", "sniper_button", "sniper_speed", "sniper_stick")
 
 STICKS = {
-    "default": {"same": True, "deadzone": 0.0, "outer": 1.0, "curve": 1.0, "x_speed": 1.0,
+    "default": {"deadzone": 0.0, "outer": 1.0, "curve": 1.0, "x_speed": 1.0,
                 "y_speed": 1.0, "anti": 0.0},
-    "precise": {"same": False, "deadzone": 0.05, "outer": 0.95, "curve": 1.6, "x_speed": 1.0,
+    "precise": {"deadzone": 0.05, "outer": 0.95, "curve": 1.6, "x_speed": 1.0,
                 "y_speed": 0.8, "anti": 0.1},
-    "fast": {"same": False, "deadzone": 0.05, "outer": 0.9, "curve": 0.8, "x_speed": 1.3,
+    "fast": {"deadzone": 0.05, "outer": 0.9, "curve": 0.8, "x_speed": 1.3,
              "y_speed": 1.0, "anti": 0.15},
-    "competitive": {"same": False, "deadzone": 0.03, "outer": 0.92, "curve": 1.0,
+    "competitive": {"deadzone": 0.03, "outer": 0.92, "curve": 1.0,
                     "x_speed": 1.0, "y_speed": 1.0, "anti": 0.2},
-    "worn": {"same": True, "deadzone": 0.12, "outer": 0.88, "curve": 1.0, "x_speed": 1.0,
+    "worn": {"deadzone": 0.12, "outer": 0.88, "curve": 1.0, "x_speed": 1.0,
              "y_speed": 1.0, "anti": 0.0},
 }
 
@@ -57,18 +57,13 @@ KBM_KEYS = {"A": "key:SPACE", "B": "key:LEFTCTRL", "X": "key:R", "Y": "key:Q", "
             "VIEW": "key:TAB", "DUP": "key:1", "DRIGHT": "key:2", "DDOWN": "key:3", "DLEFT": "key:4"}
 
 
-def sticks(c: tuning.Config, name: str) -> None:
-    """Both sticks the same, or (for aiming presets) the right stick only."""
-    p = STICKS[name]
-    c.right_same = p["same"]
-    keys = ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")
-    if p["same"]:
-        for k in keys:
-            setattr(c, k, p[k])
-            setattr(c, "r_" + k, p[k])
-    else:
-        for k in keys:
-            setattr(c, "r_" + k, p[k])
+def sticks(c: tuning.Config, name: str, *, right: bool = True) -> None:
+    """Apply a preset without changing the profile's link setting."""
+    for key, value in STICKS[name].items():
+        if c.right_same or not right:
+            setattr(c, key, value)
+        if c.right_same or right:
+            setattr(c, "r_" + key, value)
 
 
 def set_values(c: tuning.Config, values: dict) -> None:
@@ -119,6 +114,7 @@ def starter(current: tuning.Config, name: str) -> tuning.Config:
             setattr(c, f.name, copy.deepcopy(getattr(base, f.name)))
     if name == "shooter":
         set_values(c, TRIGGERS["hair"])
+        c.right_same = False
         sticks(c, "precise")
         paddles(c, "face")
     elif name == "racing":

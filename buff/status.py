@@ -169,10 +169,50 @@ def forget_last_seen(ids: str) -> None:
             pass
 
 
-def ask_desktop() -> None:
+def assignment_path(player):
+    return RUNTIME / f"buff-assign-{player}"
+
+
+def ask_assignment(controllers, source, target):
+    """Include both live bindings so a delayed request cannot swap a replacement pad."""
+    from buff import tuning
+    bindings = {c["player"]: c.get("binding") for c in controllers}
+    if not bindings.get(source) or source == target:
+        return False
+    try:
+        tuning.write_file(assignment_path(source), json.dumps(
+            [target, bindings[source], bindings.get(target)]))
+        return True
+    except OSError:
+        return False
+
+
+def take_assignment(source):
+    path = assignment_path(source)
+    pending = path.with_suffix(".pending")
+    try:
+        path.replace(pending)
+    except FileNotFoundError:
+        return None
+    try:
+        data = json.loads(pending.read_text())
+        if isinstance(data, list) and len(data) == 3 and type(data[0]) is int:
+            return data
+    except (OSError, ValueError):
+        pass
+    finally:
+        pending.unlink(missing_ok=True)
+    return None
+
+
+def desktop_request(player):
+    return DESKTOP_ASK_PATH.with_name(f"buff-desktop-ask-{player}")
+
+
+def ask_desktop(player=None) -> None:
     """Ask the driver to switch desktop mode on or off for player 1."""
     try:
-        DESKTOP_ASK_PATH.touch()
+        (desktop_request(player) if player else DESKTOP_ASK_PATH).touch()
     except OSError:
         pass
 
@@ -199,13 +239,13 @@ def read(path: Path = STATUS_PATH) -> dict:
 
 
 _NUM, _TEXT, _FLAG = (int, float), (str,), (bool,)
-_PLAYER = {"player": (int,), "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
+_PLAYER = {"instance": _TEXT, "binding": _TEXT, "player": (int,), "desktop": _FLAG, "name": _TEXT, "firmware": _TEXT, "ids": _TEXT, "layout": _TEXT,
            "connection": _TEXT, "battery": _NUM, "charging": (int,), "hours_left": _NUM,
            "power": (list,), "signal": (dict,), "dropouts": (int,), "sleep": _TEXT + _NUM, "can": (dict,)}
 _NOTE = {"connected": _FLAG, "connection": _TEXT, "battery": _NUM, "charging": (int,),
          "controllers": (list,), "unrecognised": (list,), "profile": _TEXT,
          "profile_name": _TEXT, "choice": _TEXT, "game": _TEXT + (int,), "version": _TEXT,
-         "playing": _FLAG, "desktop": _FLAG, "light": _TEXT, "power": (list,),
+         "ptt": _FLAG, "playing": _FLAG, "desktop": _FLAG, "light": _TEXT, "power": (list,),
          "hours_left": _NUM}
 _SIGNAL = {"bars": (int,), "words": _TEXT, "ms": _NUM, "missed": (int,), "of": (int,)}
 _STRANGER = {"name": _TEXT, "ids": _TEXT, "how": _TEXT, "reason": _TEXT}

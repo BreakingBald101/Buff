@@ -229,7 +229,7 @@ class MacroDialog(QDialog):
 
     def start_record(self) -> None:
         node = device.gamepad_hidraw()
-        if node is None:  # another make's pad, if one is on: the driver passes it on
+        if node is None:  # can't read it here: the driver passes its presses on
             here = any(isinstance(c, dict) and c.get("connection")
                        for c in status.read().get("controllers") or [])
             self.live = livefeed.Listener("macro", self.take, self)

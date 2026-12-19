@@ -21,13 +21,14 @@ def test_missing_headset_is_quiet(monkeypatch):
     assert audio.muted("source", None) is None
 
 
-def test_mic_can_be_boosted_but_headphones_stop_at_100(monkeypatch):
+def test_mic_and_playback_boost_limits(monkeypatch):
     sent = []
     monkeypatch.setattr(audio, "_run", lambda *a, **k: sent.append(a) or "")
     audio.set_volume("source", "mic", 250)
     audio.set_volume("source", "mic", 900)
     audio.set_volume("sink", "out", 150)
-    assert [a[-1] for a in sent] == ["250%", "300%", "100%"]
+    audio.set_volume("sink", "out", 200)
+    assert [a[-1] for a in sent] == ["250%", "300%", "150%", "150%"]
 
 
 def test_finds_only_buffs_own_loop():
@@ -93,6 +94,7 @@ def test_never_puts_the_controller_back_as_the_speakers(monkeypatch, tmp_path):
     audio.remember(("speakers", scuf_mic))
     assert audio.to_restore((scuf, scuf_mic)) == ("speakers", "desk_mic")
     sinks.remove("speakers")  # remembered speakers gone (unplugged): fall back
+    assert audio.to_restore(("speakers", "gone_mic")) == ("hdmi", "desk_mic")
     assert audio.to_restore((scuf, None))[0] == "hdmi"
 
     sinks.append("onboard")  # the sound system's history, when Buff remembers nothing
@@ -159,3 +161,104 @@ def test_plain_text_list_reads_like_json():
     assert items[0] == {"index": 7, "sink": 41,
                         "properties": {"media.name": "Playback", "node.name": "game"}}
     assert [i["index"] for i in items] == [7, 8, 9]
+
+
+def test_direct_monitor_ignores_filtered_mic(monkeypatch, tmp_path):
+    from buff import tuning
+    path = tmp_path / "monitor.toml"
+    tuning.save(tuning.Config(sidetone=45, sidetone_via="raw", voice="deep"), path)
+    cfg = tuning.load(path)
+    assert cfg.sidetone_via == "raw" and cfg.voice == "deep"
+    calls = []
+    monkeypatch.setattr(audio, "set_sidetone", lambda p: None)
+    monkeypatch.setattr(audio, "start_soft_sidetone", lambda p, mic: calls.append((p, mic)))
+    audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, "filtered")
+    audio.apply_sidetone(30, "buff", "filtered")
+    assert calls == [(45, None), (30, "filtered")]
+
+
+def test_deep_voice_preserves_speech_level(monkeypatch):
+    from buff import micfilter as m
+    monkeypatch.setattr(m.eq, "plugin", lambda name: name)
+    text = m.config("mic", False, "deep")
+    assert '"Pitch co-efficient" = 0.9' in text
+    assert 'output = "fx0:Output" input = "fx1:In"' in text
+    assert 'output = "fx1:Out" input = "fx2:Input"' in text
+    assert '"Makeup gain (dB)" = 9' in text
+    monkeypatch.setattr(m.eq, "plugin", lambda name: None if name == m.SPEECH_COMPRESSOR else name)
+    text = m.config("mic", False, "deep")
+    assert 'outputs = [ "fx1:Out" ]' in text and "sc4m" not in text
+
+
+def test_voice_monitor_uses_short_buffers(monkeypatch):
+    from buff import micfilter as m
+    monkeypatch.setattr(m.eq, "plugin", lambda name: name)
+    live = m.config("mic", True, "deep", monitor=True)
+    assert '"Retroactive VAD Grace (ms)" = 0' in live
+    assert 'label = pitchScale ' in live
+    normal = m.config("mic", True, "deep")
+    assert "Retroactive VAD" not in normal and "pitchScaleHQ" in normal
+    monkeypatch.setattr(m.eq, "plugin", lambda name: None if name == m.FAST_PITCH else name)
+    assert "pitchScaleHQ" in m.config("mic", True, "deep", monitor=True)
+
+
+def test_sensitivity_and_voice_graphs(monkeypatch, tmp_path):
+    from buff import micfilter as m, tuning
+    monkeypatch.setattr(m.eq, "plugin", lambda name: name)
+    path = tmp_path / "profile.toml"
+    tuning.save(tuning.Config(mic_sensitivity=0.75), path)
+    assert tuning.load(path).mic_sensitivity == 0.75
+    assert [m.threshold(v) for v in (0, .5, .75, 1)] == [99, 50, 25, 0]
+    for voice in tuning.VOICES:
+        for monitor in (True, False):
+            text = m.config("mic", True, voice, 1.23, monitor, .75)
+            assert '"VAD Threshold (%)" = 25' in text
+            if voice in ("high", "chipmunk", "custom"):
+                assert 'label = amPitchshift' in text and 'input = "fx1:In 1"' in text
+    monkeypatch.setattr(m.eq, "plugin", lambda name: None if name == m.AM_PITCH else name)
+    assert "pitchScaleHQ" in m.config("mic", False, "high", monitor=True)
+
+
+def test_voice_switch_preserves_virtual_mic(monkeypatch, tmp_path):
+    from buff import micfilter as m
+    calls = []
+    monkeypatch.setattr(m, "CONF", tmp_path / "filter.conf")
+    monkeypatch.setattr(m, "_modules", lambda: ["1", "2"])
+    monkeypatch.setattr(audio, "_names", lambda kind: [m.NODE, m.MIX])
+    monkeypatch.setattr(m.eq, "_run", lambda *args: calls.append(args) or "")
+    assert m.start("test", voice="high")
+    assert m.start("test", voice="chipmunk")
+    assert not any("pactl" in call for call in calls)
+
+
+def test_controller_boost_round_trip(monkeypatch, tmp_path):
+    from buff import tuning
+    levels = [100]
+    monkeypatch.setattr(audio, "output_in_use", lambda: "out")
+    monkeypatch.setattr(audio, "volume", lambda *_: levels[-1])
+    def mixer(*args):
+        if args[1] == "set-sink-volume":
+            levels.append(int(args[-1].rstrip("%")))
+    monkeypatch.setattr(audio, "_run", mixer)
+    assert audio.nudge_volume(5) == 105
+    assert audio.nudge_volume(50) == 150
+    assert audio.nudge_volume(-5) == 145
+    path = tmp_path / "boost.toml"
+    tuning.save(tuning.Config(volume=145), path)
+    assert tuning.load(path).volume == 145
+
+
+def test_changing_voice_keeps_headset_loop(monkeypatch):
+    props = {"media.name": audio.SOFT}
+    state = {"sinks": [{"index": 1, "name": "headset"}],
+             "sources": [{"index": 2, "name": "buff_mic"}],
+             "sink-inputs": [{"index": 7, "sink": 1, "properties": props}],
+             "source-outputs": [{"index": 8, "source": 2, "properties": props}]}
+    monkeypatch.setattr(audio, "_list", state.get)
+    monkeypatch.setattr(audio, "sink", lambda: "headset")
+    calls = []
+    monkeypatch.setattr(audio, "_run", lambda *args: calls.append(args) or "")
+    assert audio.start_soft_sidetone(65, "buff_mic")
+    assert calls == [("pactl", "set-sink-input-volume", "7", "65%")]
+    assert audio._monitor_stream("raw", "headset") is None
+    assert audio._monitor_stream("buff_mic", "other") is None

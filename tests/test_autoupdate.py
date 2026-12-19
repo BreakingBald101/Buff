@@ -121,7 +121,12 @@ def test_switching_over_keeps_the_virtual_pad(monkeypatch, tmp_path):
     monkeypatch.setattr(autoupdate, "notify", lambda text: None)
     monkeypatch.setattr(autoupdate.Path, "home", lambda: tmp_path)
     called = []
-    monkeypatch.setattr(autoupdate.subprocess, "run", lambda args, **k: called.append(args))
+    def restart(args, **kwargs):
+        called.append(args)
+        if args[0] == "systemctl":
+            assert kwargs["check"]
+        monkeypatch.setattr(autoupdate.status, "read", lambda: {"version": "1.1.0"})
+    monkeypatch.setattr(autoupdate.subprocess, "run", restart)
     assert autoupdate.switch_over("1.1.0") is True
     service = [a for a in called if a[0] == "systemctl"]
     assert service == [["systemctl", "--user", "restart", "buff.service"]]

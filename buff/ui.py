@@ -20,8 +20,8 @@ import time
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QPalette, QShortcut
+from PySide6.QtCore import QEvent, QObject, QProcess, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QFormLayout,
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpinBox,
     QStackedWidget,
     QTabWidget,
     QToolTip,
@@ -56,9 +58,8 @@ from PySide6.QtWidgets import (
 )
 
 from buff import app as calibrate
-from buff import __version__, caps, device, generic, profiles, status, tuning, updates
-from buff import control, livefeed, presets, report, rumble
-from buff import view as drawn  # (the controller pictures)
+from buff import __version__, caps, device, pins, profiles, status, tuning, updates
+from buff import control, livefeed, presets, rumble
 from buff.view import ControllerView
 from buff import theme
 from buff.theme import T
@@ -72,11 +73,9 @@ EXTRA_NAMES = {
     "PADDLE_R1": "Paddle P3 (back, right inner)", "PADDLE_R2": "Paddle P4 (back, right outer)",
     "SAX_L": "S1 (left side)", "SAX_R": "S2 (right side)",
     "G1": "G1", "G2": "G2", "G3": "G3", "G4": "G4", "G5": "G5",
-    "HOME_HOLD": "Hold the Guide / PS button",
+    tuning.AUTO_MENU: "Automatic (per controller)",
+
     "PROFILE": "Player button (below the SCUF button)",
-    "SHARE": "Share / Capture button",
-    "TOUCH_L": "Touchpad click, left", "TOUCH_C": "Touchpad click, middle",
-    "TOUCH_R": "Touchpad click, right",
 }
 MAIN_NAMES = {
     "A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "Left bumper", "RB": "Right bumper",
@@ -85,28 +84,31 @@ MAIN_NAMES = {
     "DLEFT": "D-pad left", "DRIGHT": "D-pad right",
 }
 ALL_NAMES = {**MAIN_NAMES, **EXTRA_NAMES}
-# The same buttons as other makes print them (Buff's names are where they sit, Xbox-style).
-FAMILY_NAMES = {
-    "playstation": {"A": "Cross (✕)", "B": "Circle (○)", "X": "Square (□)", "Y": "Triangle (△)",
-                    "LB": "L1", "RB": "R1", "VIEW": "Share / Create", "MENU": "Options",
-                    "HOME": "PS button", "LS": "L3 (left stick click)", "RS": "R3 (right stick click)"},
-    "xbox": {"HOME": "Xbox button"},
-    "nintendo": {"A": "B (bottom)", "B": "A (right)", "X": "Y (left)", "Y": "X (top)",
-                 "LB": "L", "RB": "R", "VIEW": "Minus (−)", "MENU": "Plus (+)", "HOME": "Home"},
-    "other": {"HOME": "Guide / home"},
-}
-# ...and on the picture
-FAMILY_GLYPHS = drawn.FAMILY_GLYPHS  # what each make prints on its buttons
 
 
-def is_scuf_entry(c: dict) -> bool:
-    """A status note's controller is a SCUF (or from a driver too old to say)."""
-    can = c.get("can") if isinstance(c, dict) else None
-    return not isinstance(can, dict) or can.get("family") in (None, "scuf")
+def main_name(name: str) -> str:
+    return MAIN_NAMES.get(name, name)
 
 
-def main_name(name: str, family: str | None) -> str:
-    return FAMILY_NAMES.get(family or "", {}).get(name, MAIN_NAMES.get(name, name))
+def model_name(ids: str) -> str:
+    """A SCUF model's name from its "vendor:product"."""
+    try:
+        vendor, product = (int(part, 16) for part in ids.split(":"))
+    except (ValueError, AttributeError):
+        return ids
+    model = device.MODELS.get((vendor, product))
+    return model.name if model else "SCUF controller"
+
+
+def is_scuf_ids(ids: str) -> bool:
+    """A "vendor:product" Buff drives (an older Buff also remembered other makes)."""
+    try:
+        vendor, product = (int(part, 16) for part in ids.split(":"))
+    except (ValueError, AttributeError):
+        return False
+    return vendor in device.VENDORS
+
+
 SAME = "__same__"
 TARGET_NAMES = tuning.TARGET_NAMES
 
@@ -164,6 +166,8 @@ def players_text(note: dict, connection: bool = True) -> str:
         bit = f"P{c['player']}" + (f" {connection_word(c).lower()}" if connection else "")
         if battery_text(c):
             bit += f" {battery_text(c)}"
+        if c.get("signal"):
+            bit += f" {c['signal']['words']} signal"
         bits.append(bit)
     return " · ".join(bits)
 
@@ -211,38 +215,77 @@ class TestPage(QWidget):
         self.view.back_row = True
         self.note = QLabel()
         self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview = QCheckBox("Show what the game gets (with your settings)")
-        self.preview.setToolTip(
-            "The small blue ring on each stick and the line across each trigger show what "
-            "the game receives after your dead zones, curves, trigger points and sniper "
-            "mode, using the settings in use right now.")
+        self.note.setWordWrap(True)
+        self.note.setProperty("role", "muted")
+        self.preview = QCheckBox("Compare tuned output")
+        self.preview.setToolTip("Preview the active profile’s stick and trigger tuning. "
+                                "Rings and lines show the adjusted positions before macros.")
         self.preview.setChecked(True)
-        self.preview.toggled.connect(lambda _on: self.legend.setVisible(_on))
-        self.legend = theme.muted(QLabel(
-            "The stick top and the filled trigger are what you do; the blue ring and the "
-            "line are what the game gets."))
-        self.legend.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.note, 1)
-        bottom.addWidget(self.preview)
+        self.last_state = None
+        self.preview.toggled.connect(self.refresh_preview)
         # With two or more controllers on: which one the picture shows
         self.pick = QComboBox()
         self.pick.currentIndexChanged.connect(lambda _i: self.picked_other())
         self.pick_row = QWidget()
         top = QHBoxLayout(self.pick_row)
         top.setContentsMargins(0, 0, 0, 0)
-        top.addWidget(QLabel("Showing:"))
         top.addWidget(self.pick)
+        self.assign = QPushButton("Assign player")
+        self.assign_menu = QMenu(self.assign)
+        self.assign.setMenu(self.assign_menu)
+        self.assign_menu.aboutToShow.connect(self.assignment_choices)
+        top.addWidget(self.assign)
         top.addStretch(1)
+        top.addWidget(self.preview)
+        self.check_sticks = QPushButton("Check drift")
+        self.check_sticks.setToolTip("Measure stick drift and travel in 15 seconds. Nothing is saved automatically.")
+        top.addSpacing(10)
+        top.addWidget(self.check_sticks)
         self.pick_row.hide()
         self.pick_items: list = []
         self.fallback: dict | None = None  # with none on: the controller seen last
         self.mirrors: list[ControllerView] = []  # other pictures of it (the Appearance tab's)
         col = QVBoxLayout(self)
         col.addWidget(self.pick_row)
+        self.summary = QLabel()
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setWordWrap(True)
+        col.addWidget(self.summary)
         col.addWidget(self.view, 1)
-        col.addWidget(self.legend)
-        col.addLayout(bottom)
+        self.meters = QFrame()
+        self.meters.setObjectName("meters")
+        grid = QGridLayout(self.meters)
+        grid.setContentsMargins(16, 10, 16, 10)
+        grid.setVerticalSpacing(5)
+        self.values = {}
+        self.tuned = []
+        for i, title in enumerate(("Left stick", "Right stick", "Left trigger", "Right trigger"), 1):
+            heading = QLabel(title)
+            heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            heading.setToolTip("Distance from center. Leave the stick untouched to check drift."
+                               if i < 3 else "Percentage of the full trigger pull.")
+            grid.addWidget(heading, 0, i)
+            grid.setColumnStretch(i, 1)
+        for row, name in enumerate(("Raw", "Tuned"), 1):
+            label = QLabel(name)
+            label.setProperty("role", "accent" if row == 2 else "muted")
+            grid.addWidget(label, row, 0)
+            if row == 2:
+                self.tuned.append(label)
+            for i, key in enumerate(("LS", "RS", "LT", "RT"), 1):
+                value = QLabel("—")
+                value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                value.setObjectName("meterValue")
+                if row == 2:
+                    value.setProperty("role", "accent")
+                    self.tuned.append(value)
+                grid.addWidget(value, row, i)
+                self.values[row, key] = value
+        col.addWidget(self.meters)
+        col.addWidget(self.note)
+        readings = QTimer(self)
+        readings.timeout.connect(self.update_readings)
+        readings.start(80)
         self.cfg_cache: tuple[float, object, tuning.Config] | None = None
         self.fd: int | None = None
         self.notifier: QSocketNotifier | None = None
@@ -259,7 +302,11 @@ class TestPage(QWidget):
         now = time.monotonic()
         if self.cfg_cache and now - self.cfg_cache[0] < 2:
             return self.cfg_cache[2]
-        profile = status.read().get("profile")
+        note = status.read()
+        c = self.chosen(self.controllers(note))
+        pinned = pins.controller_pin(c.get("ids", ""), c.get("instance")) if c else None
+        profile = (pinned if pinned and profiles.is_id(pinned) and profiles.path_for(pinned).exists()
+                   else note.get("profile"))
         path = profiles.path_for(profile) if profile else tuning.CONFIG_PATH
         try:
             cfg = tuning.load(path) if path.exists() else tuning.Config()
@@ -280,15 +327,15 @@ class TestPage(QWidget):
 
     def refresh_pick(self, cs: list[dict]) -> None:
         """The controllers on now to choose from, then the ones seen before that are off,
-        greyed (SCUFs, and other makes Buff was told to use; Tools → Forget takes one off)."""
+        greyed."""
+        self.connected_players = cs
+        self.assign.setEnabled(any(c.get("binding") for c in cs))
         caps.note_seen(cs)
         items = [(c["player"], f"Player {c['player']}: {c.get('name') or 'Controller'}")
                  for c in cs]
         here = {c.get("ids") for c in cs}
-        chosen = {i for i, use in generic.choices().items() if use}
         for ids, known in sorted(caps.seen().items(), key=lambda kv: kv[1]["name"]):
-            family = (known.get("can") or {}).get("family") if isinstance(known.get("can"), dict) else None
-            if ids not in here and (family in (None, "scuf") or ids in chosen):
+            if ids not in here and is_scuf_ids(ids):
                 items.append((None, f"{known['name']}: off"))
         if items != self.pick_items:
             self.pick_items = items
@@ -303,26 +350,29 @@ class TestPage(QWidget):
             self.pick.setCurrentIndex(at if at >= 0 else (0 if cs else -1))
             self.pick.blockSignals(False)
         self.pick_row.setVisible(bool(items))
+        self.check_sticks.setEnabled(bool(cs))
 
     def dress(self, c: dict | None = None) -> None:
-        """Draw the chosen controller as itself: its outline, names and buttons."""
-        can = c.get("can") if c and isinstance(c.get("can"), dict) else self.fallback
-        family = (can or {}).get("family")
+        """Redraw the picture (and its copies on other tabs)."""
         for v in (self.view, *self.mirrors):
-            v.labels = FAMILY_GLYPHS.get(family or "", {})
-            v.only = ({b for b in can.get("buttons") or [] if isinstance(b, str)}
-                      if can and family not in (None, "scuf") else None)
-            v.family = family if family in drawn.SHAPES else None
-            v.locked = {"SHARE"} if "share_locked" in ((can or {}).get("features") or []) else set()
             v.update()
 
-    def picked_other(self) -> None:
-        self.show_state(report.State())  # nothing held over from the one shown before
-        self.connect()
+    def assignment_choices(self):
+        menu = self.assign_menu
+        menu.clear()
+        cs = self.connected_players
+        source = self.pick.currentData()
+        for n in range(1, 5):
+            pad = next((c for c in cs if c["player"] == n), None)
+            label = f"Swap with Player {n} ({pad.get('name') or 'Controller'})" if pad else f"Move to Player {n}"
+            action = menu.addAction(f"Player {n} (current)" if n == source else label)
+            action.setEnabled(n != source)
+            action.triggered.connect(lambda _, target=n: status.ask_assignment(cs, source, target))
 
-    @staticmethod
-    def is_scuf(c: dict | None) -> bool:
-        return c is None or (c.get("can") or {}).get("family") in (None, "scuf")
+    def picked_other(self) -> None:
+        self.cfg_cache = None
+        self.clear_readings()
+        self.connect()
 
     def connect(self) -> None:
         note = status.read()
@@ -331,18 +381,21 @@ class TestPage(QWidget):
         cs = self.controllers(note)
         self.refresh_pick(cs)
         c = self.chosen(cs)
+        key = (c.get("ids"), c.get("player"), c.get("binding")) if c else None
+        if key != getattr(self, "_source", None):
+            self._source = key
+            self.clear_readings()
+            self.cfg_cache = None
         self.dress(c)
-        if not self.is_scuf(c):  # another make's pad: the driver passes its presses on
-            self.drop()
-            if not self.live_listen(c["player"]):
-                self.note.setText("Can't hear the driver: is it running?")
-            elif "SHARE" in self.view.locked:
-                self.note.setText("Press anything: it lights up. The dashed Share button needs "
-                                  "Buff's permission first: Tools → Other controllers.")
-            else:
-                self.note.setText("Press anything: it lights up. This shows what the controller "
-                                  "sends, before your settings.")
-            return
+        summary = ["Click a button to edit the selected Settings profile."]
+        if c:
+            cfg = self.settings_in_use()
+            path = self.cfg_cache[1]
+            profile = "All games" if path == tuning.CONFIG_PATH else profiles.profiles().get(path.stem, path.stem)
+            summary[:0] = [f"Player {c['player']}", profile, f"Voice {cfg.voice}"]
+        self.summary.setText("   ·   ".join(summary))
+        if self.last_state is not None and self.preview.isChecked():
+            self.show_state(self.last_state)
         if self.fd is not None:
             return
         node = device.gamepad_hidraw()
@@ -361,8 +414,7 @@ class TestPage(QWidget):
             return
         self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Type.Read, self)
         self.notifier.activated.connect(lambda *_: self.read())
-        self.note.setText("Press anything: it lights up. This shows what the controller sends, "
-                          "before your settings.")
+        self.note.setText("Press a button to see it light up. Rest the sticks to check for drift.")
 
     def read(self) -> None:
         data = None
@@ -385,10 +437,10 @@ class TestPage(QWidget):
             return
         self.show_state(st)
 
-    # -- another make's pad: the driver holds it, so it passes the presses on -----------------
+    # -- when the driver holds the controller, it passes the presses on ----------------------
     def live_listen(self, player: int | None = None) -> bool:
-        """Show what the driver says another make's pad sends (that player's only, if
-        given). True while a driven controller is there to show."""
+        """Show the presses the driver passes on (that player's only, if given). True while
+        a driven controller is there to show."""
         note = status.read()
         if not any(isinstance(c, dict) and c.get("connection") for c in note.get("controllers") or []):
             self.live_stop()
@@ -399,8 +451,7 @@ class TestPage(QWidget):
         if not self.live.on:
             if not self.live.start():
                 return False
-            self.note.setText("Press anything: it lights up. This shows what the controller "
-                              "sends, before your settings.")
+            self.note.setText("Press a button to see it light up. Rest the sticks to check for drift.")
         if self.isVisible():
             self.live.poke()
         return True
@@ -409,7 +460,36 @@ class TestPage(QWidget):
         if self.live is not None:
             self.live.stop()
 
+    def clear_readings(self):
+        self.last_state = None
+        self.view.pressed = set()
+        self.view.triggers = {}
+        self.view.sticks = {}
+        self.view.out_sticks = self.view.out_triggers = None
+        self.update_readings()
+
+    def refresh_preview(self, enabled):
+        for widget in self.tuned:
+            widget.setVisible(enabled)
+        if self.last_state is not None:
+            self.show_state(self.last_state)
+        self.update_readings()
+
+    def update_readings(self):
+        v = self.view
+        for (row, key), label in self.values.items():
+            axes = v.sticks if row == 1 else v.out_sticks
+            pulls = v.triggers if row == 1 else v.out_triggers
+            if axes and key in axes:
+                amount = min(1.0, math.hypot(*axes[key]))
+            else:
+                amount = (pulls or {}).get(key)
+            text = "—" if amount is None or self.last_state is None else f"{amount:.1%}"
+            if text != label.text():
+                label.setText(text)
+
     def show_state(self, st) -> None:
+        self.last_state = st
         v = self.view
         v.pressed = set(st.pressed)
         v.triggers = {"LT": st.lt / 1023, "RT": st.rt / 1023}
@@ -432,7 +512,7 @@ class TestPage(QWidget):
             except OSError:
                 pass
         self.fd = self.notifier = None
-        self.view.pressed = set()
+        self.clear_readings()
 
 
 class GameDialog(QDialog):
@@ -544,35 +624,63 @@ class KeyDialog(QDialog):
             self.accept()
 
 
-class Slider(QWidget):
-    """A slider over a real-valued range, with its value shown."""
+def number_field(slider: QSlider, *, offset=0, decimals=0, suffix="") -> QDoubleSpinBox:
+    """Bind an editor in displayed units, committing typed changes only on Enter or blur."""
+    edit = QDoubleSpinBox()
+    edit.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+    edit.setKeyboardTracking(False)
+    edit.setDecimals(decimals)
+    scale = 10 ** decimals
+    edit.setRange(offset + slider.minimum() / scale, offset + slider.maximum() / scale)
+    edit.setSingleStep(1 / scale)
+    edit.setSuffix(suffix)
+    edit.setAlignment(Qt.AlignmentFlag.AlignRight)
+    edit.setToolTip(f"Type a value from {edit.minimum():g} to {edit.maximum():g} or use the arrow keys.")
 
-    def __init__(self, lo: float, hi: float, fmt) -> None:
+    def sync(pos):
+        blocked = edit.blockSignals(True)
+        edit.setValue(offset + pos / scale)
+        edit.blockSignals(blocked)
+
+    sync(slider.value())
+    slider.valueChanged.connect(sync)
+    edit.valueChanged.connect(lambda value: slider.setValue(round((value - offset) * scale)))
+    return edit
+
+
+class Slider(QWidget):
+    """Slider and numeric entry, with one tick per displayed unit."""
+
+    def __init__(self, lo: float, hi: float, fmt, *, suffix="%", decimals=0) -> None:
         super().__init__()
         self.lo, self.hi, self.fmt = lo, hi, fmt
         self.s = QSlider(Qt.Orientation.Horizontal)
-        self.s.setRange(0, 100)
-        self.label = QLabel()
+        units = 100 if suffix == "%" else 1
+        self.ticks = units * 10 ** decimals
+        self.s.setRange(0, round((hi - lo) * self.ticks))
+        self.label = number_field(self.s, offset=lo * units, decimals=decimals, suffix=suffix)
         self.label.setMinimumWidth(70)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.s, 1)
         row.addWidget(self.label)
-        self.s.valueChanged.connect(lambda _v: self.label.setText(self.fmt(self.value())))
+        self.s.valueChanged.connect(self.describe)
+
+    def describe(self):
+        self.s.setToolTip(self.fmt(self.value()))
 
     def value(self) -> float:
-        # A value set exactly (from the settings file or a preset) stays exact until the
-        # slider is moved; the 100 slider steps would otherwise round 1.0 to 1.002.
         exact = getattr(self, "exact", None)
         if exact is not None and exact[0] == self.s.value():
             return exact[1]
-        return round(self.lo + (self.hi - self.lo) * self.s.value() / 100, 3)
+        return round(self.lo + self.s.value() / self.ticks, 4)
 
     def set(self, v: float) -> None:
-        pos = round((v - self.lo) / (self.hi - self.lo) * 100)
-        self.exact = (max(0, min(100, pos)), min(self.hi, max(self.lo, v)))
+        v = min(self.hi, max(self.lo, v))
+        pos = round((v - self.lo) * self.ticks)
+        self.exact = (pos, v)
         self.s.setValue(pos)
-        self.label.setText(self.fmt(self.value()))
+        self.describe()
 
 
 def pct(v: float) -> str:
@@ -580,9 +688,9 @@ def pct(v: float) -> str:
 
 
 def feel(v: float) -> str:
-    if abs(v - 1) < 0.02:
+    if v == 1:
         return "normal"
-    return f"finer ({v:.1f})" if v > 1 else f"quicker ({v:.1f})"
+    return f"finer ({v:.2f})" if v > 1 else f"quicker ({v:.2f})"
 
 
 def tip_text(text: str) -> str:
@@ -653,25 +761,11 @@ HINTS = {
 }
 
 AIM_PRESETS = [
-    ("Default", {"same": True, "tip": "Everything back to how the controller is.",
-                 "done": "Both sticks are back to default. Press Save to keep it.",
-                 "values": {"deadzone": 0.0, "outer": 1.0, "curve": 1.0, "x_speed": 1.0,
-                            "y_speed": 1.0, "anti": 0.0}}),
-    ("Precise aiming", {"tip": "Right stick: finer small movements, a little slower up and down.",
-                        "done": "Right stick set for precise aiming. Press Save to keep it.",
-                        "values": {"deadzone": 0.05, "outer": 0.95, "curve": 1.6, "x_speed": 1.0,
-                                   "y_speed": 0.8, "anti": 0.1}}),
-    ("Fast turning", {"tip": "Right stick: quick response and faster turning left and right.",
-                      "done": "Right stick set for fast turning. Press Save to keep it.",
-                      "values": {"deadzone": 0.05, "outer": 0.9, "curve": 0.8, "x_speed": 1.3,
-                                 "y_speed": 1.0, "anti": 0.15}}),
-    ("Competitive", {"tip": "Right stick: tiny dead zone, strong anti-dead zone, quick response.",
-                     "done": "Right stick set for competitive play. Press Save to keep it.",
-                     "values": {k: v for k, v in presets.STICKS["competitive"].items() if k != "same"}}),
-    ("Worn stick", {"same": True, "tip": "Both sticks: a bigger dead zone and a lower full-push "
-                                         "point, for older or drifting sticks.",
-                    "done": "Both sticks set for worn sticks. Press Save to keep it.",
-                    "values": {k: v for k, v in presets.STICKS["worn"].items() if k != "same"}}),
+    ("Default", {"key": "default", "tip": "Restore the original response."}),
+    ("Precise aiming", {"key": "precise", "tip": "Finer small movements, slower up and down."}),
+    ("Fast turning", {"key": "fast", "tip": "Quick response and faster turns."}),
+    ("Competitive", {"key": "competitive", "tip": "Tiny dead zone and strong anti-dead zone."}),
+    ("Worn stick", {"key": "worn", "tip": "Larger dead zone and a lower full-push point."}),
 ]
 
 KBM_KEYS = presets.KBM_KEYS
@@ -684,7 +778,7 @@ SLEEP_CHOICES = [("As the controller has it", -1), ("1 minute", 1), ("5 minutes"
 def backup_box() -> QGroupBox:
     box = QGroupBox("Back up and restore")
     col = QVBoxLayout(box)
-    text = QLabel("Saves all your settings, game profiles, macros and learned layouts in one "
+    text = QLabel("Saves all your settings, game profiles, macros, controller choices, sounds and learned layouts in one "
                   "file, to keep safe or move to another computer. Restoring keeps a copy of "
                   "the settings it replaces, next to them, in case you change your mind.")
     text.setWordWrap(True)
@@ -725,13 +819,24 @@ def backup_box() -> QGroupBox:
         except (ValueError, OSError) as e:
             note.setText(f"Couldn't use it: {e}")
             return
-        if QMessageBox.question(box, "Restore settings",
-                                f"Replace your settings with the {len(names)} files in this "
-                                "backup? A copy of your current settings is kept first.") \
-                != QMessageBox.StandardButton.Yes:
+        if not names:
+            note.setText("This backup has no settings to restore.")
+            return
+        extra = tuple(sorted(set(backup.files()) - set(names)))
+        confirm = QMessageBox(box)
+        confirm.setWindowTitle("Restore settings")
+        confirm.setText(f"Restore {len(names)} files? Matching files will be replaced. "
+                        "Buff keeps a copy of the current settings first.")
+        confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        confirm.setDefaultButton(QMessageBox.StandardButton.No)
+        exact = QCheckBox(f"Also remove {len(extra)} local files absent from the backup")
+        if extra:
+            confirm.setCheckBox(exact)
+            confirm.setDetailedText("Only on this computer:\n" + "\n".join(extra))
+        if confirm.exec() != QMessageBox.StandardButton.Yes:
             return
         try:
-            n, before = backup.restore(Path(path))
+            n, before = backup.restore(Path(path), remove=extra if exact.isChecked() else ())
         except (ValueError, OSError) as e:
             note.setText(f"Couldn't restore it: {e}")
             return
@@ -883,6 +988,14 @@ class FindBox(QGroupBox):
             self.wait_button.setText("Buzz it when it's switched on")
 
 
+def overlay_choice(choice: str) -> str:
+    if choice in ("none", tuning.AUTO_MENU):
+        return "No button" if choice == "none" else EXTRA_NAMES[choice]
+    key = tuning.overlay_key(choice)
+    label = {"HOME": "SCUF button", "VIEW": "View", "MENU": "Menu"}.get(key, EXTRA_NAMES.get(key, key))
+    return ("Tap " if key == choice else "Hold ") + label
+
+
 def quick_menu_box() -> QGroupBox:
     """The Quick Menu Overlay's button: one choice for every game, saved straight away."""
     box = QGroupBox("Quick Menu Overlay")
@@ -890,13 +1003,20 @@ def quick_menu_box() -> QGroupBox:
     combo = QComboBox()
     combo.setObjectName("button_pick")
     for b in tuning.MENU_BUTTONS:
-        combo.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+        combo.addItem(overlay_choice(b), b)
+    combo.setProperty("overlayChoice", "menu")
     current = tuning.load(tuning.CONFIG_PATH).menu_button
     combo.setCurrentIndex(max(0, combo.findData(current)))
     note = QLabel()
 
     def picked(_i: int) -> None:
         c = tuning.load(tuning.CONFIG_PATH)
+        if tuning.same_shortcut(combo.currentData(), c.history_button):
+            note.setText("That button already controls Button History.")
+            combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(c.menu_button))
+            combo.blockSignals(False)
+            return
         c.menu_button = combo.currentData()
         try:
             tuning.save(c, tuning.CONFIG_PATH)
@@ -904,16 +1024,10 @@ def quick_menu_box() -> QGroupBox:
         except OSError as e:
             note.setText(f"Couldn't save it: {e}")
     combo.currentIndexChanged.connect(picked)
-    text = QLabel("Changes here save straight away and apply to every game. Press the "
-                  "button below in a game to open a menu over it. It has nearly "
-                  "everything: settings in use, starter setups, volume and mic, sound, stick "
-                  "and trigger presets and sliders with sniper speed, what each extra button "
-                  "does with rumble and light, and making a profile for the game you're in. While "
-                  "it's open the game doesn't see the controller; the d-pad chooses and "
-                  "changes, A opens or uses, B goes back and closes. The button does only this, "
-                  "in every game. (G5 also switches the controller's eco mode.) On a "
-                  "controller that hasn't got this button, such as an Xbox or PlayStation pad, "
-                  "hold its Guide / PS button for half a second instead.")
+    text = QLabel("Automatic opens the menu with one tap of G1. If a chosen button is "
+                  "missing, Buff uses G1. Tap again to close. Use the d-pad to move, A to select "
+                  "and B to go back. Choose Hold to keep short taps for the game. "
+                  "Changes save immediately for every game.")
     text.setWordWrap(True)
     f.addRow(text)
     f.addRow(explain("Button", "Applies to all games, whatever profile is in use."), combo)
@@ -1016,6 +1130,7 @@ def quick_menu_box() -> QGroupBox:
     solid.setRange(50, 100)
     solid.setValue(round(look.menu_opacity * 100))
     solid.sliderReleased.connect(lambda: setting("menu_opacity", solid.value() / 100))
+    solid.valueChanged.connect(lambda v: solid.isSliderDown() or setting("menu_opacity", v / 100))
     live = QTimer(solid)  # a preview while dragging, a few times a second
     live.setSingleShot(True)
     live.setInterval(120)
@@ -1024,6 +1139,7 @@ def quick_menu_box() -> QGroupBox:
     ends = QHBoxLayout()
     ends.addWidget(theme.muted(QLabel("See-through")))
     ends.addWidget(solid, 1)
+    ends.addWidget(number_field(solid, suffix="%"))
     ends.addWidget(theme.muted(QLabel("Solid")))
     f.addRow(explain("Background", "How much of the game shows through the menu."), ends)
 
@@ -1067,7 +1183,11 @@ def quick_menu_box() -> QGroupBox:
     arrange = QPushButton("Arrange the menu…")
     arrange.setToolTip("Put the rows of each page in your own order, and hide the ones you "
                        "don't use.")
-    arrange.clicked.connect(lambda: MenuLayoutDialog(box).exec() and preview())
+    def edit_layout() -> None:
+        if MenuLayoutDialog(box).exec():
+            preview()
+
+    arrange.clicked.connect(edit_layout)
     f.addRow(arrange)
     f.addRow(note)
     return box
@@ -1206,24 +1326,27 @@ def history_box() -> QGroupBox:
     note = QLabel()
     text = QLabel("Changes here save straight away and apply to every game. It shows the "
                   "buttons you press over the game, newest at the bottom, with the time "
-                  "between presses: for practising combos.")
+                  "between presses. Automatic leaves it without a button: pick one (a paddle or "
+                  "a G key works well). Tap again to hide. "
+                  "Choose Hold to keep short taps for the game.")
     text.setWordWrap(True)
     f.addRow(text)
     history = QComboBox()
     history.setObjectName("button_pick")
+    history.setProperty("overlayChoice", "history")
     for b in tuning.MENU_BUTTONS:
-        if b == tuning.HOME_HOLD:
-            continue  # (only the Quick Menu opens on the Guide hold)
-        history.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
+        history.addItem(overlay_choice(b), b)
     history.setCurrentIndex(max(0, history.findData(tuning.load(tuning.CONFIG_PATH).history_button)))
 
     def history_picked(_i: int) -> None:
         c = tuning.load(tuning.CONFIG_PATH)
-        c.history_button = history.currentData()
-        if c.history_button == c.menu_button and c.history_button != "none":
+        if tuning.same_shortcut(c.menu_button, history.currentData()):
             note.setText("That button already opens the Quick Menu Overlay.")
-            history.setCurrentIndex(max(0, history.findData("none")))
+            history.blockSignals(True)
+            history.setCurrentIndex(history.findData(c.history_button))
+            history.blockSignals(False)
             return
+        c.history_button = history.currentData()
         try:
             tuning.save(c, tuning.CONFIG_PATH)
             note.setText("Saved.")
@@ -1313,6 +1436,7 @@ def history_box() -> QGroupBox:
     solid.setRange(30, 100)
     solid.setValue(round(look.history_opacity * 100))
     solid.sliderReleased.connect(lambda: setting("history_opacity", solid.value() / 100))
+    solid.valueChanged.connect(lambda v: solid.isSliderDown() or setting("history_opacity", v / 100))
     live = QTimer(solid)
     live.setSingleShot(True)
     live.setInterval(120)
@@ -1321,6 +1445,7 @@ def history_box() -> QGroupBox:
     ends = QHBoxLayout()
     ends.addWidget(theme.muted(QLabel("See-through")))
     ends.addWidget(solid, 1)
+    ends.addWidget(number_field(solid, suffix="%"))
     ends.addWidget(theme.muted(QLabel("Solid")))
     f.addRow(explain("Background", "How much of the game shows through it."), ends)
     for attr, label, hint in (
@@ -1365,8 +1490,7 @@ class MenuLayoutDialog(QDialog):
         self.hidden = set(c.menu_hidden)
         lay = QVBoxLayout(self)
         self.page = QComboBox()
-        titles = {"main": "First page", "sound": "Sound",
-                  "sticks": "Sticks and triggers", "controller": "Buttons, rumble and light"}
+        titles = quickmenu.PAGE_TITLES | {"main": "First page"}
         for page in tuning.MENU_PAGES:
             self.page.addItem(titles[page], page)
         lay.addWidget(self.page)
@@ -1487,6 +1611,206 @@ def headset_volume_box() -> QGroupBox:
     return box
 
 
+class AudioCheck(QGroupBox):
+    checked = Signal(object)
+    applied = Signal(bool)
+
+    def __init__(self):
+        super().__init__("Audio check and balance")
+        col = QVBoxLayout(self)
+        self.note = QLabel("Start your game and call, then check audio.")
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setWordWrap(True)
+        col.addWidget(self.note)
+        self.refresh = QPushButton("Check audio / refresh streams")
+        self.refresh.clicked.connect(self.check)
+        col.addWidget(self.refresh)
+        self.inputs = QComboBox()
+        self.inputs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        col.addWidget(QLabel("Active mic streams · open a voice test in Steam or Discord, then refresh"))
+        col.addWidget(self.inputs)
+        self.route = QPushButton("Use Buff clean mic for this stream")
+        self.route.setEnabled(False)
+        self.route.clicked.connect(self.route_input)
+        col.addWidget(self.route)
+        self.game, self.chat = QComboBox(), QComboBox()
+        for title, combo in (("Game", self.game), ("Chat", self.chat)):
+            col.addWidget(QLabel(title))
+            col.addWidget(combo)
+        col.addWidget(QLabel("More game ←     0 restores levels from the last check     → More chat"))
+        self.mix = Slider(-1, 1, pct)
+        self.mix.set(0)
+        col.addWidget(self.mix)
+        self.apply = QPushButton("Apply balance")
+        self.apply.clicked.connect(self.change)
+        self.apply.setEnabled(False)
+        col.addWidget(self.apply)
+        self.result = QLabel()
+        col.addWidget(self.result)
+        self.checked.connect(self.populate)
+        self.applied.connect(self.done)
+        self.routed.connect(self.route_done)
+
+    def check(self):
+        from buff import audio, audio_tools
+        self.refresh.setEnabled(False)
+        self.apply.setEnabled(False)
+        self.result.setText("Checking…")
+        self.route.setEnabled(False)
+        audio.background(lambda: self.checked.emit((audio_tools.report(), audio_tools.inputs())))
+
+    def route_input(self):
+        from buff import audio, audio_tools
+        key = list(self.captures)[self.inputs.currentIndex()]
+        self.route.setEnabled(False)
+        self.refresh.setEnabled(False)
+        self.apply.setEnabled(False)
+        audio.background(lambda: self.routed.emit(audio_tools.route_input(key)))
+
+    routed = Signal(bool)
+
+    def route_done(self, ok):
+        self.done(ok)
+        self.apply.setEnabled(len(self.levels) >= 2)
+        self.result.setText("Mic moved. Refresh to check." if ok else
+                            "Refresh or select Buff clean mic in your chat app.")
+
+    def populate(self, report):
+        (note, self.levels), (self.captures, available) = report
+        self.mic_available = available
+        self.inputs.clear()
+        for key, source in self.captures.items():
+            self.inputs.addItem(f"{key[2]}  (#{key[0]})  ·  {source}")
+        if not self.captures:
+            self.inputs.addItem("No active mic streams")
+        self.route.setEnabled(bool(self.captures) and available)
+        self.route.setToolTip("" if available else "Enable Voice chat under Headset and mic first.")
+        self.note.setText(note)
+        for i, combo in enumerate((self.game, self.chat)):
+            combo.clear()
+            for key in self.levels:
+                combo.addItem(f"{key[2]}  (#{key[0]})")
+            combo.setCurrentIndex(i)
+        self.mix.set(0)
+        self.refresh.setEnabled(True)
+        enough = len(self.levels) >= 2
+        self.apply.setEnabled(enough)
+        self.result.setText("" if enough else "Balance needs two active PipeWire playback streams.")
+
+    def change(self):
+        from buff import audio, audio_tools
+        keys = list(self.levels)
+        args = self.levels, keys[self.game.currentIndex()], keys[self.chat.currentIndex()], self.mix.value()
+        self.refresh.setEnabled(False)
+        self.apply.setEnabled(False)
+        self.route.setEnabled(False)
+        audio.background(lambda: self.applied.emit(audio_tools.balance(*args)))
+
+    def done(self, ok):
+        self.route.setEnabled(bool(self.captures) and self.mic_available)
+        self.result.setText("Balance applied." if ok else "Choose different streams or refresh and retry.")
+        self.refresh.setEnabled(True)
+        self.apply.setEnabled(True)
+
+
+class Recorder(QWidget):
+    saved = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.record = QPushButton("Record default mic (10 s max)")
+        self.record.clicked.connect(self.toggle)
+        self.save = QPushButton("Save clip")
+        self.save.clicked.connect(self.store)
+        self.cancel = QPushButton("Discard")
+        self.cancel.clicked.connect(self.clear)
+        self.note = QLabel()
+        for w in (self.record, self.save, self.cancel, self.note):
+            row.addWidget(w)
+        self.proc = QProcess(self)
+        self.proc.finished.connect(self.finish)
+        self.proc.errorOccurred.connect(self.error)
+        self.proc.readyReadStandardOutput.connect(self.read)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.stop)
+        self.clear()
+
+    def toggle(self):
+        from buff import audio_tools
+        if self.active:
+            self.stop()
+            return
+        self.active = True
+        self.record.setText("Stop recording")
+        self.note.setText("Recording…")
+        self.cancel.setEnabled(True)
+        self.proc.start("parec", ["--raw", "--format=s16le", f"--rate={audio_tools.RATE}",
+                                  "--channels=1", "--latency-msec=30"])
+        self.timer.start(10000)
+
+    def read(self):
+        from buff import audio_tools
+        chunk = bytes(self.proc.readAllStandardOutput())
+        if self.active:
+            self.data.extend(chunk[:audio_tools.LIMIT - len(self.data)])
+            if len(self.data) >= audio_tools.LIMIT:
+                self.stop()
+
+    def stop(self):
+        self.timer.stop()
+        self.stopping = True
+        self.proc.kill()
+
+    def error(self, error):
+        if self.active and not self.stopping:
+            self.clear()
+            self.note.setText("Check parec and mic access.")
+
+    def finish(self, *_):
+        if not self.active:
+            return
+        self.read()
+        if not self.stopping or len(self.data) < 2:
+            self.clear()
+            self.note.setText("No recording. Check mic access.")
+            return
+        self.active = False
+        self.record.setEnabled(False)
+        self.record.setText("Stopped")
+        self.note.setText("Unsaved")
+        self.save.setEnabled(True)
+
+    def store(self):
+        from buff import audio_tools
+        try:
+            name = audio_tools.save_recording(self.data)
+        except (ValueError, OSError):
+            self.note.setText("Could not save.")
+            return
+        self.clear()
+        self.saved.emit(name)
+
+    def clear(self):
+        self.active = self.stopping = False
+        self.timer.stop()
+        if self.proc.state() != QProcess.ProcessState.NotRunning:
+            self.proc.kill()
+            self.proc.waitForFinished(500)
+        self.data = bytearray()
+        self.record.setEnabled(True)
+        self.record.setText("Record default mic (10 s max)")
+        self.note.clear()
+        self.save.setEnabled(False)
+        self.cancel.setEnabled(False)
+
+    def hideEvent(self, event):
+        self.clear()
+        super().hideEvent(event)
+
+
 class AudioLive(QGroupBox):
     """The headset and mic right now: volumes, mutes and a mic level meter. These change
     straight away; they're the computer's own sound settings, not Buff's."""
@@ -1499,7 +1823,10 @@ class AudioLive(QGroupBox):
                               "switch it on.")
         self.missing.setWordWrap(True)
         f.addRow(self.missing)
-        self.volume = Slider(0.0, 1.0, pct)
+        self.volume = Slider(0.0, tuning.PLAYBACK_MAX / 100,
+                             lambda v: pct(v) + (" (boost)" if v > 1 else ""))
+        self.volume.s.valueChanged.connect(
+            lambda v: self.volume.label.setSuffix("% (boost)" if v > 100 else "%"))
         self.mute = QCheckBox("Mute the headset")
         self.mic_level = Slider(0.0, 3.0, pct)
         self.mic_mute = QCheckBox("Mute the mic")
@@ -1511,7 +1838,7 @@ class AudioLive(QGroupBox):
         self.default_note.setWordWrap(True)
         self.use_now = QPushButton("Use the headset and mic now")
         self.use_now.clicked.connect(self.make_default)
-        f.addRow(explain("Headset volume", "Changes straight away."), self.volume)
+        f.addRow(explain("Headset volume", "Changes immediately. Above 100% adds software gain and may distort."), self.volume)
         f.addRow(self.mute)
         f.addRow(explain("Mic level", "How loud you are to others. Over 100% boosts a quiet "
                                       "mic (it also boosts background noise). Changes "
@@ -1562,7 +1889,7 @@ class AudioLive(QGroupBox):
         self.refresh.stop()
 
     def read(self) -> None:
-        if self.volume.s.isSliderDown() or self.mic_level.s.isSliderDown():
+        if any(w.s.isSliderDown() or w.label.hasFocus() for w in (self.volume, self.mic_level)):
             return
         from buff import audio
         mic = audio.source()
@@ -1582,11 +1909,16 @@ class AudioLive(QGroupBox):
             self.mute.setChecked(bool(audio.muted("sink", self.sink)))
             m = audio.volume("source", self.mic)
             self.mic_level.set((m or 0) / 100)
+            ptt = status.read().get("ptt")
+            self.mic_mute.setEnabled(bool(self.mic) and not ptt)
+            self.mic_mute.setToolTip("Push to talk controls the mic" if ptt else "")
             self.mic_mute.setChecked(bool(audio.muted("source", self.mic)))
         finally:
             self.loading = False
         out, mic = audio.defaults()
-        both = out == self.sink and mic == self.mic
+        from buff import micfilter
+        correct_mic = mic == self.mic or mic == micfilter.NODE
+        both = out == self.sink and correct_mic
         self.use_now.setVisible(have and not both)
         if not have:
             self.default_note.setText("")
@@ -1596,7 +1928,7 @@ class AudioLive(QGroupBox):
             parts = []
             if out != self.sink:
                 parts.append("sound plays elsewhere by default")
-            if mic != self.mic:
+            if not correct_mic:
                 parts.append("programs use a different mic by default (your voice chat may "
                              "not be hearing the headset)")
             self.default_note.setText("Right now " + " and ".join(parts) + ".")
@@ -1616,7 +1948,8 @@ class AudioLive(QGroupBox):
 
     def make_default(self) -> None:
         from buff import audio
-        audio.set_defaults(self.sink, self.mic)
+        from buff import micfilter
+        audio.set_defaults(self.sink, micfilter.NODE if micfilter.running() else self.mic)
         self.read()
 
     def start_meter(self) -> None:
@@ -1770,12 +2103,11 @@ class WelcomeGuide(QDialog):
         col = page("A button for the Quick Menu Overlay",
                    "In a game, this button opens a menu over the game for volume, mic, "
                    "presets, sticks, buttons and more, without leaving the game. The d-pad "
-                   "moves, A picks, B goes back.")
+                   "moves, A picks, B goes back. Automatic uses G1.")
         self.menu_button = QComboBox()
         for b in tuning.MENU_BUTTONS:
-            self.menu_button.addItem("No button" if b == "none" else EXTRA_NAMES.get(b, b), b)
-        found = caps.current(status.read())  # another make's pad has no G1: hold Guide instead
-        first = "G1" if caps.has(found, "G1") else tuning.HOME_HOLD
+            self.menu_button.addItem(overlay_choice(b), b)
+        first = tuning.load(tuning.CONFIG_PATH).menu_button
         self.menu_button.setCurrentIndex(max(0, self.menu_button.findData(first)))
         col.addWidget(self.menu_button)
         col.addStretch(1)
@@ -1942,20 +2274,19 @@ PAGE_FIELDS = {  # which settings each page shows, for its "changed" mark and re
                             "r_deadzone", "r_outer", "r_curve", "r_x_speed", "r_y_speed",
                             "r_anti", "right_same", "swap_sticks", "t_start", "t_end", "hair"),
     "Main buttons": ("buttons:main",),
-    "Extra buttons": ("buttons:extra", "hold", "toggle"),
+    "Extra buttons": ("buttons:extra", "hold", "double", "toggle"),
     "Shift and sniper": ("shift_button", "shift_buttons", "sniper_button", "sniper_speed",
                          "sniper_stick"),
     "Turbo and macros": ("turbo", "turbo_rate", "macros"),
-    "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "noise_filter", "voice", "voice_pitch", "volume",
+    "Headset and mic": ("sidetone", "sidetone_via", "switch_audio", "chat_mic", "noise_filter", "mic_sensitivity", "voice", "voice_pitch", "volume",
                         "mic_level"),
     "Equalizer and effects": ("eq", "eq_bands", "surround", "night"),
     "Rumble": ("rumble", "min_ms", "rumble_heavy", "rumble_light", "keep_eco_off"),
     "Lights": ("light_mode", "light_colour", "light_brightness", "dim_idle", "dim_low_battery",
                "indicators"),
     "Sleep": ("sleep",),
-    "Keyboard and mouse games": ("kbm", "look_speed"),
+    "Keyboard and mouse games": ("kbm", "look_speed", "flick", "turn_pixels"),
     "Desktop mode": ("mouse_speed",),
-    "Gyro aiming": ("gyro_mode", "gyro_button", "gyro_speed", "gyro_invert_x", "gyro_invert_y"),
 }
 FIELD_NAMES = {
     "deadzone": "dead zone", "outer": "full push at", "curve": "aim feel",
@@ -1968,8 +2299,6 @@ FIELD_NAMES = {
     "voice": "voice changer", "voice_pitch": "voice pitch",
     "eq_bands": "equalizer sliders", "min_ms": "shortest rumble", "rumble_heavy": "heavy motor",
     "rumble_light": "light motor", "keep_eco_off": "eco mode", "kbm": "keyboard and mouse mode",
-    "gyro_mode": "gyro aiming", "gyro_button": "gyro button", "gyro_speed": "gyro speed",
-    "gyro_invert_x": "gyro left/right reversed", "gyro_invert_y": "gyro up/down reversed",
 }
 
 
@@ -2012,7 +2341,7 @@ NO_SHORTCUTS_TEXT = (
 DESKTOP_TEXT = (
     "In <b>desktop mode</b> the left stick moves the mouse, the right stick scrolls, A or RT "
     "clicks, B right-clicks, X middle-clicks, the d-pad is the arrow keys, Menu is Enter "
-    "and View is Escape. Games get no input while it's on.")
+    "and View is Escape. Games get no gamepad input while it's on.")
 NO_PICK_TEXT = "This controller has no spare button to open it with."
 
 
@@ -2023,7 +2352,7 @@ def fit_button_pick(combo: QComboBox, found: dict | None) -> bool:
     left = False
     for i in range(combo.count()):
         b = combo.itemData(i)
-        there = b == "none" or caps.has(found, "HOME" if b == tuning.HOME_HOLD else b)
+        there = b in ("none", tuning.AUTO_MENU) or caps.has(found, tuning.overlay_key(b))
         left |= there and b != "none"
         if hasattr(view, "setRowHidden"):
             view.setRowHidden(i, not there and i != combo.currentIndex())
@@ -2034,18 +2363,20 @@ def fit_button_pick(combo: QComboBox, found: dict | None) -> bool:
 
 
 class SettingsPage(QWidget):
+    preview_done = Signal(bool)
+
     def __init__(self) -> None:
         super().__init__()
         self.deadzone = Slider(0.0, 0.5, pct)
         self.outer = Slider(0.5, 1.0, pct)
-        self.curve = Slider(0.3, 3.0, feel)
+        self.curve = Slider(0.3, 3.0, feel, suffix="", decimals=2)
         self.x_speed = Slider(0.25, 2.0, pct)
         self.y_speed = Slider(0.25, 2.0, pct)
         self.anti = Slider(0.0, 0.4, lambda v: "off" if v < 0.005 else pct(v))
         self.t_start = Slider(0.0, 0.9, pct)
         self.t_end = Slider(0.1, 1.0, pct)
         self.rumble = Slider(0.0, 5.0, lambda v: "off" if v == 0 else pct(v))
-        self.min_ms = Slider(0.0, 300.0, lambda v: "off" if v < 1 else f"{v:.0f} ms")
+        self.min_ms = Slider(0.0, 300.0, lambda v: "off" if v < 1 else f"{v:.0f} ms", suffix=" ms")
         self.keep_eco_off = QCheckBox("Keep eco mode off (eco mode silences rumble; G5 toggles it)")
 
         for w, tip in (
@@ -2067,34 +2398,36 @@ class SettingsPage(QWidget):
             w.setToolTip(tip)
         sticks = QGroupBox("Sticks")
         f = QFormLayout(sticks)
-        presets = QHBoxLayout()
-        presets.addWidget(QLabel("Quick aim settings:"))
-        for text, preset in AIM_PRESETS:
-            b = QPushButton(text)
-            b.setToolTip(preset["tip"])
-            b.clicked.connect(lambda _c=False, pr=preset: self.aim_preset(pr))
-            presets.addWidget(b)
-        presets.addStretch(1)
-        f.addRow(presets)
+        self.preset_rows = []
+        self.right_same = QCheckBox("Link both sticks")
+        self.right_same.setToolTip("Linking uses the left stick settings for both. Unlink to adjust each separately.")
+        f.addRow(self.right_same)
+        self.preset_side = QComboBox()
+        self.preset_side.addItems(["Right stick", "Left stick"])
+        f.addRow("Apply presets to", self.preset_side)
+        f.addRow(self.quick_row("Aim presets", [(title, preset["tip"], preset)
+                                                 for title, preset in AIM_PRESETS], self.aim_preset))
         names = {"deadzone": "Dead zone", "outer": "Full push at", "curve": "Aim feel",
                  "x_speed": "Left/right speed", "y_speed": "Up/down speed",
-                 "anti": "Skip the game's dead zone"}
-        self.left_labels = []
+                 "anti": "Anti-dead zone"}
+        left_heading = QLabel("Left stick")
+        left_heading.setProperty("role", "accent")
+        f.addRow(left_heading)
         for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti"):
             label = explain(names[key], HINTS[key])
-            self.left_labels.append((label, names[key]))
             f.addRow(label, getattr(self, key))
-        self.right_same = QCheckBox("Use the same settings for the right stick")
         self.r_deadzone = Slider(0.0, 0.5, pct)
         self.r_outer = Slider(0.5, 1.0, pct)
-        self.r_curve = Slider(0.3, 3.0, feel)
+        self.r_curve = Slider(0.3, 3.0, feel, suffix="", decimals=2)
         self.r_x_speed = Slider(0.25, 2.0, pct)
         self.r_y_speed = Slider(0.25, 2.0, pct)
         self.r_anti = Slider(0.0, 0.4, lambda v: "off" if v < 0.005 else pct(v))
         self.r_x_speed.setToolTip(SPEED_TIP.format("left and right"))
         self.r_y_speed.setToolTip(SPEED_TIP.format("up and down"))
-        f.addRow(self.right_same)
-        self.right_rows = [(explain("Right stick: " + names[key].lower(), HINTS[key]), getattr(self, "r_" + key))
+        right_heading = QLabel("Right stick")
+        right_heading.setProperty("role", "accent")
+        f.addRow(right_heading)
+        self.right_rows = [(explain(names[key], HINTS[key]), getattr(self, "r_" + key))
                            for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti")]
         for label, w in self.right_rows:
             f.addRow(label, w)
@@ -2103,13 +2436,20 @@ class SettingsPage(QWidget):
         def same_changed(on: bool) -> None:
             for _, w in self.right_rows:
                 self.sticks_form.setRowVisible(w, not on)
-            for label, name in self.left_labels:
-                set_explained(label, name if on else "Left stick: " + name.lower())
+            left_heading.setText("Both sticks" if on else "Left stick")
+            self.sticks_form.setRowVisible(self.preset_side, not on)
+            self.sticks_form.setRowVisible(right_heading, not on)
+        def link_clicked(on: bool) -> None:
+            if not on:
+                for key in presets.STICKS["default"]:
+                    getattr(self, "r_" + key).set(getattr(self, key).value())
+
+        self.right_same.clicked.connect(link_clicked)
         self.right_same.toggled.connect(same_changed)
         self.same_changed = same_changed
         trig = QGroupBox("Triggers")
         f = QFormLayout(trig)
-        f.addRow(self.quick_row("Quick trigger settings:", [
+        f.addRow(self.quick_row("Trigger presets", [
             ("Normal", "The whole pull, as the controller is.", "normal"),
             ("Short pull", "Full at about 60% of the pull: faster shots and throttle.", "short"),
             ("Hair trigger", "The slightest pull counts as a full pull.", "hair")],
@@ -2118,11 +2458,11 @@ class SettingsPage(QWidget):
                                        "light touches set the trigger off."), self.t_start)
         f.addRow(explain("Full press at", "How far you pull for a full press. Lower it for "
                                           "shorter pulls."), self.t_end)
-        self.hair = QCheckBox("Hair triggers: the slightest pull counts as a full pull")
+        self.hair = QCheckBox("Hair triggers (full press on a light pull)")
         f.addRow(self.hair)
         rum = QGroupBox("Rumble")
         f = QFormLayout(rum)
-        f.addRow(self.quick_row("Quick rumble settings:", [
+        f.addRow(self.quick_row("Rumble presets", [
             ("Subtle", "Half strength, lighter thuds.", "subtle"),
             ("Normal", "What the game asks for.", "normal"),
             ("Strong", "Much stronger, and quick rumbles like gunshots last long enough "
@@ -2145,7 +2485,7 @@ class SettingsPage(QWidget):
         col.addWidget(theme.muted(QLabel(
             "A button can do two things: one when you tap it, and another when you hold it "
             "for a quarter of a second. Leave <i>When held</i> on Nothing for a normal button.")))
-        col.addLayout(self.quick_row("Quick paddle layouts:", [
+        col.addLayout(self.quick_row("Paddle layouts", [
             ("Face buttons", "P1 Y, P2 X, P3 A, P4 B: jump, crouch, reload and swap without "
                              "taking your thumb off the right stick.", "face"),
             ("Stick clicks", "P2 left stick click, P3 right stick click: for sprint and melee "
@@ -2161,15 +2501,28 @@ class SettingsPage(QWidget):
         for i, name in enumerate(tuning.EXTRA_BUTTONS):
             combo = self.target_combo(EXTRA_NAMES[name])
             combo.setProperty("extra", name)
-            hold = self.target_combo(EXTRA_NAMES[name] + " (held)")
             self.combos[name] = combo
-            self.hold_combos[name] = hold
             row, base = 1 + i // 2, (i % 2) * 3
             label = QLabel(EXTRA_NAMES[name])
             grid.addWidget(label, row, base)
             grid.addWidget(combo, row, base + 1)
+            hold = self.target_combo(EXTRA_NAMES[name] + " (held)")
+            self.hold_combos[name] = hold
             grid.addWidget(hold, row, base + 2)
             self.extra_rows[name] = (label, combo, hold)
+        self.double_combos = {}
+        doubles = QGroupBox("Double tap")
+        doubles_form = QFormLayout(doubles)
+        description = QLabel("A double tap replaces the single tap when you press twice within 250 ms. "
+                             "Only buttons with a double tap wait before sending a single tap.")
+        description.setWordWrap(True)
+        doubles_form.addRow(description)
+        for key in self.hold_combos:
+            combo = self.target_combo(EXTRA_NAMES[key] + " (double tap)")
+            self.double_combos[key] = combo
+            doubles_form.addRow(EXTRA_NAMES[key], combo)
+            self.extra_rows[key] += (combo, doubles_form.labelForField(combo))
+        col.addWidget(doubles)
         own = theme.muted(QLabel(
             "Giving G2, G3 or G4 another job stops their own one (headset volume and mute). "
             "To do that Buff has to run the controller's light, so its own lighting is "
@@ -2187,7 +2540,8 @@ class SettingsPage(QWidget):
         main_box = self.main_buttons_box()
         shift_box = self.shift_box()
         sniper_box = self.sniper_box()
-        self.swap_sticks = QCheckBox("Swap the sticks (the right stick moves, the left one aims)")
+        self.swap_sticks = QCheckBox("Swap left and right sticks")
+        self.swap_sticks.setToolTip("Use the right stick to move and the left to aim.")
         sticks.layout().addRow(self.swap_sticks)
 
         self.status = QLabel()
@@ -2219,30 +2573,27 @@ class SettingsPage(QWidget):
         self.profile.activated.connect(lambda _i: self.switch_profile())
         new = QPushButton("New game profile…")
         new.clicked.connect(self.new_profile)
-        self.remove = QPushButton("Delete profile")
-        self.remove.clicked.connect(self.delete_profile)
         self.playing = QLabel()
         self.names: dict[str, str] = {}
         self.shown_profile: str | None = None
         self.playing.setProperty("role", "muted")
         top = QHBoxLayout()
-        top.addWidget(QLabel("Settings for:"))
+        top.addWidget(QLabel("Profile"))
         top.addWidget(self.profile, 1)
         top.addWidget(new)
-        top.addWidget(self.remove)
         start = QPushButton("Starter setup…")
         start.setToolTip("Fill in these settings for a kind of game: shooter, racing, "
                          "action, platformer, or keyboard and mouse")
         start.clicked.connect(self.pick_starter)
         top.addWidget(start)
-        share = QPushButton("Export…")
-        share.setToolTip("Save these settings to a file you can share")
-        share.clicked.connect(self.export_profile)
-        take = QPushButton("Import…")
-        take.setToolTip("Make a game profile from a file someone shared")
-        take.clicked.connect(self.import_profile)
-        top.addWidget(share)
-        top.addWidget(take)
+        more = QPushButton("Manage")
+        actions = QMenu(more)
+        actions.addAction("Import profile…", self.import_profile)
+        actions.addAction("Export profile…", self.export_profile)
+        actions.addSeparator()
+        self.remove = actions.addAction("Delete profile…", self.delete_profile)
+        more.setMenu(actions)
+        top.addWidget(more)
         timer = QTimer(self)
         timer.timeout.connect(self.show_playing)
         timer.start(3000)
@@ -2252,9 +2603,7 @@ class SettingsPage(QWidget):
                             self.eq_box(), self.effects_box()]
         self.light_group, self.sleep_group = self.lights_box(), self.sleep_box()
         # what each needs from the controller: greyed out, with the reason, when it can't
-        self.gyro_group = self.gyro_box()
         self.needs = [(rum, "rumble"), (self.light_group, "lights"), (self.sleep_group, "sleep"),
-                      (self.gyro_group, "gyro"),
                       *((b, "headset") for b in self.audio_boxes[:3])]  # (the rest: any output)
         self.reasons: dict[int, QLabel] = {}
         self.caps: dict | None = None
@@ -2264,12 +2613,13 @@ class SettingsPage(QWidget):
                 ("Main buttons", [main_box]),
                 ("Extra buttons", [buttons, self.toggle_box()]),
                 ("Shift and sniper", [shift_box, sniper_box]),
-                ("Gyro aiming", [self.gyro_group]),
                 ("Turbo and macros", [self.turbo_box(), self.macros_box()]),
             ]),
             ("Sound", [
                 ("Headset and mic", self.audio_boxes[:3]),
                 ("Equalizer and effects", self.audio_boxes[3:]),
+                ("Soundboard", [self.soundboard_box()]),
+                ("Audio check and balance", [AudioCheck()]),
             ]),
             ("Controller", [
                 ("Rumble", [rum]),
@@ -2345,6 +2695,7 @@ class SettingsPage(QWidget):
                          self.nav.sizeHintForColumn(0) + 2 * self.nav.frameWidth()
                          + self.nav.verticalScrollBar().sizeHint().width()
                          + self.nav.fontMetrics().horizontalAdvance("• ") + 8)
+        self.side_width = side_width
         self.nav.setFixedWidth(side_width)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search: mic, rumble, dead zone…")
@@ -2372,6 +2723,9 @@ class SettingsPage(QWidget):
         col.addLayout(top)
         col.addWidget(self.playing)
         col.addLayout(body, 1)
+        self.conflict_button = QPushButton()
+        self.conflict_button.clicked.connect(self.review_conflicts)
+        col.addWidget(self.conflict_button)
         col.addWidget(self.savebar)
         game = status.read().get("game")  # a running game with its own settings: show those
         start = game if game and game in profiles.profiles() and \
@@ -2380,6 +2734,8 @@ class SettingsPage(QWidget):
         self.shown_profile = start
         self.show_config(tuning.load(self.current_path()))
         self.show_playing()
+        picks = {w.property("overlayChoice"): w for w in self.findChildren(QComboBox, "button_pick")}
+        self.menu_pick, self.history_pick = picks["menu"], picks["history"]
         dirty_timer = QTimer(self)
         dirty_timer.timeout.connect(self.check_dirty)
         dirty_timer.start(400)
@@ -2392,9 +2748,9 @@ class SettingsPage(QWidget):
         if found == self.caps and self.reasons:
             return
         self.caps = found
-        family = (found or {}).get("family")
+        self.sound_buttons(found)
         for name, label in self.main_labels.items():
-            label.setText(main_name(name, family))
+            label.setText(main_name(name))
             label.setVisible(caps.has(found, name))
             self.main_combos[name].setVisible(caps.has(found, name))
         for name, row in self.extra_rows.items():
@@ -2441,8 +2797,7 @@ class SettingsPage(QWidget):
             boxes = self.page_boxes[k]
             off = bool(boxes) and all(not b.isEnabled() for b in boxes)
             item = self.nav.item(row)
-            item.setForeground(self.palette().color(QPalette.ColorRole.PlaceholderText) if off
-                               else self.palette().color(QPalette.ColorRole.Text))
+            item.setData(Qt.ItemDataRole.ForegroundRole, QColor(T.muted) if off else None)
             item.setToolTip(caps.why_not(found, *{f for b, f in self.needs if b in boxes}) if off else "")
 
     # ---- unsaved changes ------------------------------------------------------------------
@@ -2478,9 +2833,28 @@ class SettingsPage(QWidget):
         self.show_config(c, baseline=False)
         self.say(f"{self.current_title()}: defaults shown. Press Save to keep them.", T.muted)
 
+    def review_conflicts(self):
+        warnings = tuning.conflicts(self.gather(), self.sound_reserved)
+        if not warnings:
+            return
+        rows = [f"{key} — {reason}" for key, reason in warnings]
+        QMessageBox.information(self, "Review button assignments", "\n".join(rows) +
+            "\n\nUse separate buttons for overlapping actions, or use Tap, Hold and Double tap "
+            "on an extra button. Change overlay shortcuts under Settings → Overlay. "
+            "You can keep intentional combinations.")
+
     def check_dirty(self) -> None:
+        c = self.gather()
+        selections = (self.menu_pick.currentData(), self.history_pick.currentData())
+        if selections != self.overlay_choices:
+            self.sound_buttons(self.caps)
+        warnings = tuning.conflicts(c, self.sound_reserved)
+        self.conflict_button.setVisible(bool(warnings))
+        if warnings:
+            key, reason = warnings[0]
+            self.conflict_button.setText(f"Review assignments ({len(warnings)})   ·   {key} — {reason}")
         if hasattr(self, "page_reset"):
-            self.mark_changed(self.gather())
+            self.mark_changed(c)
         d = self.dirty()
         self.undo.setVisible(d)
         if d != self.was_dirty:
@@ -2524,7 +2898,7 @@ class SettingsPage(QWidget):
             grid.addWidget(box_, i // 7, i % 7)
         col.addLayout(grid)
         f = QFormLayout()
-        self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second")
+        self.turbo_rate = Slider(2, 30, lambda v: f"{v:.0f} a second", suffix="/s")
         f.addRow(explain("Speed", "How many times a second a turbo button fires while you "
                                   "hold it."), self.turbo_rate)
         col.addLayout(f)
@@ -2593,9 +2967,18 @@ class SettingsPage(QWidget):
             "the normal controller.")
         note.setWordWrap(True)
         f.addRow(note)
+        self.flick = QCheckBox("Flick stick • turn with the right stick using mouse input")
+        self.turn_pixels = QSpinBox()
+        self.turn_pixels.setRange(100, 30000)
+        self.turn_pixels.setSuffix(" counts")
+        self.flick.toggled.connect(self.turn_pixels.setEnabled)
+        f.addRow(self.flick)
+        f.addRow(explain("Full turn", "Mouse counts for a 360° turn in this game. Flick right to turn 90°, "
+                         "down to turn around, or rotate along the rim."),
+                 self.turn_pixels)
         self.kbm = QCheckBox("Turn on keyboard and mouse mode")
         f.addRow(self.kbm)
-        self.look_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
+        self.look_speed = Slider(0.2, 3.0, pct)
         f.addRow(explain("Look speed", "How fast the right stick turns the view."), self.look_speed)
         keys_btn = QPushButton("Set the main buttons to common game keys")
         keys_btn.setToolTip("A Space (jump) · B Ctrl (crouch) · X R (reload) · Y Q · LB G · RB E (use) "
@@ -2610,35 +2993,33 @@ class SettingsPage(QWidget):
         return box
 
     def aim_preset(self, preset: dict) -> None:
-        values = preset["values"]
-        self.right_same.setChecked(preset.get("same", False))
-        self.same_changed(self.right_same.isChecked())
-        same = self.right_same.isChecked()
-        for key, value in values.items():
-            getattr(self, "r_" + key).set(value)  # with "same" ticked, both stay in step
-            if same:
+        both = self.right_same.isChecked()
+        right = self.preset_side.currentIndex() == 0
+        for key, value in presets.STICKS[preset["key"]].items():
+            if both or right:
+                getattr(self, "r_" + key).set(value)
+            if both or not right:
                 getattr(self, key).set(value)
-        if not self.right_same.isChecked():
-            for key in ("deadzone", "outer", "curve", "x_speed", "y_speed", "anti"):
-                if key not in values:
-                    getattr(self, "r_" + key).set(AIM_PRESETS[0][1]["values"][key])
-        self.say(preset["done"], T.muted)
+        target = "Both sticks" if both else self.preset_side.currentText()
+        self.say(f"{target} updated. Press Save to keep it.", T.muted)
 
     def audio_box(self) -> QGroupBox:
         box = QGroupBox("Headset settings Buff looks after")
         f = QFormLayout(box)
         self.sidetone = QComboBox()
         for text, value in (("As it is", -1), ("Off", 0), ("On, from the controller", 1),
-                            ("On, through Buff (for quiet mics)", 2)):
+                            ("On, through Buff (with effects)", 2),
+                            ("On, direct mic (without effects)", 3)):
             self.sidetone.addItem(text, value)
-        self.sidetone_level = Slider(0.05, 1.0, pct)
+        self.sidetone_level = Slider(0.01, 1.0, pct)
         self.sidetone.currentIndexChanged.connect(
             lambda _i: self.sidetone_level.setEnabled(self.sidetone.currentData() >= 1))
         f.addRow(explain("Hear your own voice", "Plays your mic quietly in the headset "
                                                  "(sidetone), so you don't shout. The "
                                                  "controller's own has no delay but is quiet; "
                                                  "through Buff is louder and includes the mic "
-                                                 "boost, with a tiny delay."), self.sidetone)
+                                                 "boost, with a tiny delay. Direct mic skips noise filtering and "
+                                                 "voice effects just for you."), self.sidetone)
         f.addRow(explain("How loud", "How loud your own voice is in the headset."),
                  self.sidetone_level)
         self.switch_audio = QCheckBox("Use the headset and its mic while the controller is on, "
@@ -2659,6 +3040,10 @@ class SettingsPage(QWidget):
         self.keep_levels.toggled.connect(keep)
         f.addRow(self.keep_levels)
         from buff import micfilter
+        self.chat_mic = QCheckBox("Keep Buff clean mic available between voice changes")
+        f.addRow(explain("Voice chat", "For Steam, Discord and game chat. Keeps the controller mic "
+                         "connected through Buff even with effects off. Choose Buff clean mic in "
+                         "the chat app, or Default to follow automatic device changes."), self.chat_mic)
         self.noise_filter = QCheckBox("Clean up background noise on the mic")
         f.addRow(explain("Noise filter", "Takes fans, keyboards and hum off your voice before "
                                          "anyone hears it. Programs then use \"Buff clean "
@@ -2667,6 +3052,12 @@ class SettingsPage(QWidget):
             self.noise_filter.setEnabled(False)
             f.addRow(self.plugin_note("The noise filter needs a sound plugin that isn't "
                                       "installed.", self.noise_filter))
+        self.mic_sensitivity = Slider(0.0, 1.0, pct)
+        f.addRow(explain("Mic sensitivity", "Higher lets quieter speech through the noise filter. "
+                         "Lower rejects more background sounds. Mic level controls loudness."),
+                 self.mic_sensitivity)
+        self.noise_filter.toggled.connect(self.mic_sensitivity.setEnabled)
+        self.mic_sensitivity.setEnabled(False)
         self.voice = QComboBox()
         for key, (name, _fx) in micfilter.VOICES.items():
             self.voice.addItem(name, key)
@@ -2674,7 +3065,20 @@ class SettingsPage(QWidget):
                          "anything else using \"Buff clean mic\". Fun effects, not a different "
                          "person. To hear it yourself, set Hear your own voice to through Buff. "
                          "The Quick Menu Overlay can switch it mid-game."), self.voice)
-        self.voice_pitch = Slider(0.5, 2.0, lambda v: f"{v:.2f}×")
+        self.voice_route = QLabel()
+        self.voice_route.setWordWrap(True)
+        f.addRow(self.voice_route)
+
+        def show_voice_route():
+            self.voice_route.setVisible(self.voice.currentData() != "off")
+            self.voice_route.setText(
+                "Choose Buff clean mic in your game or chat app. " +
+                ("Your headset plays the changed voice." if self.sidetone.currentData() == 2 else
+                 "To hear the effect yourself, select On, through Buff under Hear your own voice."))
+        self.voice.currentIndexChanged.connect(show_voice_route)
+        self.sidetone.currentIndexChanged.connect(show_voice_route)
+        show_voice_route()
+        self.voice_pitch = Slider(0.5, 2.0, lambda v: f"{v:.2f}×", suffix="×", decimals=2)
         f.addRow(explain("Your own pitch", "For the \"Your own pitch\" voice: below 1 is "
                          "deeper, above 1 is higher."), self.voice_pitch)
         self.voice.currentIndexChanged.connect(
@@ -2683,23 +3087,153 @@ class SettingsPage(QWidget):
             self.voice.setEnabled(False)
             f.addRow(self.plugin_note("The voice changer needs a sound plugin that isn't "
                                       "installed.", self.voice))
-        sounds = QHBoxLayout()
-        add = QPushButton("Add sounds…")
-        add.clicked.connect(self.add_sounds)
-        folder = QPushButton("Open the sounds folder")
-        folder.clicked.connect(lambda: subprocess.Popen(
-            ["xdg-open", str(self.sounds_folder())], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL))
-        sounds.addWidget(add)
-        sounds.addWidget(folder)
-        sounds.addStretch(1)
-        f.addRow(explain("Soundboard", "Short sound files (wav, ogg, flac, mp3) that a button "
-                         "can play into your mic, so others hear them, and in your headset. Add "
-                         "some, then pick \"Sound: …\" for a button in Extra buttons or the "
-                         "Quick Menu Overlay's 'Buttons, rumble and light' page."), sounds)
         f.addRow(theme.muted(QLabel("These apply when you press Save, and each time the "
                                     "controller connects.")))
         return box
+
+    def soundboard_box(self):
+        from buff import micfilter
+        box = QGroupBox("Soundboard")
+        col = QVBoxLayout(box)
+        col.addWidget(QLabel("Click a sound to preview it locally. Previews stay out of voice chat."))
+        grid = QGridLayout()
+        for i, name in enumerate(micfilter._clips(micfilter.BUILTIN_SOUNDS)):
+            button = QPushButton("▶  " + Path(name).stem.removeprefix("Buff - "))
+            button.setMinimumHeight(40)
+            button.clicked.connect(lambda _, clip=name: self.preview_clip(clip))
+            grid.addWidget(button, i // 3, i % 3)
+        col.addLayout(grid)
+        self.sound_pick = QComboBox()
+        self.sound_pick.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for name in micfilter.sounds():
+            self.sound_pick.addItem(Path(name).stem, name)
+        line = QHBoxLayout()
+        line.addWidget(self.sound_pick, 1)
+        preview = QPushButton("Preview")
+        preview.clicked.connect(lambda: self.preview_clip(self.sound_pick.currentData()))
+        line.addWidget(preview)
+        add = QPushButton("Add sounds…")
+        add.clicked.connect(self.add_sounds)
+        line.addWidget(add)
+        folder = QPushButton("Open folder")
+        folder.clicked.connect(lambda: subprocess.Popen(
+            ["xdg-open", str(self.sounds_folder())], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL))
+        line.addWidget(folder)
+        col.addLayout(line)
+        self.recorder = Recorder()
+        self.recorder.saved.connect(self.register_sound)
+        col.addWidget(self.recorder)
+        self.sound_note = QLabel()
+        col.addWidget(self.sound_note)
+        self.preview_done.connect(lambda ok: self.sound_note.setText(
+            "Preview finished" if ok else "Playback failed. Check the output, file format and pw-play."))
+        self.sound_key = QComboBox()
+        self.sound_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.sound_action = QComboBox()
+        self.sound_action.addItems(["Tap", "Hold", "Double tap"])
+        self.sound_assign = QPushButton("Assign")
+        self.sound_assign.setObjectName("primary")
+        self.sound_clear = QPushButton("Clear sound")
+        binding = QHBoxLayout()
+        binding.addWidget(self.sound_key, 1)
+        for w in (self.sound_action, self.sound_assign, self.sound_clear):
+            binding.addWidget(w)
+        col.addLayout(binding)
+        self.binding_note = QLabel()
+        self.binding_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.binding_note.setWordWrap(True)
+        col.addWidget(self.binding_note)
+        for combo in (self.sound_key, self.sound_action, self.sound_pick, self.shift_button,
+                      self.sniper_button, *self.combos.values(), *self.main_combos.values(),
+                      *self.hold_combos.values(), *self.double_combos.values()):
+            combo.currentIndexChanged.connect(self.show_sound_binding)
+        self.sound_assign.clicked.connect(lambda: self.bind_sound(False))
+        self.sound_clear.clicked.connect(lambda: self.bind_sound(True))
+        self.sound_buttons(None)
+        hint = QLabel("Press Save to apply. For voice chat, select Buff clean mic in your game or call.")
+        hint.setWordWrap(True)
+        col.addWidget(hint)
+        return box
+
+    def sound_buttons(self, found):
+        look = tuning.load(tuning.CONFIG_PATH)
+        menu, history = tuning.overlay_key(look.menu_button), tuning.overlay_key(look.history_button)
+        if menu == tuning.AUTO_MENU or (menu != "none" and not caps.has(found, menu)):
+            order = ("G1", "HOME", "VIEW", "MENU", "LS", "RS", "A")
+            menu = next((k for k in order if caps.has(found, k) and k != history), "none")
+        if history == tuning.AUTO_MENU:
+            history = "none"
+        self.overlay_choices = (look.menu_button, look.history_button)
+        self.sound_reserved = {menu, history}
+        keep = self.sound_key.currentData()
+        self.sound_key.blockSignals(True)
+        self.sound_key.clear()
+        for name in (*self.combos, *self.main_combos):
+            if caps.has(found, name):
+                self.sound_key.addItem(EXTRA_NAMES.get(name) or main_name(name), name)
+        self.sound_key.setCurrentIndex(max(0, self.sound_key.findData(keep)))
+        self.sound_key.blockSignals(False)
+        self.show_sound_binding()
+
+    def sound_binding(self):
+        key = self.sound_key.currentData()
+        if self.sound_action.currentIndex() == 2:
+            return self.double_combos.get(key)
+        if self.sound_action.currentIndex() == 1:
+            return self.hold_combos.get(key)
+        return self.combos.get(key) or self.main_combos.get(key)
+
+    def show_sound_binding(self):
+        key = self.sound_key.currentData()
+        self.sound_action.setEnabled(key in self.hold_combos)
+        if key not in self.hold_combos:
+            self.sound_action.setCurrentIndex(0)
+        combo = self.sound_binding()
+        current = combo.currentData() if combo else None
+        clip = self.sound_pick.currentData()
+        target = tuning.SOUND_PREFIX + clip if clip else None
+        hold = self.sound_action.currentIndex() != 0
+        blocked = ""
+        if not combo:
+            blocked = "No assignable buttons."
+        elif key in (self.shift_button.currentData(), self.sniper_button.currentData()):
+            blocked = "This button controls Shift or Sniper. Choose another button."
+        elif key in getattr(self, "sound_reserved", ()):
+            blocked = "Reserved for an overlay. Change its shortcut under Settings → Overlay first."
+        elif hold and key in tuning.OWN_JOBS and self.combos[key].currentData() == "none":
+            blocked = "This button has a built-in action. Choose a tap action first."
+        self.sound_assign.setEnabled(bool(target and not blocked and current != target))
+        self.sound_clear.setEnabled(bool(current and tuning.is_sound(current)))
+        replace = current != "none" or (not hold and key in tuning.OWN_JOBS)
+        self.sound_assign.setText("Assigned" if current == target else "Replace" if replace else "Assign")
+        text = f"Current {self.sound_action.currentText().lower()} — {combo.currentText()}" if combo else ""
+        if hold:
+            text += f"   ·   Tap stays {self.combos[key].currentText()}"
+        self.binding_note.setText(text + ("  " + blocked if blocked else ""))
+
+    def bind_sound(self, clear):
+        self.show_sound_binding()
+        if not (self.sound_clear if clear else self.sound_assign).isEnabled():
+            return
+        key = self.sound_key.currentData()
+        target = (key if key in self.main_combos else "none") if clear else (
+            tuning.SOUND_PREFIX + self.sound_pick.currentData())
+        self.select(self.sound_binding(), target)
+        self.check_dirty()
+
+    def preview_clip(self, name):
+        from buff import audio, micfilter
+        if not name:
+            return
+        self.sound_pick.setCurrentIndex(self.sound_pick.findData(name))
+        self.sound_note.setText("Previewing " + Path(name).stem)
+
+        def play():
+            ok = micfilter.play(name, audio.output_in_use(), to_mic=False)
+            self.preview_done.emit(ok)
+        if not micfilter.play_async(play):
+            self.sound_note.setText("Wait for a preview to finish.")
 
     def sounds_folder(self) -> Path:
         from buff import micfilter
@@ -2715,12 +3249,34 @@ class SettingsPage(QWidget):
         added = 0
         for path in paths:
             src = Path(path)
-            if src.suffix.lower() in micfilter.SOUND_TYPES and src.stat().st_size < 20_000_000:
-                shutil.copy2(src, self.sounds_folder() / src.name.replace("/", "_"))
-                added += 1
-        if added:
-            self.say(f"Added {added} sound{'s' if added > 1 else ''}. Reopen Buff to see them "
-                     "in the button menus.", T.good)
+            try:
+                if src.suffix.lower() not in micfilter.SOUND_TYPES or src.name.startswith(".") or src.stat().st_size >= 20_000_000:
+                    continue
+                name = src.name
+                index = 2
+                while micfilter.sound_path(name) or (self.sounds_folder() / name).is_symlink():
+                    name = f"{src.stem} ({index}){src.suffix}"
+                    index += 1
+                with src.open("rb") as source, (self.sounds_folder() / name).open("xb") as out:
+                    shutil.copyfileobj(source, out)
+            except OSError:
+                continue
+            added += 1
+            self.register_sound(name)
+        if paths:
+            self.sound_note.setText(f"Added {added} of {len(paths)} clips. Files must be under 20 MB.")
+
+    def register_sound(self, name):
+        self.sound_pick.addItem(Path(name).stem, name)
+        self.sound_pick.setCurrentIndex(self.sound_pick.count() - 1)
+        for group in (self.combos, self.hold_combos, self.double_combos, self.main_combos, self.shift_combos):
+            for combo in group.values():
+                target = tuning.SOUND_PREFIX + name
+                at = combo.findData(target)
+                if at < 0:
+                    combo.insertItem(combo.findData(KEY_PICK) - 1, f"Sound: {Path(name).stem}", target)
+                else:
+                    combo.setItemText(at, f"Sound: {Path(name).stem}")
 
     def plugin_note(self, text: str, enable: QWidget) -> QWidget:
         """Says a plugin is missing, with a button that installs it (asking for the
@@ -2806,17 +3362,17 @@ class SettingsPage(QWidget):
         col.addLayout(presets)
         grid = QGridLayout()
         self.eq_sliders: list[QSlider] = []
-        self.eq_values: list[QLabel] = []
+        self.eq_values: list[QDoubleSpinBox] = []
         for i, label in enumerate(eq.LABELS):
-            v = QLabel("0 dB")
-            v.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             sl = QSlider(Qt.Orientation.Vertical)
-            sl.setRange(-24, 24)  # half-dB steps
+            sl.setRange(-120, 120)
+            v = number_field(sl, decimals=1)
+            v.setAccessibleName(f"{label} Hz gain in dB")
+            v.setToolTip(f"{label} Hz, −12 to +12 dB")
             sl.setMinimumHeight(160)
             sl.setToolTip(f"{label}Hz")
-            sl.valueChanged.connect(lambda val, lab=v: lab.setText(f"{val / 2:+g} dB" if val else "0 dB"))
             sl.valueChanged.connect(lambda _v: self.eq_timer.start())
-            name = QLabel(label)
+            name = QLabel(label + " Hz")
             name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             grid.addWidget(v, 0, i)
             grid.addWidget(sl, 1, i, Qt.AlignmentFlag.AlignHCenter)
@@ -2873,12 +3429,12 @@ class SettingsPage(QWidget):
         return box
 
     def eq_gains(self) -> list[float]:
-        return [sl.value() / 2 for sl in self.eq_sliders]
+        return [sl.value() / 10 for sl in self.eq_sliders]
 
     def eq_preset(self, name: str) -> None:
         from buff import eq
         for sl, g in zip(self.eq_sliders, eq.PRESETS[name]):
-            sl.setValue(round(g * 2))
+            sl.setValue(round(g * 10))
 
     def eq_live(self) -> None:
         """Let the running equalizer follow the sliders before they're saved."""
@@ -2939,7 +3495,7 @@ class SettingsPage(QWidget):
         timer.timeout.connect(self.show_desktop)
         timer.start(1000)
         self.show_desktop()
-        self.mouse_speed = Slider(0.2, 3.0, lambda v: f"{round(v * 20) * 5}%")
+        self.mouse_speed = Slider(0.2, 3.0, pct)
         f.addRow(explain("Pointer speed", "How fast the left stick moves the mouse pointer."),
                  self.mouse_speed)
         return box
@@ -2972,7 +3528,7 @@ class SettingsPage(QWidget):
         self.light_colour = "#4fc3f7"
         self.colour_button = QPushButton()
         self.colour_button.clicked.connect(self.pick_colour)
-        self.light_bright = Slider(0.05, 1.0, pct)
+        self.light_bright = Slider(0.0, 1.0, pct)
         f.addRow("Show", self.light_mode)
         f.addRow("Colour", self.colour_button)
         f.addRow(explain("Brightness", "How bright the light strip is."), self.light_bright)
@@ -3065,14 +3621,39 @@ class SettingsPage(QWidget):
 
     def quick_row(self, label: str, choices: list, apply) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.addWidget(QLabel(label))
+        buttons = QWidget()
+        group = QHBoxLayout(buttons)
+        group.setContentsMargins(0, 0, 0, 0)
+        group.addWidget(theme.muted(QLabel(label)))
+        compact = QPushButton(label)
+        menu = QMenu(compact)
+        menu.setToolTipsVisible(True)
+        compact.setMenu(menu)
         for text, tip, value in choices:
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _c=False, v=value: apply(v))
-            row.addWidget(b)
+            group.addWidget(b)
+            menu.addAction(text, b.click).setToolTip(tip)
+        row.addWidget(buttons)
+        row.addWidget(compact)
         row.addStretch(1)
+        self.preset_rows.append((buttons, compact))
+        compact.hide()
         return row
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Keep one-click presets when they fit. Reserve room for the scroll bar,
+        # group box padding and the navigation column on smaller screens.
+        sidebar = min(self.side_width, max(round(164 * T.scale), self.width() - round(480 * T.scale)))
+        self.nav.setFixedWidth(sidebar)
+        self.search.setFixedWidth(sidebar)
+        available = self.width() - sidebar - 105
+        for buttons, compact in self.preset_rows:
+            fits = buttons.sizeHint().width() <= available
+            buttons.setVisible(fits)
+            compact.setVisible(not fits)
 
     def trigger_preset(self, name: str) -> None:
         v = presets.TRIGGERS[name]
@@ -3158,8 +3739,7 @@ class SettingsPage(QWidget):
         self.show_sleep_note()
         appid = profiles.running_appid()
         if not appid:
-            self.playing.setText("No game with a profile is running, and no Steam game: the "
-                                 "default settings are in use.")
+            self.playing.setText("No active game. Buff switches profiles when you launch a game.")
             return
         have = profiles.profiles()
         if appid not in self.names:
@@ -3211,17 +3791,20 @@ class SettingsPage(QWidget):
         self.eq_on.setChecked(c.eq)
         self.surround.setChecked(c.surround)
         self.night.setChecked(c.night)
+        self.chat_mic.setChecked(c.chat_mic)
         self.noise_filter.setChecked(c.noise_filter)
+        self.mic_sensitivity.set(c.mic_sensitivity)
+        self.mic_sensitivity.setEnabled(c.noise_filter and self.noise_filter.isEnabled())
         self.voice.setCurrentIndex(max(0, self.voice.findData(c.voice)))
         self.voice_pitch.set(c.voice_pitch)
         self.voice_pitch.setEnabled(c.voice == "custom")
         for sl, g in zip(self.eq_sliders, c.eq_bands):
             sl.blockSignals(True)
-            sl.setValue(round(g * 2))
+            sl.setValue(round(g * 10))
             sl.blockSignals(False)
-            self.eq_values[self.eq_sliders.index(sl)].setText(f"{g:+g} dB" if g else "0 dB")
+            self.eq_values[self.eq_sliders.index(sl)].setValue(g)
         self.sidetone.setCurrentIndex(0 if c.sidetone < 0 else 1 if c.sidetone == 0
-                                      else 3 if c.sidetone_via == "buff" else 2)
+                                      else {"raw": 4, "buff": 3}.get(c.sidetone_via, 2))
         self.sidetone_level.set(c.sidetone / 100 if c.sidetone > 0 else 0.3)
         self.sidetone_level.setEnabled(c.sidetone > 0)
         i = self.sleep.findData(c.sleep)
@@ -3247,6 +3830,9 @@ class SettingsPage(QWidget):
         self.r_anti.set(c.r_anti)
         self.heavy.set(c.rumble_heavy)
         self.light.set(c.rumble_light)
+        self.flick.setChecked(c.flick)
+        self.turn_pixels.setEnabled(c.flick)
+        self.turn_pixels.setValue(c.turn_pixels)
         self.kbm.setChecked(c.kbm)
         self.look_speed.set(c.look_speed)
         self.macro_texts = {m: c.macros.get(m, "") for m in tuning.MACROS}
@@ -3255,6 +3841,8 @@ class SettingsPage(QWidget):
         self.show_light()
         for name, combo in self.combos.items():
             self.select(combo, c.buttons.get(name, "none"))
+        for name, combo in self.double_combos.items():
+            self.select(combo, c.double.get(name, "none"))
         for name, combo in self.hold_combos.items():
             self.select(combo, c.hold.get(name, "none"))
         for name, combo in self.main_combos.items():
@@ -3266,11 +3854,6 @@ class SettingsPage(QWidget):
             box.setCurrentIndex(max(0, box.findData(value)))
         self.sniper_speed.set(c.sniper_speed)
         self.swap_sticks.setChecked(c.swap_sticks)
-        for box, value in ((self.gyro_mode, c.gyro_mode), (self.gyro_button, c.gyro_button)):
-            box.setCurrentIndex(max(0, box.findData(value)))
-        self.gyro_speed.set(c.gyro_speed)
-        self.gyro_invert_x.setChecked(c.gyro_invert_x)
-        self.gyro_invert_y.setChecked(c.gyro_invert_y)
         if baseline:
             self.baseline = self.gather()
         if c.problems:
@@ -3368,66 +3951,6 @@ class SettingsPage(QWidget):
         col.addLayout(grid)
         return box
 
-    def gyro_box(self) -> QGroupBox:
-        box = QGroupBox("Gyro aiming: turn and tilt the controller to aim")
-        f = QFormLayout(box)
-        note = QLabel(
-            "PlayStation and Switch Pro controllers feel how they're turned. Buff can add that "
-            "to the right stick, or move the mouse with it (more precise, for games that take "
-            "a mouse and a controller together). It sets itself straight whenever the "
-            "controller lies still for a moment.")
-        note.setWordWrap(True)
-        f.addRow(note)
-        self.gyro_mode = QComboBox()
-        for key, label in (("off", "Off"), ("stick", "Aim with the right stick"),
-                           ("mouse", "Aim with the mouse")):
-            self.gyro_mode.addItem(label, key)
-        f.addRow("Gyro aiming", self.gyro_mode)
-        self.gyro_button = QComboBox()
-        self.gyro_button.addItem("Always on", "always")
-        self.gyro_button.addItem("While LT is pulled (aiming down sights)", "LT")
-        self.gyro_button.addItem("While RT is pulled", "RT")
-        for name, label in ALL_NAMES.items():
-            self.gyro_button.addItem(f"While {label} is held", name)
-        f.addRow(explain("When", "Many players aim with the gyro only while aiming down "
-                                 "sights (LT), and turn with the stick otherwise."),
-                 self.gyro_button)
-        self.gyro_speed = Slider(0.2, 4.0, lambda v: f"{round(v * 20) * 5}%")
-        f.addRow(explain("Speed", "How far the aim moves for a turn of the controller."),
-                 self.gyro_speed)
-        self.gyro_invert_x = QCheckBox("Reverse left and right")
-        self.gyro_invert_y = QCheckBox("Reverse up and down")
-        f.addRow(self.gyro_invert_x)
-        f.addRow(self.gyro_invert_y)
-        self.gyro_now = theme.muted(QLabel("Turn the controller to see it here."))
-        f.addRow(explain("Now", "What the gyro feels, to check the directions: turn the "
-                                "controller right and it should say right."), self.gyro_now)
-        self.gyro_feed = livefeed.Listener("gyro", lambda _st: None, self,
-                                           on_gyro=self.show_gyro)
-        timer = QTimer(box)
-        timer.timeout.connect(lambda: self.watch_gyro(box))
-        timer.start(1000)
-        return box
-
-    def watch_gyro(self, box: QWidget) -> None:
-        """Listen to the gyro only while its page is showing."""
-        if box.isVisible():
-            self.gyro_feed.start()
-            self.gyro_feed.poke()
-        elif self.gyro_feed.on:
-            self.gyro_feed.stop()
-
-    def show_gyro(self, rate: tuple[float, float]) -> None:
-        yaw, pitch = rate
-        if self.gyro_invert_x.isChecked():
-            yaw = -yaw
-        if self.gyro_invert_y.isChecked():
-            pitch = -pitch
-        words = [f"{'right' if yaw > 0 else 'left'} {abs(yaw):.0f}°/s" if abs(yaw) >= 3 else "",
-                 f"{'up' if pitch > 0 else 'down'} {abs(pitch):.0f}°/s" if abs(pitch) >= 3 else ""]
-        self.gyro_now.setText("Turning " + ", ".join(w for w in words if w) if any(words)
-                              else "Still")
-
     def sniper_box(self) -> QGroupBox:
         box = QGroupBox("Sniper: hold a button to slow a stick down")
         f = QFormLayout(box)
@@ -3474,13 +3997,15 @@ class SettingsPage(QWidget):
                           eq=self.eq_on.isChecked(),
                           surround=self.surround.isChecked(),
                           night=self.night.isChecked(),
+                          chat_mic=self.chat_mic.isChecked(),
                           noise_filter=self.noise_filter.isChecked(),
+                          mic_sensitivity=self.mic_sensitivity.value(),
                           voice=self.voice.currentData() or "off",
                           voice_pitch=round(self.voice_pitch.value(), 2),
                           eq_bands=self.eq_gains(),
                           sidetone=(self.sidetone.currentData() if self.sidetone.currentData() < 1
                                     else max(1, round(self.sidetone_level.value() * 100))),
-                          sidetone_via="buff" if self.sidetone.currentData() == 2 else "controller",
+                          sidetone_via={2: "buff", 3: "raw"}.get(self.sidetone.currentData(), "controller"),
                           hair=self.hair.isChecked(),
                           turbo=[n for n, b in self.turbo_checks.items() if b.isChecked()],
                           turbo_rate=round(self.turbo_rate.value()),
@@ -3492,10 +4017,13 @@ class SettingsPage(QWidget):
                           r_x_speed=self.r_x_speed.value(), r_y_speed=self.r_y_speed.value(),
                           anti=self.anti.value(), r_anti=self.r_anti.value(),
                           rumble_heavy=self.heavy.value(), rumble_light=self.light.value(),
+                          flick=self.flick.isChecked(), turn_pixels=self.turn_pixels.value(),
                           kbm=self.kbm.isChecked(), look_speed=self.look_speed.value(),
                           macros=dict(self.macro_texts),
                           mouse_speed=self.mouse_speed.value())
         c.buttons = {n: combo.currentData() for n, combo in self.combos.items()}
+        c.double = {n: combo.currentData() for n, combo in self.double_combos.items()
+                    if combo.currentData() not in ("none", None)}
         c.hold = {n: combo.currentData() for n, combo in self.hold_combos.items()
                   if combo.currentData() not in ("none", None)}
         c.buttons.update({n: combo.currentData() for n, combo in self.main_combos.items()
@@ -3507,11 +4035,6 @@ class SettingsPage(QWidget):
         c.sniper_speed = self.sniper_speed.value()
         c.sniper_stick = self.sniper_stick.currentData()
         c.swap_sticks = self.swap_sticks.isChecked()
-        c.gyro_mode = self.gyro_mode.currentData()
-        c.gyro_button = self.gyro_button.currentData()
-        c.gyro_speed = self.gyro_speed.value()
-        c.gyro_invert_x = self.gyro_invert_x.isChecked()
-        c.gyro_invert_y = self.gyro_invert_y.isChecked()
         on_disk = tuning.load(tuning.CONFIG_PATH)  # the Quick Menu Overlay page's own
         for name in tuning.GLOBAL_FIELDS:
             setattr(c, name, copy.deepcopy(getattr(on_disk, name)))
@@ -3527,7 +4050,7 @@ class SettingsPage(QWidget):
         if c.t_end <= c.t_start:
             self.say("Triggers: 'Full at' must be above 'Start registering after'.", T.bad)
             return
-        if c.outer <= c.deadzone:
+        if c.outer <= c.deadzone or (not c.right_same and c.r_outer <= c.r_deadzone):
             self.say("Sticks: 'Full tilt' must be above the dead zone.", T.bad)
             return
         appid = self.profile.currentData()
@@ -3572,9 +4095,9 @@ class DriftCheck(QGroupBox):
     def __init__(self, main: QWidget) -> None:
         super().__init__("Stick drift check")
         self.main = main
-        self.text = QLabel("Drift is a stick that doesn't return exactly to the centre, so a "
-                           "game sees a small push you aren't making. Worn sticks can also fall "
-                           "short of the edge. This measures both, in about 15 seconds.")
+        self.text = QLabel("Measure drift and full stick travel in 15 seconds. "
+                           "Choose a controller on the Test tab first.")
+        self.text.setProperty("live", True)
         self.text.setWordWrap(True)
         self.start_button = QPushButton("Check my sticks")
         self.start_button.clicked.connect(self.start)
@@ -3592,18 +4115,32 @@ class DriftCheck(QGroupBox):
         self.timer.timeout.connect(self.tick)
         self.fd: int | None = None
         self.suggested = 0.0
+        self.listener = None
 
     def start(self) -> None:
-        node = device.gamepad_hidraw()
-        if node is None:
-            self.text.setText("The controller is off or asleep: switch it on and try again.")
-            return
-        try:
-            self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
-            self.decoder = device.decoder_for(node)
-        except OSError as e:
-            self.text.setText(f"Can't read the controller ({e.strerror}).")
-            return
+        test = self.main.test
+        on = test.controllers(status.read())
+        pad = test.chosen(on)
+        if pad and len(on) > 1:  # the driver's copy of that player's presses (two on)
+            self.player, self.ids = pad["player"], pad.get("ids")
+            self.latest = None
+            self.listener = livefeed.Listener("drift", self.sample, self)
+            self.listener.player = self.player
+            if not self.listener.start():
+                self.finish("Can't read this controller. Check that the driver is running.")
+                return
+            self.next_check = 0.0
+        else:
+            node = device.gamepad_hidraw()
+            if node is None:
+                self.finish("Connect the controller and try again.")
+                return
+            try:
+                self.fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+                self.decoder = device.decoder_for(node)
+            except OSError as e:
+                self.finish(f"Can't read the controller ({e.strerror}).")
+                return
         self.began = time.monotonic()
         self.worst = {"Left": 0.0, "Right": 0.0}
         self.edge = {"Left": [0.0] * self.BINS, "Right": [0.0] * self.BINS}
@@ -3612,25 +4149,40 @@ class DriftCheck(QGroupBox):
         self.apply_button.setVisible(False)
         self.timer.start(20)
 
+    def sample(self, state):
+        self.latest = state
+
     def tick(self) -> None:
-        elapsed = time.monotonic() - self.began
-        data = None
-        try:
-            while True:
-                chunk = os.read(self.fd, 64)
-                if not chunk:
-                    break
-                data = chunk
-        except BlockingIOError:
-            pass
-        except OSError:
-            self.finish("The controller went away. Try again.")
-            return
+        now = time.monotonic()
+        elapsed = now - self.began
+        if self.listener:
+            if now >= self.next_check:
+                self.next_check = now + .5
+                self.listener.poke()
+                if not any(c["player"] == self.player and c.get("ids") == self.ids
+                           for c in TestPage.controllers(status.read())):
+                    self.finish("Controller disconnected. Reconnect and try again.")
+                    return
+            # evdev sends changes only. A quiet stick holds its last position.
+            st = self.latest
+        else:
+            data = None
+            try:
+                while True:
+                    chunk = os.read(self.fd, 64)
+                    if not chunk:
+                        break
+                    data = chunk
+            except BlockingIOError:
+                pass
+            except OSError:
+                self.finish("The controller went away. Try again.")
+                return
+            st = self.decoder.parse(data) if data else None
         if elapsed < self.WAIT:
             self.text.setText(f"<b>Let go of both sticks</b> and put the controller down. "
                               f"Measuring in {self.WAIT - elapsed:.0f}…")
             return
-        st = self.decoder.parse(data) if data else None
         resting = elapsed < self.WAIT + self.MEASURE
         if st:
             for side, (x, y) in (("Left", (st.lx, st.ly)), ("Right", (st.rx, st.ry))):
@@ -3657,6 +4209,9 @@ class DriftCheck(QGroupBox):
 
     def report(self) -> None:
         worst = max(self.worst.values())
+        if worst > .49:
+            self.finish("A stick was too far from center. Let go of both sticks and try again.")
+            return
         self.suggested = 0.0 if worst < 0.01 else min(0.5, math.ceil((worst + 0.01) * 100) / 100)
         result = (f"At rest, the left stick sits up to <b>{self.worst['Left']:.1%}</b> from "
                   f"centre and the right up to <b>{self.worst['Right']:.1%}</b>. ")
@@ -3687,11 +4242,14 @@ class DriftCheck(QGroupBox):
         self.finish(result)
         changes = self.suggested > 0 or any(o not in (None, 1.0) for o in self.outer.values())
         if changes:
-            self.apply_button.setText("Use these for all games")
+            self.apply_button.setText("Apply to default profile")
             self.apply_button.setVisible(True)
 
     def finish(self, text: str) -> None:
         self.timer.stop()
+        if self.listener:
+            self.listener.stop()
+            self.listener = None
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
@@ -3700,6 +4258,9 @@ class DriftCheck(QGroupBox):
         self.start_button.setText("Check again")
 
     def apply(self) -> None:
+        if self.main.settings.dirty():
+            self.text.setText("Save or undo the changes in Settings before applying these measurements.")
+            return
         c = tuning.load()
         left, right = self.outer.get("Left"), self.outer.get("Right")
         if self.suggested > 0:
@@ -3711,7 +4272,11 @@ class DriftCheck(QGroupBox):
                 c.outer, c.r_outer = left, right
         c.outer = max(c.outer, c.deadzone + 0.1)
         c.r_outer = max(c.r_outer, c.r_deadzone + 0.1)
-        tuning.save(c)
+        try:
+            tuning.save(c)
+        except OSError as e:
+            self.text.setText(f"Couldn’t save the measurements ({e}).")
+            return
         settings = getattr(self.main, "settings", None)
         if settings and settings.profile.currentData() is None:
             settings.show_config(c)
@@ -3769,7 +4334,7 @@ class AppearancePage(QWidget):
         self.shell_box.setCurrentIndex(self.shell_box.findData(self.look.shell))
         self.shell_box.activated.connect(lambda _i: self.change(shell=self.shell_box.currentData()))
         g.addRow("Body colour", self.shell_box)
-        self.rings = self.swatches(theme.RINGS, "ring", g, "Ring round the sticks")
+        self.rings = self.swatches(theme.RINGS, "ring", g, "Stick rings")
         self.preview = ControllerView()
         self.preview.setMinimumSize(420, 290)
         self.preview.back_row = True
@@ -3798,16 +4363,24 @@ class AppearancePage(QWidget):
         more = QPushButton("Other…")
         more.clicked.connect(lambda: self.pick(key, label))
         row.addWidget(more)
+        if key == "ring":
+            self.auto_ring = QPushButton("Auto")
+            self.auto_ring.setCheckable(True)
+            self.auto_ring.setToolTip("Match the controller’s original rings")
+            self.auto_ring.clicked.connect(lambda: self.change(ring="auto"))
+            row.addWidget(self.auto_ring)
         row.addStretch(1)
         form.addRow(label, row)
         return buttons
 
     def pick(self, key: str, label: str) -> None:
-        c = QColorDialog.getColor(QColor(getattr(self.look, key)), self, label)
+        initial = getattr(self.look, key)
+        c = QColorDialog.getColor(QColor("#f07a2a" if initial == "auto" else initial), self, label)
         if c.isValid():
             self.change(**{key: c.name()})
 
     def mark(self) -> None:
+        self.auto_ring.setChecked(self.look.ring == "auto")
         for buttons, value in ((self.accents, self.look.accent), (self.rings, self.look.ring)):
             for b in buttons:
                 b.setChecked(b.colour.lower() == value.lower())
@@ -3878,12 +4451,13 @@ class AdvancedPage(QWidget):
         row.addWidget(b2)
         c.addWidget(text)
         c.addLayout(row)
-        self.others_box = QGroupBox("Other controllers")
-        QVBoxLayout(self.others_box)
-        self.show_others()
+        self.pins_box = QGroupBox("Settings for each controller")
+        QVBoxLayout(self.pins_box)
+        self.show_pins()
         self.find_box = FindBox()
-        self.tools = scrolling(checks, self.others_box, self.find_box, backup_box(), self.rumble_box(),
-                               DriftCheck(main))
+        self.drift = DriftCheck(main)
+        self.tools = scrolling(self.drift, checks, self.pins_box, self.find_box,
+                               backup_box(), self.rumble_box())
 
         check = QCheckBox("Check for new versions of Buff (once a day, asks GitHub; nothing "
                           "about you is sent)")
@@ -4023,182 +4597,68 @@ class AdvancedPage(QWidget):
             where = ""
         self.report_note.setText(f"Copied{where}. Paste it into a new issue on GitHub.")
 
-    def show_others(self) -> None:
-        """Xbox, PlayStation and other pads: which ones Buff drives, and a switch for each."""
-        old = getattr(self, "others_inner", None)
-        if old is not None:  # built afresh each time: one widget out, a new one in
-            self.others_box.layout().removeWidget(old)
+    def show_pins(self) -> None:
+        """Settings per controller: one can keep a profile of its own (a friend's SCUF, a
+        kid's), whatever game runs; the rest follow the game. Built afresh each time."""
+        old = getattr(self, "pins_inner", None)
+        if old is not None:  # one widget out, a new one in
+            self.pins_box.layout().removeWidget(old)
             old.hide()
             old.deleteLater()
-        self.others_inner = QWidget()
-        self.others_col = QVBoxLayout(self.others_inner)
-        self.others_col.setContentsMargins(0, 0, 0, 0)
-        self.others_box.layout().addWidget(self.others_inner)
-        intro = QLabel("Buff can drive any gamepad Linux knows: Xbox, PlayStation, Switch Pro, "
-                       "8BitDo and others. It asks when it first sees one. If one's buttons come "
-                       "out wrong, Check the button layout (above) teaches it.")
-        intro.setWordWrap(True)
-        self.others_col.addWidget(intro)
-        picks = generic.choices()
-        if not picks:
-            self.others_col.addWidget(theme.muted(QLabel("None yet.")))
-        on_now = self.controllers_on()
-        # A table: each controller's name, whether it's on, what Buff does with it, and its
-        # buttons right beside it (not across the page)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setColumnStretch(5, 1)
-        width = max(QPushButton(t).sizeHint().width() for t in ("Use with Buff", "Leave it"))
-        for r, (ids, use) in enumerate(sorted(picks.items())):
-            try:
-                vendor = int(ids.split(":")[0], 16)
-            except ValueError:
-                continue
-            name = QLabel(f"<b>{generic.nice_name('', vendor)}</b>")
-            grid.addWidget(name, r, 0)
-            where = theme.muted(QLabel(ids))
-            grid.addWidget(where, r, 1)
-            if ids in on_now:  # the one in your hands stands out
-                here_now = QLabel(f"● on now, {on_now[ids]}")
-                here_now.setStyleSheet(f"color: {T.good}; font-weight: bold")
-            else:
-                here_now = theme.muted(QLabel("off"))
-            grid.addWidget(here_now, r, 2)
-            grid.addWidget(QLabel("Buff drives it" if use else "Left as Linux sees it"), r, 3)
-            buttons = QHBoxLayout()
-            flip = QPushButton("Leave it" if use else "Use with Buff")
-            flip.setFixedWidth(width)
-            flip.clicked.connect(lambda _c=False, i=ids, u=use: self.flip_other(i, not u))
-            buttons.addWidget(flip)
-            gone = QPushButton("Forget")
-            gone.setToolTip(tip_text("Take it off this list, with any settings given to it. "
-                                     "If it's switched on, Buff lets go of it and asks again."))
-            gone.clicked.connect(lambda _c=False, i=ids: self.forget_other(i))
-            buttons.addWidget(gone)
-            grid.addLayout(buttons, r, 4)
-        self.others_col.addLayout(grid)
-        self.show_pads_rule(picks)
-        self.show_pins()
-
-    def show_pads_rule(self, picks: dict[str, bool]) -> None:
-        """Steam and most games can also read PlayStation and Switch pads directly, past
-        Buff (see generic.PADS_RULE): offer the rule that stops it, for the chosen pads."""
-        want = {i for i, use in picks.items() if use}
-        have = generic.pads_rule_ids()
-        if not want and not have:
-            return
-        if generic.pads_rule_current(picks):
-            done = QLabel("Games read these pads only through Buff. (After changing this, "
-                          "unplug a pad and plug it back in, or switch it off and on.)")
-            done.setWordWrap(True)
-            self.others_col.addWidget(theme.muted(done))
-            return
-        note = QLabel("Steam and many games can also read some pads directly (PlayStation and "
-                      "Switch ones especially), so a press may arrive twice: from the pad and "
-                      "from Buff. Buff can stop that for the pads it drives. The same small rule "
-                      "lets Buff read an Xbox controller's Share button on Bluetooth.")
-        note.setWordWrap(True)
-        self.others_col.addWidget(note)
-        text = generic.pads_rule_text(picks)
-        if not shutil.which("pkexec"):
-            self.others_col.addWidget(theme.muted(QLabel(
-                f"(Needs pkexec to ask for your password: put this in {generic.PADS_RULE})")))
-            return
-        button = QPushButton("Stop games reading them directly (asks for your password)" if text
-                             else "Let games read them directly again (asks for your password)")
-        button.clicked.connect(lambda: self.install_pads_rule(text, button))
-        self.others_col.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-
-    def install_pads_rule(self, text: str, button: QPushButton) -> None:
-        staged = status.RUNTIME / "buff-pads.rules"
-        try:
-            staged.write_text(text)
-        except OSError as e:
-            button.setText(f"Couldn't prepare it: {e.strerror}")
-            return
-        button.setEnabled(False)
-        button.setText("A password window should appear…")
-        proc = QProcess(self)
-
-        def done(code: int, _status) -> None:
-            staged.unlink(missing_ok=True)
-            if code != 0:
-                button.setEnabled(True)
-                button.setText(f"That didn't work (code {code}): try again")
-                return
-            self.show_others()
-            QMessageBox.information(self, "Buff", "Done. Unplug each pad and plug it back in "
-                                    "(or switch it off and on) for this to reach it.")
-        proc.finished.connect(done)
-        proc.start("pkexec", generic.pads_rule_command(text, str(staged)))
-
-    @staticmethod
-    def controllers_on() -> dict[str, str]:
-        """The controllers on now: ids -> how they're connected ('wireless' / 'wired')."""
-        return {c["ids"]: str(c.get("connection")) for c in status.read().get("controllers") or []
-                if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection")}
-
-    def show_pins(self) -> None:
-        """Settings per controller: one can keep a profile of its own (a friend's pad, a
-        kid's), whatever game runs; the rest follow the game."""
+        self.pins_inner = QWidget()
+        col = QVBoxLayout(self.pins_inner)
+        col.setContentsMargins(0, 0, 0, 0)
+        self.pins_box.layout().addWidget(self.pins_inner)
         here = {}
         for c in status.read().get("controllers") or []:
             if isinstance(c, dict) and isinstance(c.get("ids"), str) and c.get("connection"):
                 here[c["ids"]] = c.get("name") or c["ids"]
-        pins = generic.pins()
-        for ids in pins:
-            try:
-                here.setdefault(ids, f"{generic.nice_name('', int(ids.split(':')[0], 16))} (off)")
-            except ValueError:
-                here.setdefault(ids, f"{ids} (off)")
-        if not here:
-            return
-        title = QLabel("<b>Settings for each controller</b>")
-        self.others_col.addWidget(title)
+        pinned = {k: v for k, v in pins.pins().items() if is_scuf_ids(k.split("@")[0])}
+        local = pins.pins(pins.local_path())
+        for c in status.read().get("controllers") or []:
+            key = c.get("instance")
+            if key and c.get("ids") in here:
+                here[key] = f"Player {c['player']} · {here[c['ids']]}"
+                if key in local:
+                    pinned[key] = local[key]
+        for ids in list(pinned):
+            here.setdefault(ids, f"{model_name(ids)} (off)")
         hint = QLabel("Normally every controller uses the settings of the game that's running. "
-                      "Pick a profile here to give one controller its own settings for every game.")
+                      "Give a model its own profile, or override it for one connected player. "
+                      "A choice for one controller follows it when it reconnects.")
         hint.setWordWrap(True)
-        self.others_col.addWidget(theme.muted(hint))
+        col.addWidget(theme.muted(hint))
+        if not here:
+            col.addWidget(theme.muted(QLabel("Switch a controller on to choose its settings.")))
+            return
         games = profiles.profiles()
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setColumnStretch(3, 1)
         for r, (ids, name) in enumerate(sorted(here.items())):
-            grid.addWidget(QLabel(f"<b>{name}</b>"), r, 0)
-            grid.addWidget(theme.muted(QLabel(ids)), r, 1)
+            label = QLabel()
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setText(name)
+            grid.addWidget(label, r, 0)
+            grid.addWidget(theme.muted(QLabel("This controller" if "@" in ids else "Model")), r, 1)
             pick = QComboBox()
-            pick.addItem("Follow the game", "")
+            if "@" in ids:
+                pick.addItem("Use model default", "")
+            pick.addItem("Follow the game", "auto" if "@" in ids else "")
             for pid, game in games.items():
                 pick.addItem(f"Always: {game}", pid)
-            if pins.get(ids) and pick.findData(pins[ids]) < 0:
-                pick.addItem("Always: a deleted profile", pins[ids])
-            pick.setCurrentIndex(max(0, pick.findData(pins.get(ids, ""))))
+            if pinned.get(ids) and pick.findData(pinned[ids]) < 0:
+                pick.addItem("Always: a deleted profile", pinned[ids])
+            pick.setCurrentIndex(max(0, pick.findData(pinned.get(ids, ""))))
             pick.currentIndexChanged.connect(lambda _i, i=ids, c=pick: self.pin(i, c.currentData()))
             grid.addWidget(pick, r, 2)
-        self.others_col.addLayout(grid)
+        col.addLayout(grid)
 
     def pin(self, ids: str, profile: str) -> None:
         try:
-            generic.pin(ids, profile or None)
-        except OSError:
-            pass
-
-    def forget_other(self, ids: str) -> None:
-        try:
-            generic.forget(ids)
-        except OSError:
-            pass
-        caps.forget_seen(ids)  # off the Test tab's list too
-        status.forget_last_seen(ids)  # and the Find box
-        self.show_others()
-
-    def flip_other(self, ids: str, use: bool) -> None:
-        try:
-            vendor, product = (int(x, 16) for x in ids.split(":"))
-            generic.choose(vendor, product, use)
-        except (OSError, ValueError):
-            pass
-        self.show_others()
+            pins.pin(ids, profile or None, pins.local_path() if "@" in ids else None)
+        except OSError as exc:
+            QMessageBox.warning(self.pins_inner, "Profile not saved", str(exc))
 
     def rumble_box(self) -> QGroupBox:
         box = QGroupBox("Rumble")
@@ -4270,6 +4730,73 @@ class ToolWindow(calibrate.Window):
         super().closeEvent(event)
 
 
+class PlayerStatus(QFrame):
+    """One player's connection, power and signal stay together across tabs."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("playerStatus")
+        grid = QGridLayout(self)
+        grid.setContentsMargins(12, 6, 12, 6)
+        grid.setVerticalSpacing(0)
+        self.name = QLabel()
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.player = QLabel()
+        self.player.setProperty("role", "accent")
+        self.connection = theme.muted(QLabel())
+        grid.addWidget(self.player, 0, 0)
+        grid.addWidget(self.name, 0, 1)
+        grid.addWidget(self.connection, 0, 2)
+        grid.setColumnStretch(1, 1)
+        row = QHBoxLayout()
+        row.setSpacing(5)
+        self.icon, self.power = QLabel(), QLabel()
+        self.bars, self.signal = QLabel(), QLabel()
+        for w in (self.icon, self.power, self.bars, self.signal):
+            row.addWidget(w)
+        row.insertSpacing(2, 8)
+        row.addStretch()
+        grid.addLayout(row, 1, 0, 1, 3)
+
+    def show_player(self, c):
+        from buff import batteryicon
+        self.player.setText(f"P{c['player']}")
+        self.name.setText(c.get("name") or "Controller")
+        self.name.setToolTip(self.name.text())
+        self.connection.setText(connection_word(c))
+        state, why = batteryicon.state_of(c)
+        level = c.get("battery")
+        self.icon.setPixmap(batteryicon.pixmap(level, state, True, 24))
+        self.power.setText(f"{level}%" if level is not None else "—")
+        for w in (self.power, self.icon):
+            w.setToolTip(battery_text(c) + " " + why if level is not None else why or "Battery unavailable")
+        wireless = c.get("connection") == "wireless"
+        for w in (self.bars, self.signal):
+            w.setVisible(wireless)
+        if wireless:
+            sig = c.get("signal")
+            self.bars.setPixmap(batteryicon.signal_pixmap(sig["bars"] if sig else None, 20))
+            self.signal.setText(sig["words"] if sig else "Checking…")
+            for w in (self.bars, self.signal):
+                w.setToolTip(signal_tip(c))
+
+
+def signal_tip(c):
+    sig = c.get("signal")
+    if not sig:
+        return "Buff is measuring response times."
+    tip = f"Wireless signal: {sig['words']}."
+    if sig.get("ms") is not None:
+        tip += f" Response time about {sig['ms']} ms."
+    tip += f" Missed {sig['missed']} of the last {sig['of']} checks."
+    if sig["bars"] < 3:
+        tip += " Try moving closer to the receiver."
+    if c.get("dropouts"):
+        tip += f" Recent dropouts: {c['dropouts']}."
+    return tip
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -4285,15 +4812,33 @@ class MainWindow(QMainWindow):
         # a long line is cut off (whole in its tooltip) rather than widening the window
         self.driver_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.driver_label.setMinimumWidth(120)
-        self.driver_button = QPushButton()
-        self.driver_button.clicked.connect(self.toggle_driver)
         top = QHBoxLayout()
+        top.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(QIcon(ICON).pixmap(34, 34))
+        top.addWidget(logo)
+        brand = QLabel("Buff")
+        brand.setObjectName("brand")
+        top.addWidget(brand)
+        top.addSpacing(8)
+        top.addWidget(self.driver_label, 1)
+        actions = QPushButton("Driver")
+        menu = QMenu(actions)
+        menu.setToolTipsVisible(True)
+        self.driver_button = menu.addAction("Stop driver", self.toggle_driver)
+        self.restart_button = menu.addAction("Restart Buff", self.restart_buff)
+        self.restart_button.setToolTip("Restart the driver, tray and overlay. Input pauses briefly.")
+        menu.addSeparator()
+        self.quit_button = menu.addAction("Quit Buff", self.quit_buff)
+        self.quit_button.setToolTip("Stop the driver, tray and overlay. " + device.stopped_effect())
+        actions.setMenu(menu)
         # The battery at a glance: level, charging, full, draining, or a charging problem.
         self.power_icon = QLabel()
         self.power_text = QLabel()
         self.signal_icon = QLabel()  # wireless only: how good the connection is
         self.signal_text = QLabel()
-        self.connection = QLabel()  # Wired / Wireless, at the very start of the bar
+        self.connection = QLabel()
+        self.connection.setObjectName("connection")
         self.connection.setVisible(False)
         top.addWidget(self.connection)
         for w in (self.power_icon, self.power_text, self.signal_icon, self.signal_text):
@@ -4301,29 +4846,15 @@ class MainWindow(QMainWindow):
             w.setVisible(False)
         self.off_button = QPushButton("Switch off")
         self.off_button.setToolTip(tip_text(
-            "Switches the wireless controllers off. A SCUF goes about 5 seconds after it's put "
-            "down; a Bluetooth controller of another make goes at once. Press its home button "
-            "to switch it on again. Wireless only: on the cable, USB keeps it on."))
+            "Switches the wireless controllers off, about 5 seconds after each is put "
+            "down. Press its SCUF button to switch it on again. Wireless only: on the cable, USB keeps it on."))
         self.off_button.clicked.connect(self.switch_off)
         self.off_button.setVisible(False)
         top.addWidget(self.off_button)
-        top.addSpacing(8)
-        top.addWidget(self.driver_label, 1)
-        top.addWidget(self.driver_button)
-        self.restart_button = QPushButton("Restart Buff")
-        self.restart_button.setToolTip(tip_text(
-            "Restarts the driver, the tray icon and the Quick Menu Overlay, for when something is "
-            "stuck. Input pauses for a second, so not mid-fight."))
-        self.restart_button.clicked.connect(self.restart_buff)
-        top.addWidget(self.restart_button)
-        self.quit_button = QPushButton("Quit Buff")
-        self.quit_button.setToolTip(tip_text(
-            "Stops the driver, the tray icon and the Quick Menu Overlay until you start them again "
-            "(Start driver, the Buff app, or your next login). Until then, "
-            + device.stopped_effect() + "."))
-        self.quit_button.clicked.connect(self.quit_buff)
-        top.addWidget(self.quit_button)
+        top.addWidget(actions)
         tabs = QTabWidget()
+        tabs.setObjectName("mainTabs")
+        tabs.tabBar().setObjectName("mainNav")
         self.tabs = tabs
         self.test = TestPage()
         tabs.addTab(self.test, "Test")
@@ -4333,6 +4864,10 @@ class MainWindow(QMainWindow):
         self.test.mirrors.append(self.appearance.preview)  # the same controller there too
         tabs.addTab(self.appearance, "Appearance")
         self.advanced = AdvancedPage(self)
+        self.test.check_sticks.clicked.connect(self.check_drift)
+        self.test.view.interactive = True
+        self.test.view.setToolTip("Click a button to edit its mapping in the selected settings profile.")
+        self.test.view.clicked.connect(self.map_button)
         fold_descriptions(self.advanced.tools)
         fold_descriptions(self.advanced.help)
         tabs.addTab(self.advanced.tools, "Tools")
@@ -4351,35 +4886,22 @@ class MainWindow(QMainWindow):
         reopen.clicked.connect(self.reopen)
         stale_row.addWidget(reopen)
         self.stale.setVisible(False)
-        self.offer = QFrame()
-        self.offer.setObjectName("savebar")
-        offer_row = QHBoxLayout(self.offer)
-        offer_row.setContentsMargins(12, 6, 12, 6)
-        self.offer_text = QLabel()
-        self.offer_text.setWordWrap(True)
-        offer_row.addWidget(self.offer_text, 1)
-        use = QPushButton("Use with Buff")
-        use.setObjectName("primary")
-        use.setToolTip(tip_text("Buff reads this controller and games see Buff's pad instead: "
-                                "remapping, profiles, macros and the Quick Menu all work with it."))
-        use.clicked.connect(lambda: self.choose_controller(True))
-        leave = QPushButton("Leave it")
-        leave.setToolTip(tip_text("Buff won't touch it, and won't ask again. Tools → Other "
-                                  "controllers changes this."))
-        leave.clicked.connect(lambda: self.choose_controller(False))
-        offer_row.addWidget(use)
-        offer_row.addWidget(leave)
-        self.offer.setVisible(False)
-        self.offered: dict | None = None
         self.code_stamp = code_stamp()
         self.new_code_seen: tuple | None = None  # new files noticed, waiting for them to settle
         self.file_seen: tuple | None = None  # (file, when changed) of the settings on show
         col = QVBoxLayout()
         col.addLayout(top)
+        self.players_bar = QWidget()
+        self.players_grid = QGridLayout(self.players_bar)
+        self.players_grid.setContentsMargins(0, 0, 0, 0)
+        self.player_tiles = []
+        self.players_bar.hide()
+        col.addWidget(self.players_bar)
         col.addWidget(self.stale)
-        col.addWidget(self.offer)
         col.addWidget(self.update_label)
         col.addWidget(tabs, 1)
+        col.setContentsMargins(16, 12, 16, 12)
+        col.setSpacing(12)
         root = QWidget()
         root.setLayout(col)
         self.setCentralWidget(root)
@@ -4414,6 +4936,28 @@ class MainWindow(QMainWindow):
             self.stale.setVisible(True)
             return
         self.reopen(asked=True)
+
+    def map_button(self, key):
+        page = self.settings
+        combo = page.main_combos.get(key) or page.combos.get(key)
+        if combo is None:
+            return
+        self.tabs.setCurrentWidget(page)
+        page.search.clear()
+        page.go("Main buttons" if key in page.main_combos else "Extra buttons")
+        page.pages.currentWidget().ensureWidgetVisible(combo)
+        combo.setFocus()
+        if key in page.sound_reserved:
+            page.say("This button is an overlay shortcut. Change the shortcut under Settings → Overlay first.", T.warn)
+        elif combo.isVisible():
+            combo.showPopup()
+
+    def check_drift(self):
+        self.tabs.setCurrentWidget(self.advanced.tools)
+        drift = self.advanced.drift
+        self.advanced.tools.ensureWidgetVisible(drift)
+        if not drift.timer.isActive():
+            drift.start()
 
     def check_settings_file(self) -> None:
         """Settings changed elsewhere (the Quick Menu Overlay, a shortcut on the controller):
@@ -4496,50 +5040,6 @@ class MainWindow(QMainWindow):
                 "get it and run install.sh again. Your settings are kept.")
             self.update_label.setVisible(True)
 
-    def show_offer(self, note: dict) -> None:
-        """A gamepad Buff could drive but hasn't been told to: offer it, one at a time."""
-        ask = next((m for m in note.get("unrecognised") or [] if m.get("how") == "ask"
-                    and isinstance(m.get("ids"), str) and ":" in m["ids"]), None)
-        self.offered = ask
-        if ask:
-            self.offer_text.setText(
-                f"<b>Buff found a {ask['name']}.</b> It works as it always has. Use it with Buff "
-                "to remap it, give it game profiles and open the Quick Menu with it?")
-        self.offer.setVisible(bool(ask))
-
-    def choose_controller(self, use: bool) -> None:
-        m = self.offered
-        if not m:
-            return
-        try:
-            vendor, product = (int(x, 16) for x in m["ids"].split(":"))
-            generic.choose(vendor, product, use)
-        except (OSError, ValueError) as e:
-            self.offer_text.setText(f"Couldn't save that: {e}")
-            return
-        self.offer.setVisible(False)
-        self.advanced.show_others()
-        if not use:
-            return
-        lines = [f"Buff takes over the {m['name']} within a few seconds."]
-        c = tuning.load(tuning.CONFIG_PATH)
-        if c.menu_button == "none":
-            c.menu_button = tuning.HOME_HOLD
-            try:
-                tuning.save(c, tuning.CONFIG_PATH)
-                lines.append("Hold its Guide / PS button for half a second to open the Quick "
-                             "Menu (a quick press still goes to the game). Settings → Quick Menu "
-                             "Overlay changes this.")
-            except OSError:
-                pass
-        steam = {"054c": "Steam Input for PlayStation controllers", "057e": "Steam Input for Switch Pro controllers"}
-        if m["ids"][:4] in steam:
-            lines.append("Steam and many games can also read these controllers directly, so a "
-                         "press may arrive twice. Tools → Other controllers can stop that (it asks "
-                         f"for your password once). Or turn off <i>{steam[m['ids'][:4]]}</i> in "
-                         "Steam → Settings → Controller (Buff's pad is an Xbox one to Steam).")
-        QMessageBox.information(self, "Buff", "<p>" + "</p><p>".join(lines) + "</p>")
-
     def adapt(self, found: dict | None) -> None:
         """Follow the connected controller everywhere (see SettingsPage.adapt)."""
         if getattr(self, "adapted", "unset") == found:
@@ -4565,28 +5065,34 @@ class MainWindow(QMainWindow):
             self.driver_label.setText(f"{theme.dot(T.warn)} Driver not installed "
                                       "(run install.sh)")
             self.driver_button.setVisible(False)
+            self.show_power({})
             self.connection.setVisible(False)
             self.off_button.setVisible(False)
             return
         on = driver_active()
-        self.show_power(status.read() if on else {})
         note = status.read() if on else {}
+        self.show_power(note)
         self.show_connection(note)
         if hasattr(self, "find_box"):  # (built with the Tools tab)
             self.find_box.show_note(note)
         self.adapt(caps.current(note))
-        here = tuple(sorted(c["ids"] for c in note.get("controllers") or []
+        here = tuple(sorted((c["ids"], c.get("player", 0), c.get("binding", "")) for c in note.get("controllers") or []
                             if isinstance(c, dict) and c.get("connection") and isinstance(c.get("ids"), str)))
         if here != getattr(self, "controllers_here", None):
             self.controllers_here = here
-            self.advanced.show_others()
-        self.show_offer(note)
+            self.advanced.show_pins()
         self.off_button.setVisible(bool(note.get("connected")) and bool(self.switchable(note)))
-        self.driver_label.setText(
-            f"{theme.dot(T.good)} Driver running: games see a standard Xbox pad"
-            + controller_summary(status.read())
-            if on else f"{theme.dot(T.muted)} Driver stopped: {device.stopped_effect()}")
-        tip = self.driver_label.text()
+        if on:
+            count = len(note.get("controllers") or [])
+            summary = (f"{count} controllers connected" if count > 1 else
+                       "Connected" if note.get("connected") else "Waiting for a controller")
+            if note.get("profile"):
+                summary += "  ·  " + str(note.get("profile_name") or note["profile"])
+            self.driver_label.setText(f"{theme.dot(T.good)}  {summary}")
+            tip = "Driver running. Games see a standard Xbox pad." + controller_summary(note)
+        else:
+            self.driver_label.setText(f"{theme.dot(T.muted)}  Driver stopped")
+            tip = device.stopped_effect()
         firmware = [f"P{c.get('player', 1)} {c['firmware']}" for c in
                     status.read().get("controllers") or [] if c.get("firmware")] if on else []
         if firmware:
@@ -4596,27 +5102,52 @@ class MainWindow(QMainWindow):
         self.driver_button.setText("Stop driver" if on else "Start driver")
         self.driver_button.setVisible(True)
 
-    def show_power(self, note: dict) -> None:
-        """The battery icon at the top: with several controllers, a problem first, then
-        whichever battery is lowest."""
-        from buff import battery, batteryicon
-        players = [c for c in note.get("controllers") or [] if c.get("battery") is not None
-                   or batteryicon.state_of(c)[0] == battery.PROBLEM]
-        self.show_signal(note)
-        if not note.get("connected") or not players:
-            self.power_icon.setVisible(False)
-            self.power_text.setVisible(False)
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "player_tiles"):
+            self.layout_players()
+
+    def layout_players(self):
+        count = len(self.player_tiles)
+        columns = min(count, max(1, int((self.width() - 32) / (228 * T.scale))))
+        if (count, columns) == getattr(self, "_tile_layout", None):
             return
-        pick = min(players, key=lambda c: (batteryicon.state_of(c)[0] != battery.PROBLEM,
-                                           c.get("battery") if c.get("battery") is not None else 101))
+        self._tile_layout = count, columns
+        for i, tile in enumerate(self.player_tiles):
+            self.players_grid.removeWidget(tile)
+            self.players_grid.addWidget(tile, i // columns, i % columns)
+        for i in range(self.players_grid.columnCount()):
+            self.players_grid.setColumnStretch(i, int(i < columns))
+
+    def show_power(self, note: dict) -> None:
+        from buff import battery, batteryicon
+        players = TestPage.controllers(note) if note.get("connected") else []
+        multiple = len(players) > 1
+        tiles = players if multiple else []
+        while len(self.player_tiles) > len(tiles):
+            old = self.player_tiles.pop()
+            self.players_grid.removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        while len(self.player_tiles) < len(tiles):
+            self.player_tiles.append(PlayerStatus())
+        for tile, player in zip(self.player_tiles, tiles):
+            tile.show_player(player)
+        self.layout_players()
+        self.players_bar.setVisible(multiple)
+        pick = players[0] if len(players) == 1 else {}
+        self.show_signal(pick)
+        if pick.get("battery") is None and batteryicon.state_of(pick)[0] != battery.PROBLEM:
+            self.power_icon.hide()
+            self.power_text.hide()
+            return
         state, why = batteryicon.state_of(pick)
         level = pick.get("battery")
         words = {battery.CHARGING: "charging", battery.FULL: "full",
                  battery.PROBLEM: "charging problem"}.get(state, "")
         if state == battery.DRAINING and pick.get("hours_left"):
             words = battery.describe(pick["hours_left"])
-        who = f"P{pick['player']} " if len(players) > 1 else ""
-        text = who + (f"{level}%" if level is not None else "") + (f" · {words}" if words else "")
+        text = (f"{level}%" if level is not None else "") + (f" · {words}" if words else "")
         self.power_icon.setPixmap(batteryicon.pixmap(level, state, True, 28))
         self.power_text.setText(text)
         tip = f"Controller battery: {why}"
@@ -4632,11 +5163,9 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def switchable(note: dict) -> list[dict]:
-        """The controllers Switch off can switch off: wireless SCUFs (their own command) and
-        other makes on Bluetooth (by ending the connection)."""
+        """The controllers Switch off can switch off: the wireless ones."""
         return [c for c in note.get("controllers") or [] if isinstance(c, dict)
-                and c.get("connection") == "wireless"
-                and (is_scuf_entry(c) or "switch_off" in ((c.get("can") or {}).get("features") or []))]
+                and c.get("connection") == "wireless"]
 
     def switch_off(self) -> None:
         """Ask the driver to switch the wireless controllers off."""
@@ -4646,8 +5175,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Buff", f"Couldn't ask the driver: {e}")
             return
         self.off_button.setEnabled(False)
-        scuf = any(is_scuf_entry(c) for c in self.switchable(status.read()))
-        self.off_button.setText("Put it down…" if scuf else "Switching off…")
+        self.off_button.setText("Put it down…")
 
         def ready() -> None:
             self.off_button.setEnabled(True)
@@ -4655,49 +5183,28 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(10000, ready)
 
     def show_connection(self, note: dict) -> None:
-        text = connection_text(note)
+        text = "" if len(TestPage.controllers(note)) > 1 else connection_text(note)
         self.connection.setVisible(bool(text))
         if not text:
             return
         self.connection.setText(text)
-        self.connection.setStyleSheet(
-            f"QLabel {{ border: 1px solid {T.accent}; border-radius: 11px; padding: 1px 9px;"
-            f" background: transparent; color: {T.accent}; font-weight: 600; }}")
         self.connection.setToolTip(
-            "How the controller is connected: by its USB cable (wired) or without one (a "
-            "wireless receiver or Bluetooth)." if " · " not in text else
-            "How each controller is connected: by its USB cable (wired) or without one (a "
-            "wireless receiver or Bluetooth).")
+            "How the controller is connected: by its USB cable (wired) or through its "
+            "wireless receiver." if " · " not in text else
+            "How each controller is connected: by its USB cable (wired) or through its "
+            "wireless receiver.")
 
-    def show_signal(self, note: dict) -> None:
+    def show_signal(self, player: dict) -> None:
         from buff import batteryicon
-        # (timed on a SCUF's settings channel: other makes have no such thing to time)
-        wireless = [c for c in note.get("controllers") or []
-                    if c.get("connection") == "wireless" and is_scuf_entry(c)]
-        if not note.get("connected") or not wireless:
-            self.signal_icon.setVisible(False)
-            self.signal_text.setVisible(False)
-            return
-        # with several, the weakest connection
-        pick = min(wireless, key=lambda c: (c.get("signal") or {}).get("bars", 4))
-        sig = pick.get("signal")
-        self.signal_icon.setPixmap(batteryicon.signal_pixmap(sig["bars"] if sig else None, 24))
-        self.signal_text.setText(sig["words"] if sig else "checking…")
-        if sig:
-            tip = (f"Wireless signal: {sig['words']}. The controller answered in about {sig['ms']} ms"
-                   if sig.get("ms") is not None else f"Wireless signal: {sig['words']}")
-            tip += (f", and missed {sig['missed']} of the last {sig['of']} checks." if sig["missed"]
-                    else " every time lately.")
-            if sig["bars"] < 3:
-                tip += " Moving closer to the receiver, or giving it a clear line of sight (a USB extension cable helps), makes it stronger."
-        else:
-            tip = "Wireless signal: Buff times the controller's answers for about 10 seconds first."
-        if pick.get("dropouts"):
-            n = pick["dropouts"]
-            tip += f" The connection dropped {n} time{'s' if n > 1 else ''} in the last 30 minutes."
-        for w in (self.signal_icon, self.signal_text):
-            w.setToolTip(tip)
-            w.setVisible(True)
+        visible = player.get("connection") == "wireless"
+        self.signal_icon.setVisible(bool(visible))
+        self.signal_text.setVisible(bool(visible))
+        if visible:
+            sig = player.get("signal")
+            self.signal_icon.setPixmap(batteryicon.signal_pixmap(sig["bars"] if sig else None, 24))
+            self.signal_text.setText(sig["words"] if sig else "checking…")
+            for w in (self.signal_icon, self.signal_text):
+                w.setToolTip(signal_tip(player))
 
     def toggle_driver(self) -> None:
         from buff import programs

@@ -62,6 +62,8 @@ class VirtualMouse:
                                name=MOUSE_NAME, vendor=0x1209, product=0xB0FE, version=1,
                                bustype=E.BUS_VIRTUAL)
         self.down: set[int] = set()
+        self._held: dict[int, set[int]] = {}
+        self._owner = 0
         self.carry = [0.0, 0.0, 0.0, 0.0]  # fractions of a pixel / scroll step not yet sent
         self.last = None
 
@@ -74,13 +76,28 @@ class VirtualMouse:
     def fd(self) -> int:
         return self.ui.fd
 
+    def view(self, owner: int) -> VirtualMouse:
+        """Independent motion timing, shared physical buttons."""
+        view = VirtualMouse(self.ui)
+        view._held, view._owner = self._held, owner
+        return view
+
+    def buttons(self, want: set[int]) -> bool:
+        others = set().union(*(held for n, held in self._held.items() if n != self._owner))
+        changed = (self.down ^ want) - others
+        for code in changed:
+            self.ui.write(E.EV_KEY, code, int(code in want))
+        self.down = self._held[self._owner] = want
+        return bool(changed)
+
     def release(self) -> None:
-        for code in self.down:
-            self.ui.write(E.EV_KEY, code, 0)
-        if self.down:
+        if not self._owner:
+            self.down = set().union(*self._held.values())
+            self._held.clear()
+        if self.buttons(set()):
             self.ui.syn()
-        self.down = set()
         self.last = None
+        self.carry = [0.0] * 4
 
     def close(self) -> None:
         self.release()
@@ -127,10 +144,7 @@ class Desktop:
         want = {code for name, code in MOUSE_KEYS.items() if name in pressed}
         if rt > 0.5:
             want.add(E.BTN_LEFT)
-        for code in want ^ m.down:
-            m.ui.write(E.EV_KEY, code, int(code in want))
-            changed = True
-        m.down = want
+        changed |= m.buttons(want)
         if changed:
             m.ui.syn()
         return {code for name, code in DESKTOP_KEYS.items() if name in pressed}
@@ -140,9 +154,9 @@ LOOK_PIXELS_PER_SECOND = 1600  # keyboard mode's view turning at full tilt, befo
 WASD_AT = 0.45                 # how far a stick goes before W, A, S or D is pressed
 
 
-def gyro_mouse(m: VirtualMouse, dx: float, dy: float) -> None:
-    """Gyro aiming by mouse: move by these many steps (fractions carried over)."""
-    carry = getattr(m, "gyro_carry", [0.0, 0.0])
+def mouse_move(m: VirtualMouse, dx: float, dy: float) -> None:
+    """Move the mouse by these many steps (fractions carried over), as flick stick turns."""
+    carry = getattr(m, "move_carry", [0.0, 0.0])
     moved = False
     for i, (code, amount) in enumerate(((E.REL_X, dx), (E.REL_Y, dy))):
         carry[i] += amount
@@ -151,7 +165,7 @@ def gyro_mouse(m: VirtualMouse, dx: float, dy: float) -> None:
             carry[i] -= whole
             m.ui.write(E.EV_REL, code, whole)
             moved = True
-    m.gyro_carry = carry
+    m.move_carry = carry
     if moved:
         m.ui.syn()
 
@@ -179,10 +193,7 @@ def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float
         want.add(E.BTN_LEFT)
     if lt > 0.5:
         want.add(E.BTN_RIGHT)
-    for code in want ^ m.down:
-        m.ui.write(E.EV_KEY, code, int(code in want))
-        changed = True
-    m.down = want
+    changed |= m.buttons(want)
     if changed:
         m.ui.syn()
     keys = set()
@@ -200,3 +211,21 @@ def keyboard_mode(m: VirtualMouse, lx: int, ly: int, rx: int, ry: int, lt: float
 
 def macro_steps(c: tuning.Config, target: str) -> list[tuple[frozenset[str], int]]:
     return tuning.parse_macro(c.macros.get(target.split(":", 1)[1], "")) or []
+
+
+
+class FlickStick:
+    """Right stick up is forward. A flick turns once, then rim motion turns relatively."""
+    angle = None
+
+    def turn(self, x, y, pixels):
+        radius = math.hypot(x, y) / 32768
+        if radius < .55:
+            self.angle = None
+            return 0
+        if self.angle is None and radius < .85:
+            return 0
+        angle = math.atan2(x, -y)
+        delta = angle if self.angle is None else math.remainder(angle - self.angle, math.tau)
+        self.angle = angle
+        return delta * pixels / math.tau

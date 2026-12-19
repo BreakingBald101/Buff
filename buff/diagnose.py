@@ -10,6 +10,7 @@ from __future__ import annotations
 import glob
 import os
 import platform
+import re
 import select
 import subprocess
 import sys
@@ -47,6 +48,8 @@ def scrub(text: str) -> str:
     """Take the home folder and user name out of text that goes into a report."""
     home = str(Path.home())
     user = os.environ.get("USER") or os.path.basename(home)
+    text = re.sub(r"(?i)(?<![a-z0-9])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![0-9a-f])",
+                  "<device>", text)
     text = text.replace(home, "~")
     if len(user) >= 3:
         text = text.replace(user, "<user>")
@@ -79,24 +82,6 @@ def _run(*cmd: str) -> str:
                               errors="replace").stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
-
-
-def _other_gamepads() -> list[str]:
-    """Other makes' pads Linux sees: what Buff makes of each (its driver decides how the
-    buttons come in)."""
-    from buff import generic
-    try:
-        found = generic.find()
-    except Exception as e:  # noqa: BLE001 - a report must still come out
-        return ["", f"Other gamepads: couldn't look ({e})"]
-    out = []
-    for m in found:
-        driver = generic.driver_of(m.node) or "?"
-        how = {"generic": "Buff drives it", "taught": "Buff drives it (taught layout)",
-               "ask": "not asked yet", "left": "left as Linux sees it"}.get(m.how, m.how)
-        out.append(f"- {m.name} ({m.vendor:04x}:{m.product:04x}), {m.connection}, "
-                   f"Linux driver {driver}, {os.path.basename(m.node)}: {how}")
-    return ["", "### Other gamepads", *(out or ["- none"])]
 
 
 def _distro() -> str:
@@ -175,7 +160,6 @@ def report() -> str:
             lines.append("- Sample messages: " + " ".join(f"`{s}`" for s in _samples(node)))
     if not seen_any:
         lines += ["", "No SCUF or Corsair devices found."]
-    lines += _other_gamepads()
     log = _run("journalctl", "--user", "-u", "buff", "-n", "60", "--no-pager", "-o", "cat")
     lines += ["", "### Driver log (last 60 lines)", "```", log or "(none)", "```"]
     if CRASH_LOG.exists():
@@ -200,7 +184,9 @@ def bundle(folder: Path | None = None) -> Path:
             return Path(f).read_text(errors="replace")
         except OSError:
             return ""
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+    with open(path, "wb", opener=lambda name, flags: os.open(name, flags, 0o600)) as output, \
+            zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
+        os.fchmod(output.fileno(), 0o600)
         add("report.md", report())
         if os.path.exists(capture.RECORD_PATH):
             add("recording.jsonl", read(capture.RECORD_PATH))
@@ -216,6 +202,9 @@ def bundle(folder: Path | None = None) -> Path:
         note = status.read()
         if note:
             import json
+            for controller in note.get("controllers", []):
+                controller.pop("instance", None)
+                controller.pop("binding", None)
             add("status.json", json.dumps(note, indent=1))
     return path
 

@@ -42,8 +42,10 @@ the **rumble motors work** in games.
 - **Sniper mode**: hold a button to slow the aiming stick down for precise shots.
 - Stick dead zone, outer edge, response curve, separate left/right and up/down speed,
   and an **anti-dead zone** that skips the game's own dead zone so the slightest aim
-  registers. The same for both sticks or set separately, with one-click aim presets
-  (Precise aiming, Fast turning); trigger start and end points.
+  registers. Sliders and aim presets affect both sticks by default. Turn off **Link both sticks**
+  to start with matching values and tune each independently. In the quick menu, use
+  **Adjust** to choose a stick. Linking again uses the left stick settings for both.
+  Trigger start and end points are adjustable too.
 - **Keyboard and mouse mode** for games without controller support: the left stick
   presses W A S D, the right stick looks around with the mouse, the triggers click, and
   one click sets the buttons to common game keys.
@@ -67,13 +69,32 @@ the **rumble motors work** in games.
   through a driver restart. Settings picked by hand during a game go back to following
   the game when it closes.
 - **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
-  test; mute the mic from any button (a short buzz and a notification say which), or hold
-  Player and press d-pad up/down for volume and d-pad left for the mic; hear your own
+  test. Playback goes up to 150% in the app, Quick Menu and Buff volume shortcuts.
+  Above 100% uses software gain and may distort. Mute the mic from any button (a short buzz and a notification say which), or hold
+  Player and press d-pad up/down for volume and d-pad left for the mic. Tap a Buff volume
+  button for 1% or hold for continuous adjustment after 0.4 seconds. Hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer and a soundboard; push to talk; use the headset and its mic as the computer's default while the
   controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
+- **Soundboard** in Settings → Sound includes 12 original clips. Click a tile for a
+  local preview, choose a controller button and Tap or Hold, then Assign and Save.
+  Replace changes only the selected action. On supported extra buttons, a short tap
+  fires on release and a hold fires once after a quarter second. Shift and overlay
+  buttons may already be in use. Clear sound restores the normal button action.
+  You can also import your own clips. To share button sounds with a game or call,
+  choose Buff clean mic as its input with a supported controller mic connected.
+  Without the mic mixer, sounds play locally. Playback requires pw-play.
+- **Mic sensitivity** in Settings → Headset and mic or Quick Menu → Sound adjusts the
+  noise filter's speech detection. Start at 50%. Raise it if soft words get cut off or
+  lower it if background sounds come through. Use Mic level for loudness. Select
+  **Buff clean mic** in games or chat and **Monitor through → Buff effects** in the
+  Quick Menu to hear the changed voice yourself.
 - **Button History Overlay** (for practising combos: choose how many rows, how long they stay, where it sits or drag it, size, see-through, timing and the right stick, with a live preview), **the light as a signal** (mic muted, push to talk, recording)
-- **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): pick a button, such as G1, and pressing it in a game
-  opens a menu over the game without minimizing it: the settings in use, volume, mic,
+- **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): Automatic opens with
+  one tap of **G1**. Tap again to close. Button History has no button until you choose
+  one (a paddle or a G key works well). Each overlay can use a tap,
+  a half-second hold (short taps reach the game), or No button. A selected shortcut
+  missing on a controller falls back to G1.
+  The Quick Menu includes the settings in use, volume, mic,
   starter setups, and sections for sound, sticks and triggers (presets, sliders and
   sniper speed), and buttons, rumble and light. It can also make a profile for the game
   you're in. Arrange its rows in your own order, hide the ones you don't use, and choose
@@ -90,7 +111,7 @@ the **rumble motors work** in games.
 - **Finding your way**: settings are grouped with a search box, each setting explains
   itself in a (?) pop-up, a dot marks pages changed from the defaults (with Reset this
   page), and a welcome guide walks new users through the basics.
-- **Back up and restore** (Tools): all settings, profiles, macros and learned layouts in
+- **Back up and restore** (Tools): all settings, profiles, controller choices, macros, sounds and learned layouts in
   one file.
 - **Restart and quit** from the app or the tray icon, for when something is stuck. Only
   one copy of each part of Buff runs; opening the app again brings its window forward.
@@ -109,6 +130,12 @@ the **rumble motors work** in games.
   light strip can show the player number. A cable plugged in while the controller's
   switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
   it stays one player.
+- **Switch controllers mid-game** from the replacement controller’s Quick Menu.
+  Highlight **Player slot**, choose P1–P4 with left/right, then confirm with A.
+  An occupied slot swaps the controllers. An empty slot
+  moves just yours. You can also select a controller in **Test → Assign player**.
+  Swapping keeps both virtual pads connected. Games that only detect pads at launch
+  may ignore a newly created slot. Player numbers in Buff can differ from a game's.
 - **Stick check** that measures drift at rest and how far each stick reaches round its
   edge, then suggests a dead zone and a full-push point.
 - **Live preview**: the Test tab shows what you do and, next to it, what the game gets
@@ -122,6 +149,40 @@ the **rumble motors work** in games.
 Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton, with one
 controller. Buff is new: if something doesn't work for you, please
 [report it](#reporting-a-problem).
+
+### Mapping and audio tools
+
+- Click a button in **Test** to open its assignment in the selected Settings profile.
+  **Review assignments** flags overlapping shortcuts. Extra buttons support tap, hold
+  and double tap. Only a button with a double tap assigned waits 250 ms for another tap.
+- Under **Tools → Settings for each controller**, choose a profile for a model or for one
+  connected player. Buff uses a locally keyed identifier when the controller supplies a
+  stable ID. The key and individual choices stay out of exported backups. Controllers
+  without a stable ID share model preferences. Switching between the cable and the
+  receiver may change the ID. During a driver session a reconnecting pad can reclaim its previous free player slot.
+- **Keyboard and mouse games → Flick stick** turns the mouse in the direction of a right
+  stick flick. Adjust the distance for a full turn to your game sensitivity.
+- **Sound → Audio check and balance** reads device levels and playback streams on request.
+  Start both apps, refresh, select two different PipeWire streams and apply the balance.
+  Zero restores the levels captured at refresh. Refresh again after a stream restarts.
+- **Sound → Soundboard → Record default mic** captures up to ten seconds using parec.
+  Leaving the page discards unsaved audio. Save creates a local WAV. Saved clips are
+  included in settings backups, so review them before sharing a backup.
+
+### Steam, Discord and in-game voice chat
+
+With a supported SCUF headset mic, open **Settings → Sound → Headset and mic**.
+Enable **Keep Buff clean mic available between voice changes** and save. It keeps
+the virtual mic connected when switching back to your natural voice. Leave your
+chat input on **Default** to follow system mic changes, or explicitly select
+**Buff clean mic** to use its effects. Headset auto-switching is a separate setting.
+Preview plays locally. A controller-triggered sound can go to the chat mic too.
+
+Open the chat app's mic test, then **Audio check and balance → Check audio**.
+Check the app's current input or move that active stream to Buff clean mic. Stream
+changes last for that stream only. An app may create a new one when joining a call.
+If clips get cut off, check voice activation, push to talk and the app's noise
+suppression in a mic test. The app controls what it sends to other people.
 
 ### No rumble? Eco mode
 
@@ -193,7 +254,9 @@ service, `buff`, and starts at login.
 
 Open **Buff** from your menu (or run `buff`). It has these tabs:
 
-- **Test:** a picture of the controller that lights up as you press, paddles included.
+- **Test** lights up buttons as you press them. Compare raw stick and trigger readings
+  with the active profile’s tuned output. Select **Check drift** to measure the chosen
+  controller’s resting position and travel. Applying the suggestion is optional.
 - **Settings:** sticks, triggers, rumble and what each extra button does, for all games
   or one game's profile. Changes apply within a second, even mid-game.
 - **Appearance:** light or dark, an accent colour, your controller's colours in the
@@ -201,6 +264,9 @@ Open **Buff** from your menu (or run `buff`). It has these tabs:
 - **Tools:** a guided button-layout check, a hidden-button recorder, a rumble test, a
   stick drift check and full headset volume.
 - **Help and reports:** record a problem or copy a report for an issue, and the version.
+
+The **Driver** menu contains start, stop, restart and quit. In Settings, open
+**Manage** to import, export or delete a game profile.
 
 ![The Settings tab](docs/settings.png)
 
@@ -226,7 +292,9 @@ and profiles are kept.
 | SCUF Envision Pro V2, wireless and wired | Supported and tested |
 | SCUF Envision Pro (the first one) | Should work once taught (see below). Same commands as V2 (as [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) drives them), but not yet tried on real hardware |
 | Other or future SCUF controllers | Found and left alone until taught |
-| Xbox, PlayStation, Switch Pro, 8BitDo and other gamepads | Driven if you choose (see below). New, still being tried on real pads |
+
+Buff is for SCUF controllers only. Other makes of gamepad are left to Linux and Steam,
+untouched.
 
 Buff reads where each button and stick sits from the controller's own description of
 its messages, so a firmware update that moves things around keeps working. It only
@@ -243,38 +311,6 @@ sample messages, nothing personal. With that, the model can be built in.
 
 Back paddles and other buttons a controller doesn't declare to Linux (like the V2's
 paddles and side buttons) can't be taught this way yet; a report lets them be added.
-
-### Xbox, PlayStation, Switch Pro and other gamepads
-
-Buff can also drive the other controllers on your desk, so a friend's pad gets the same
-remapping, profiles, macros, turbo and Quick Menu. Linux already reads these, so Buff
-never takes one over by itself: when it sees one, the app asks, **Use with Buff** or
-**Leave it** (change your mind in **Tools → Other controllers**).
-
-A pad you choose is read through the input device Linux makes for it and held by Buff,
-so games see only Buff's pad. Rumble and the battery come through Linux's own driver. The
-app follows the controller: its own button names (✕ ○ □ △ and L1 on PlayStation, B at
-the bottom and ZL on Switch), only the buttons it has, and nothing about lights, eco mode
-or the headset, which are the SCUF's. Without a spare button, **hold the Guide / PS
-button** for half a second to open the Quick Menu; a quick press still reaches the game.
-Any controller can keep a profile of its own for every game (Tools).
-
-A PlayStation pad's **touchpad click** counts as left, middle or right, by where your
-finger is, and each can be set like any extra button. PlayStation and Switch Pro pads can
-**aim with the gyro** (Settings → Gyro aiming): through the right stick or the mouse,
-always or only while a button (LT, say) is held. It's off until you turn it on, and it
-corrects its own drift whenever the controller lies still. Buff holds the touchpad too, so
-it stops moving the desktop's pointer.
-
-The Switch 2 Pro Controller needs Linux 7.4 or newer (its driver arrived then).
-
-Steam and many games can also read PlayStation and Switch pads directly, past Buff, so a
-press may arrive twice. **Tools → Other controllers** can stop that for the pads Buff drives
-(a small rule in `/etc/udev/rules.d/72-buff-pads.rules`; it asks for your password once,
-and the uninstaller removes it). Or turn off Steam Input for that kind of controller in
-Steam → Settings → Controller.
-
-If a pad's buttons come out wrong, **Tools → Check the button layout** teaches it.
 
 ## Reporting a problem
 
@@ -398,6 +434,15 @@ is a general controller remapper with a config for it. Buff's focus is narrower:
 controller, a simple app, the hidden buttons, and rumble in games.
 
 ## Tests
+
+For a longer simulated play session, run
+`BUFF_STRESS_FRAMES=500000 BUFF_MENU_CHANGES=10000 BUFF_STRESS_CYCLES=100 python3 -m pytest tests/test_heavy_use.py`.
+On PipeWire with WirePlumber's policy profile, run
+`dbus-run-session -- python3 scripts/chat-smoke.py` to test two simulated
+voice clients and game/chat balance on private virtual devices.
+
+Run `python3 scripts/distro-smoke.py IMAGE ...` with cached Podman images to check
+package staging offline. This does not exercise device access or a desktop session.
 
 ```sh
 python3 -m pytest

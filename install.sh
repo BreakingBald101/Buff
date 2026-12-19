@@ -34,6 +34,11 @@ if ! "$PY" -c 'import tomllib' 2>/dev/null && ! "$PY" -c 'import tomli' 2>/dev/n
     exit 1
 fi
 
+if ! "$PY" -c 'import evdev' 2>/dev/null; then
+    echo "Generic controllers need python3-evdev (Arch: python-evdev)."
+    echo "Install it with your package manager to enable them. SCUF still works."
+fi
+
 if ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "Buff's driver runs as a systemd user service, and 'systemctl --user' isn't working"
     echo "here. Run the installer from your desktop session (not over ssh or with sudo), on a"
@@ -194,12 +199,8 @@ else
     # with until it restarts; "current" points at the newest.
     VERSION=$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import buff; print(buff.__version__)' "$HERE")
     VERSIONS="$DEST/versions"
-    rm -rf "$DEST/buff"  # the layout before versions
-    rm -rf "${VERSIONS:?}/$VERSION"
-    mkdir -p "$VERSIONS/$VERSION"
-    cp -r "$HERE/buff" "$VERSIONS/$VERSION/"
-    find "$VERSIONS/$VERSION" -name __pycache__ -prune -exec rm -rf {} +
-    ln -sfn "$VERSION" "$VERSIONS/current"
+    "$PY" "$HERE/buff/stage_install.py" "$HERE/buff" "$VERSIONS" "$VERSION"
+    rm -rf "$DEST/buff"  # retire the pre-version layout only after publication
     # keep this version and the newest other one (to go back to). Never the one just
     # installed, even when it's older than what was there (going back after a bad update).
     for old in $(ls -1 "$VERSIONS" | grep -vxF -e current -e "$VERSION" | sort -V | head -n -1); do

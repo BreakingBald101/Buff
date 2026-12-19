@@ -21,7 +21,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from buff import headset
+from buff import headset, tuning
 
 SINK_PREFIX = "alsa_output.usb-Scuf_Gaming_"
 SOURCE_PREFIX = "alsa_input.usb-Scuf_Gaming_"
@@ -52,37 +52,40 @@ def background(fn, *args) -> None:
     threading.Thread(target=fn, args=args, daemon=True).start()
 
 
-_jobs: queue.Queue | None = None
-_jobs_lock = threading.Lock()
+class SerialJobs:
+    """One worker per independent stream. Mic releases never wait for EQ setup."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.jobs = queue.Queue()
+        self.lock = threading.Lock()
+        self.started = False
+
+    def _worker(self):
+        while True:
+            fn, done = self.jobs.get()
+            try:
+                fn()
+            except Exception:
+                import logging
+                logging.getLogger("buff").exception("audio job failed")
+            finally:
+                done.set()
+
+    def __call__(self, fn, wait: float = 0.0) -> None:
+        with self.lock:
+            if not self.started:
+                threading.Thread(target=self._worker, daemon=True, name=self.name).start()
+                self.started = True
+        done = threading.Event()
+        self.jobs.put((fn, done))
+        if wait:
+            done.wait(wait)
 
 
-def _worker() -> None:
-    while True:
-        fn, done = _jobs.get()
-        try:
-            fn()
-        except Exception:  # noqa: BLE001 - one failed job mustn't stop the ones after it
-            import logging
-            logging.getLogger("buff").exception("audio job failed")
-        finally:
-            done.set()
-
-
-def serial(fn, wait: float = 0.0) -> None:
-    """Run a sound setup job (the headset's sound chain, the mic chain, putting the
-    speakers back) after any queued before it, one at a time, off the controller's
-    thread. Jobs that overlapped could undo each other: a chain stopped for a controller
-    that left after the next one had started it, or two copies of the sidetone loop.
-    `wait`: seconds to wait for it to finish (for shutting down)."""
-    global _jobs
-    with _jobs_lock:
-        if _jobs is None:
-            _jobs = queue.Queue()
-            threading.Thread(target=_worker, daemon=True, name="buff-audio").start()
-    done = threading.Event()
-    _jobs.put((fn, done))
-    if wait:
-        done.wait(wait)
+serial = SerialJobs("buff-audio")
+mic_jobs = SerialJobs("buff-mic")
+volume_jobs = SerialJobs("buff-volume")
 
 
 # The commands Buff's sound features run, and what each one is needed for.
@@ -117,8 +120,9 @@ def _names(kind: str) -> list[str]:
 
 def wakes_follow(line: str) -> bool:
     """Whether a `pactl subscribe` line means Buff's sound chain may need to move: an
-    output came or went, or the default changed (not volume changes, not streams)."""
+    new playback stream, output hotplug or default change. Ignore volume and move events."""
     return bool(re.match(r"Event '(new|remove)' on sink #", line)
+                or re.match(r"Event 'new' on sink-input #", line)
                 or re.match(r"Event 'change' on server", line))
 
 
@@ -288,10 +292,10 @@ def to_restore(before: tuple[str | None, str | None]) -> tuple[str | None, str |
     saved = read_json(REMEMBERED)
     picked = []
     for value, key, kind in ((before[0], "sink", "sinks"), (before[1], "source", "sources")):
-        if value and not is_ours(value) and not (kind == "sinks" and muted("sink", value)):
+        present = _names(kind)
+        if value and value in present and not is_ours(value) and not (kind == "sinks" and muted("sink", value)):
             picked.append(value)
             continue
-        present = _names(kind)
         old = saved.get(key)
         if old and old in present and not (kind == "sinks" and muted("sink", old)):
             picked.append(old)
@@ -322,11 +326,11 @@ def volume(kind: str, name: str | None) -> int | None:
     return parse_volume(_run("pactl", f"get-{kind}-volume", name) or "")
 
 
-MIC_BOOST_MAX = 300  # percent: the mic can be boosted in software, the headphones can't
+MIC_BOOST_MAX = 300
 
 
 def set_volume(kind: str, name: str | None, percent: int) -> None:
-    top = MIC_BOOST_MAX if kind == "source" else 100
+    top = MIC_BOOST_MAX if kind == "source" else tuning.PLAYBACK_MAX
     if name:
         _run("pactl", f"set-{kind}-volume", name, f"{max(0, min(top, percent))}%")
 
@@ -433,7 +437,7 @@ def move_streams(from_sink: str | None, to_sink: str | None, kind: str = "sink")
 
 # ---- sidetone through Buff ----------------------------------------------------------
 # For mics too quiet for the controller's own sidetone: PipeWire loops the mic (after
-# any boost) back into the headset. Clearer, at the cost of about 30 ms of delay.
+# any boost) back into the headset. Clearer, with a short playback buffer.
 
 SOFT = "buff-sidetone"
 OWN_STREAMS = {SOFT, "Buff headset EQ", "Buff headset sound", "Buff sound",
@@ -465,32 +469,52 @@ def _soft_input() -> str | None:
     return None
 
 
+def _monitor_stream(mic: str, out: str) -> str | None:
+    """Reuse only our own loop with both endpoints still connected."""
+    stream = None
+    for kind, name, streams in (("sink", out, "sink-inputs"), ("source", mic, "source-outputs")):
+        matches = [x for x in _list(streams) if (x.get("properties") or {}).get("media.name") == SOFT]
+        if len(matches) != 1 or matches[0].get("corked") or matches[0].get("mute"):
+            return None
+        index = matches[0].get(kind)
+        if index is None or not any(d.get("name") == name and d.get("index") == index
+                                    for d in _list(kind + "s")):
+            return None
+        if kind == "sink":
+            stream = str(matches[0]["index"])
+    return stream
+
+
 def start_soft_sidetone(percent: int, mic: str | None = None) -> bool:
     """Play the mic (or `mic`, such as Buff's filtered one) in the headset at `percent`
-    volume. Restarts it if it's running."""
-    stop_soft_sidetone()
+    volume. Preserve the loop when only the voice effect or level changes."""
     mic, out = mic or source(), sink()
+    level = f"{max(1, min(100, percent))}%"
+    stream = _monitor_stream(mic, out) if mic and out else None
+    if stream and _run("pactl", "set-sink-input-volume", stream, level) is not None:
+        return True
+    stop_soft_sidetone()
     if not (mic and out):
         return False
     if _run("pactl", "load-module", "module-loopback", f"source={mic}", f"sink={out}",
-            "latency_msec=30", "source_dont_move=true", "sink_dont_move=true",
+            "latency_msec=10", "source_dont_move=true", "sink_dont_move=true",
             f"sink_input_properties=media.name={SOFT}",
             f"source_output_properties=media.name={SOFT}") is None:
         return False
     stream = _soft_input()
     if stream:
-        _run("pactl", "set-sink-input-volume", stream, f"{max(1, min(100, percent))}%")
+        _run("pactl", "set-sink-input-volume", stream, level)
     return True
 
 
 def apply_sidetone(percent: int, via: str, mic: str | None = None) -> None:
     """The [audio] sidetone setting: -1 leaves everything alone; 0 switches both kinds
-    off; above 0 switches on the chosen kind ("controller" or "buff") and the other off."""
+    off; above 0 switches on the chosen kind ("controller", "buff" or "raw") and the other off."""
     if percent < 0:
         return
-    if percent > 0 and via == "buff":
+    if percent > 0 and via in ("buff", "raw"):
         set_sidetone(0)
-        start_soft_sidetone(percent, mic)
+        start_soft_sidetone(percent, None if via == "raw" else mic)
     else:
         stop_soft_sidetone()
         set_sidetone(percent)

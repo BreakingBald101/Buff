@@ -52,7 +52,7 @@ def test_menu_rows_change_settings(monkeypatch):
     assert not cfg.eq
     m.row = m.ROWS.index("voice")
     m.press("right")
-    assert cfg.sidetone == 10 and m.value("voice") == "10%"
+    assert cfg.sidetone == 1 and m.value("voice") == "1%"
     m.row = m.ROWS.index("surround")
     m.press("a")
     assert cfg.surround and m.value("surround") == "On"
@@ -61,7 +61,7 @@ def test_menu_rows_change_settings(monkeypatch):
     _open(m, "controller")
     m.row = m.ROWS.index("rumble")
     m.press("left")
-    assert cfg.rumble == 0.75
+    assert cfg.rumble == 0.99
     for _ in range(len(m.ROWS)):
         m.press("down")
     assert m.ROWS[m.row] == "rumble"  # wraps round
@@ -75,11 +75,16 @@ def test_menu_presets_apply_only_on_a(monkeypatch):
     m.press("right")
     assert m.value("aim_preset").startswith("Precise") and cfg.right_same  # not yet
     m.press("a")
-    assert not cfg.right_same and cfg.r_curve == 1.6 and m.dirty
+    assert cfg.right_same and cfg.curve == cfg.r_curve == 1.6 and m.dirty
+    m.change("right_same", 1)
+    assert not cfg.right_same and m.value("stick_side") == "Right stick"
     m.row = m.ROWS.index("curve")  # separate sticks now: the aiming one changes
-    assert m.name("curve") == "Aim: aim feel"
+    assert m.name("curve") == "R · Aim feel"
     m.press("right")
-    assert round(cfg.r_curve, 2) == 1.7 and cfg.curve == 1.0
+    assert round(cfg.r_curve, 2) == 1.61 and cfg.curve == 1.6
+    m.change("stick_side", 1)
+    m.press("left")
+    assert cfg.curve == 1.59 and cfg.r_curve == 1.61
     m.press("b")
     _open(m, "controller")
     m.row = m.ROWS.index("btn:G2")
@@ -451,3 +456,122 @@ def test_find_the_other_controllers(tmp_path, monkeypatch):
     m.press("a")
     assert status.FIND_PATH.read_text() == "others" and "other controllers" in m.message
     status.FIND_PATH.unlink()
+
+
+def test_an_older_settings_file_loads_quietly_and_saves_clean(tmp_path):
+    """An older Buff also drove other makes: its gyro, touchpad and Share settings are
+    skipped without a complaint, and gone from the file once it's saved again."""
+    path = tmp_path / "config.toml"
+    path.write_text('[quick_menu]\nbutton = "TOUCH_C"\nhidden = ["restart", "go:gyro", "gyro_mode"]\n'
+                    'order_gyro = ["gyro_speed"]\n'
+                    '[gyro]\nmode = "mouse"\nbutton = "LT"\nspeed = 2\n'
+                    '[hold]\nTOUCH_L = "A"\nG1 = "B"\n'
+                    '[shift_buttons]\nSHARE = "X"\n'
+                    '[buttons]\nSHARE = "key:F12"\nSWIPE_UP = "Y"\nPADDLE_L1 = "A"\n')
+    c = tuning.load(path)
+    assert not c.problems
+    assert c.menu_button == tuning.AUTO_MENU and c.menu_hidden == ["restart"]
+    assert c.buttons == {"PADDLE_L1": "A"} and c.hold == {"G1": "B"} and not c.shift_buttons
+    assert "go:gyro" not in quickmenu.PAGES["main"]
+    tuning.save(c, path)
+    text = path.read_text()
+    for gone in ("gyro", "SHARE", "TOUCH_", "SWIPE_"):
+        assert gone not in text, gone
+    again = tuning.load(path)
+    assert not again.problems and again.buttons["PADDLE_L1"] == "A"
+    assert set(again.buttons) == set(tuning.EXTRA_BUTTONS)
+
+
+def test_player_assignment(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from buff import status
+    monkeypatch.setattr(status, "RUNTIME", tmp_path)
+    monkeypatch.setattr(driver, "DESKTOP_PATH", tmp_path / "desktop")
+    cfg = tuning.Config()
+    menu = _menu(monkeypatch, cfg)
+    players = [{"player": n, "binding": str(n), "ids": "0001:0001"} for n in (1, 2)]
+    monkeypatch.setattr(status, "read", lambda: status.tidy({"controllers": players}))
+    menu.player = 2
+    menu.reload()
+    menu.row = menu.ROWS.index("assign")
+    menu.press("left")
+    assert menu.value("assign") == "Swap with P1"
+    assert status.take_assignment(2) is None
+    menu.press("a")
+    request = status.take_assignment(2)
+    assert request == [1, "2", "1"]
+    assert status.take_assignment(2) is None
+
+    keys = driver.SharedKeys(Mock())
+    slots = {}
+    for n in (1, 2):
+        slot = slots[n] = driver.Slot(n, Mock(), driver.Mixer())
+        slot.binding = str(n)
+        se = slot.session = _session_with(cfg)
+        se.player_no, se.pad, se.kbd = n, slot.pad, keys.view(n)
+        se.kbd.show({n})
+        se.apply_lights = Mock()
+        se.send_overlay = Mock(return_value=True)
+    first, second = slots[1].session, slots[2].session
+    second.menu_open = True
+    args = keys, None, cfg, False
+    assert driver.assign_player(slots, 2, request, *args)
+    assert slots[1].session is second and slots[2].session is first
+    assert second.wait_confirm_release and not second.menu_open
+    for n, slot in slots.items():
+        assert slot.session.pad is slot.pad and slot.session.player_no == n
+        slot.pad.neutral.assert_called_once()
+        slot.pad.close.assert_not_called()
+        assert not keys.held[n]
+    assert not driver.assign_player(slots, 2, request, *args)
+    monkeypatch.setattr(driver, "make_pad", lambda *args: Mock())
+    assert driver.assign_player(slots, 2, [3, slots[2].binding, None], *args)
+    assert slots[3].session is first and slots[2].session is None
+    assert slots[2].gone_at is None
+
+
+def test_choose_voice_monitor(monkeypatch):
+    cfg = tuning.Config(sidetone=100)
+    m = _menu(monkeypatch, cfg)
+    _open(m, "sound")
+    m.row = m.ROWS.index("sidetone_via")
+    m.press("a")
+    assert cfg.sidetone_via == "buff" and cfg.sidetone == 20 and m.dirty
+    m.press("left")
+    assert cfg.sidetone_via == "controller"
+    m.press("left")
+    assert cfg.sidetone_via == "raw" and m.value("sidetone_via") == "Direct mic"
+
+
+def test_mic_sensitivity(monkeypatch):
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    monkeypatch.setattr(quickmenu.micfilter, "available", lambda: True)
+    _open(m, "sound")
+    m.row = m.ROWS.index("mic_sensitivity")
+    m.press("right")
+    assert cfg.mic_sensitivity == 0.5 and "filter" in m.message
+    cfg.noise_filter = True
+    m.press("right")
+    assert cfg.mic_sensitivity == 0.51 and m.dirty
+
+
+def test_playback_boost_bar(monkeypatch):
+    menu = _menu(monkeypatch, tuning.Config())
+    menu.sound = {"volume": 120}
+    assert menu.value("volume") == "120% (boost)"
+    assert menu.kind("volume") == ("slider", 0.8)
+
+
+def test_split_preset_and_controller_settings(monkeypatch):
+    cfg = tuning.Config(deadzone=.23, outer=.5)
+    m = _menu(monkeypatch, cfg)
+    m.change("right_same", 1)
+    assert cfg.r_deadzone == .23 and cfg.r_outer == .5
+    m.change("stick_side", 1)
+    m.change("aim_preset", 1)
+    m.use_preset("aim_preset")
+    assert cfg.curve == 1.6 and cfg.r_curve == 1 and not cfg.right_same
+    m.change("swap_sticks", 1)
+    m.change("min_ms", 1)
+    assert cfg.swap_sticks and m.value("min_ms") == "1 ms"

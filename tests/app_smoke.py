@@ -13,9 +13,9 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
 os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp()
 
-from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QTabWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget  # noqa: E402
 
-from buff import tray, ui  # noqa: E402
+from buff import tray, ui, report, tuning  # noqa: E402
 from buff.macro_dialog import MacroDialog  # noqa: E402
 
 app = QApplication(sys.argv)
@@ -52,66 +52,71 @@ for found in (BARE, None, BARE, {"buttons": BARE["buttons"] + ["PADDLE_L1"], "fe
     assert s.no_extras.isHidden() != (found is BARE)
     assert all(not b.isEnabled() for b in s.audio_boxes[:3]) == (found is not None)
     assert all(b.isEnabled() for b in s.audio_boxes[3:])  # equalizer, surround: any output
-# a PlayStation pad: its own names on the Main buttons page and the Test picture, and only
-# the buttons it has drawn
-w.adapt({**BARE, "family": "playstation"})
-assert w.settings.main_labels["A"].text() == "Cross (✕)"
-assert w.test.view.labels["A"] == "✕" and "G1" not in w.test.view.only
-assert w.test.view.family == "playstation"  # its own outline, switched automatically
-w.test.view.grab()
+# A raw off-center reading is still visible when the profile filters it out.
+real_settings = w.test.settings_in_use
+w.test.settings_in_use = lambda: tuning.Config(deadzone=.08)
+w.test.show_state(report.State(lx=1638, rt=1023))
+w.test.update_readings()
+assert w.test.values[1, "LS"].text() == "5.0%"
+assert w.test.values[2, "LS"].text() == "0.0%"
+assert w.test.values[2, "RT"].text() == "100.0%"
+w.test.preview.setChecked(False)
+assert w.test.values[2, "RT"].isHidden() and w.test.view.out_sticks is None
+w.test.preview.setChecked(True)
+assert w.test.view.out_sticks["LS"] == (0, 0)
+w.test.settings_in_use = real_settings
+w.test.clear_readings()
+assert w.test.values[1, "LS"].text() == "—"
 w.adapt(None)
-assert w.settings.main_labels["A"].text() == "A" and w.test.view.only is None
-assert w.test.view.family in (None, "scuf")  # back to the SCUF outline
-# a gamepad Buff hasn't been told about: the offer bar, and choosing leaves it
-from buff import caps, generic, status
-note = {"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "ask"}]}
-w.show_offer(note)
-assert not w.offer.isHidden()
-generic.choose(0x045E, 0x0B12, False)
-w.offered = None
-w.show_offer({"unrecognised": [{"name": "Xbox controller", "ids": "045e:0b12", "how": "left"}]})
-assert w.offer.isHidden()
+assert w.settings.main_labels["A"].text() == "A"
 # settings per controller: one connected, given its own profile
+from buff import caps, status  # noqa: E402
 real = getattr(status, "read")
 status.read = lambda: {"controllers": [{"name": "SCUF Envision Pro V2", "ids": "1b1c:3a08",
                                         "connection": "wireless"}]}
-w.advanced.show_others()
+w.advanced.show_pins()
 app.processEvents()
-forget = [b for b in w.advanced.others_inner.findChildren(QPushButton) if b.text() == "Forget"]
-assert forget, "a Forget button for each controller on the list"
-forget[0].click()
-app.processEvents()
-assert "045e:0b12" not in generic.choices()
-picks = [c for c in w.advanced.others_inner.findChildren(QComboBox)]
+picks = [c for c in w.advanced.pins_inner.findChildren(QComboBox)]
 assert len(picks) == 1 and picks[0].itemText(0) == "Follow the game"
-# two controllers on: the Test tab offers both and draws the chosen one as itself
-XBOX_CAN = {**BARE, "buttons": BARE["buttons"] + ["SHARE"], "family": "xbox"}
-SCUF_CAN = {**BARE, "family": "scuf"}
+# two SCUFs on: the Test tab offers both, and players can swap
+CAN = {**BARE, "buttons": BARE["buttons"] + ["PADDLE_L1"]}
 status.read = lambda: {"connected": True, "controllers": [
-    {"player": 1, "name": "SCUF Envision Pro V2", "ids": "1b1c:3a08", "connection": "wireless", "can": SCUF_CAN},
-    {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless", "can": XBOX_CAN}]}
+    {"player": 1, "binding": "first", "name": "SCUF Envision Pro V2", "ids": "1b1c:3a08", "connection": "wireless", "can": CAN},
+    {"player": 2, "binding": "second", "name": "SCUF Envision Pro V2 (cable)", "ids": "1b1c:3a05", "connection": "wired", "can": CAN}]}
 w.test.connect()
 assert not w.test.pick_row.isHidden() and w.test.pick.count() == 2
-assert w.test.view.family in (None, "scuf")  # player 1 first
 w.test.pick.setCurrentIndex(1)
-assert w.test.view.family == "xbox" and "SHARE" in w.test.view.only
-assert w.appearance.preview.family == "xbox"  # the Appearance tab's picture follows
-assert w.test.live is not None and w.test.live.player == 2  # only the Xbox pad's presses
+assert w.test.assign.isEnabled()
+w.test.assignment_choices()
+choices = w.test.assign_menu.actions()
+assert len(choices) == 4 and not choices[1].isEnabled()
+assert choices[0].text().startswith("Swap with Player 1")
+choices[0].trigger()
+assert status.take_assignment(2) == [1, "second", "first"]
+w.test.check_sticks.click()
+drift = w.advanced.drift
+assert tabs.currentWidget() == w.advanced.tools and drift.listener.player == 2
+drift.sample(report.State(lx=1638))
+drift.began -= drift.WAIT + .1
+for _ in range(25):
+    drift.tick()
+assert .049 < drift.worst["Left"] < .051 and drift.worst["Right"] == 0
+drift.report()
+assert drift.suggested == .06 and drift.listener is None
+tabs.setCurrentIndex(0)
 w.test.pick.setCurrentIndex(0)
-assert w.test.view.family in (None, "scuf") and w.test.view.only is None
 status.read = lambda: {"connected": True, "controllers": [
-    {"player": 2, "name": "Xbox controller", "ids": "045e:0b13", "connection": "wireless", "can": XBOX_CAN}]}
+    {"player": 2, "name": "SCUF Envision Pro V2 (cable)", "ids": "1b1c:3a05", "connection": "wired", "can": CAN}]}
 w.test.connect()
 assert not w.test.pick_row.isHidden() and w.test.pick.isEnabled()  # it opens…
 labels = [w.test.pick.itemText(i) for i in range(w.test.pick.count())]
-assert labels == ["Player 2: Xbox controller", "SCUF Envision Pro V2: off"], labels
+assert labels == ["Player 2: SCUF Envision Pro V2 (cable)", "SCUF Envision Pro V2: off"], labels
 assert not w.test.pick.model().item(1).isEnabled()  # …and the SCUF that's off is there, greyed
-assert w.test.view.family == "xbox"
 status.read = lambda: {"controllers": []}
 w.test.connect()
 assert not w.test.pick_row.isHidden() and w.test.pick.currentIndex() == -1  # all off: listed
 caps.forget_seen("1b1c:3a08")
-caps.forget_seen("045e:0b13")
+caps.forget_seen("1b1c:3a05")
 w.test.connect()
 assert w.test.pick_row.isHidden()  # forgotten: nothing left to list
 w.test.live_stop()
@@ -134,5 +139,10 @@ for data in (b"[1]", b"null", b"{", b"\xff", b"[" * 5000, b'{"menu": "open"}',
              b'{"menu": "nav", "button": {"x": 1}}', b'{"menu": "close"}'):
     o.take(data)
     app.processEvents()
+o.handle({"player": 3, "history": "on", "shortcut": "Home + LS"})
+app.processEvents()
+assert o.windows[3][1].isVisible() and o.windows[3][1].live
+o.handle({"player": 3, "history": "off"})
+assert not o.windows[3][1].isVisible()
 o.close()
 print(f"app OK: {tabs.count()} tabs, macro editor, tray icon, themes, unsaved changes, overlay")

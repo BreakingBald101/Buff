@@ -51,3 +51,31 @@ def test_switch_off_button_only_for_a_wireless_controller(monkeypatch):
     assert ui.status.POWER_OFF_PATH.exists() and not w.off_button.isEnabled()
     ui.status.POWER_OFF_PATH.unlink()
     del app
+
+
+def test_power_and_signal_stay_with_each_player(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, "driver_installed", lambda: True)
+    monkeypatch.setattr(ui, "driver_active", lambda: True)
+    players = [
+        dict(player=1, name="SCUF Envision Pro V2", connection="wired", battery=100, charging=3),
+        dict(player=2, name="SCUF", connection="wireless", battery=85,
+             signal=dict(bars=3, words="strong", ms=89, missed=0, of=20)),
+        dict(player=3, name="SCUF Envision Pro V2", connection="wireless", battery=74)]
+    note = dict(connected=True, controllers=players)
+    w = ui.MainWindow()
+    w.show_power(note)
+    app.processEvents()
+    assert [t.power.text() for t in w.player_tiles] == ["100%", "85%", "74%"]
+    a, b, c = w.player_tiles
+    assert a.bars.isHidden() and b.signal.text() == "strong" and c.signal.text() == "Checking…"
+    players.pop(1)
+    players[1]["battery"] = None
+    w.show_power(note)
+    assert w.player_tiles[1].player.text() == "P3" and w.player_tiles[1].power.text() == "—"
+    players.pop()
+    w.show_power(note)
+    assert w.players_bar.isHidden() and w.power_text.text() == "100% · full"
+    w.show_power({})
+    assert w.power_icon.isHidden() and not w.player_tiles

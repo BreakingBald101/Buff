@@ -18,7 +18,6 @@ FEATURES = {
     "battery": "This controller doesn't tell Buff its battery level.",
     "rumble": "Buff can't make this controller rumble.",
     "headset": "This controller has no headset jack of its own.",
-    "gyro": "This controller has no motion sensors.",
     "own_jobs": "",  # G2–G4 work the headset by themselves (the Envision Pro V2)
 }
 D_PAD = ["DUP", "DDOWN", "DLEFT", "DRIGHT"]
@@ -39,23 +38,12 @@ def has_sound(hidraw: str, root: str = "/sys/class") -> bool:
 
 def buttons_of(decoder) -> list[str]:
     """Every button Buff's names give this controller (main and extra)."""
-    if hasattr(decoder, "names"):  # another make's pad (generic.Decoder) says itself
-        return decoder.names()
     names = {name for _f, name in decoder.buttons}
     names |= {name for _f, name in decoder.hat_buttons}
     names |= {name for _bit, name in decoder.extras}
     if decoder.hat is not None:
         names |= set(D_PAD)
     return sorted(names)
-
-
-FAMILIES = {0x1B1C: "scuf", 0x2E95: "scuf", 0x045E: "xbox", 0x054C: "playstation",
-            0x057E: "nintendo"}
-
-
-def family_of(match) -> str:
-    """Whose button names to show: 'scuf', 'xbox', 'playstation', 'nintendo' or 'other'."""
-    return FAMILIES.get(getattr(match, "vendor", None), "other")
 
 
 def of_session(decoder, commands=None, motors=None, match=None, sound: bool = False) -> dict:
@@ -69,8 +57,7 @@ def of_session(decoder, commands=None, motors=None, match=None, sound: bool = Fa
         features.add("headset")
     if match is not None and (match.vendor, match.product) in OWN_JOBS_MODELS:
         features.add("own_jobs")
-    return {"buttons": buttons_of(decoder), "features": sorted(features),
-            "family": family_of(match) if match is not None else "scuf"}
+    return {"buttons": buttons_of(decoder), "features": sorted(features)}
 
 
 OWN_JOBS_MODELS = {(0x1B1C, 0x3A08), (0x1B1C, 0x3A05)}
@@ -85,9 +72,6 @@ def combined(note: dict) -> dict | None:
         return None
     out = {"buttons": sorted({b for k in known for b in k.get("buttons") or [] if isinstance(b, str)}),
            "features": sorted({f for k in known for f in k.get("features") or [] if isinstance(f, str)})}
-    family = next((k["family"] for k in known if isinstance(k.get("family"), str)), None)
-    if family:  # (the first controller's names, if two makes are on together)
-        out["family"] = family
     return out
 
 

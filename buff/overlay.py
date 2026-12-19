@@ -23,7 +23,7 @@ from PySide6.QtCore import QRectF, QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
-from buff import battery, quickmenu
+from buff import battery, quickmenu, tuning
 
 BG = QColor(18, 20, 26, 235)
 FG = QColor(235, 238, 245)
@@ -220,7 +220,9 @@ def apply_look(look, over: dict) -> None:
 
 def short_button(name: str) -> str:
     """G1, P3, S2: an extra button's name as printed on the controller ('' for none)."""
-    return {"PADDLE_L1": "P1", "PADDLE_L2": "P2", "PADDLE_R1": "P3", "PADDLE_R2": "P4",
+    if name.endswith("_HOLD"):
+        return "Hold " + short_button(name[:-5])
+    return {"auto": "", "CHORD": "Home + LS", "PADDLE_L1": "P1", "PADDLE_L2": "P2", "PADDLE_R1": "P3", "PADDLE_R2": "P4",
             "SAX_L": "S1", "SAX_R": "S2"}.get(name, "" if name == "none" else name)
 
 
@@ -251,7 +253,20 @@ def _place(w: QWidget, where: str) -> None:
         w.move(g.center().x() - w.width() // 2, g.bottom() - w.height() - 90)
 
 
+def player_position(window, screen, position, x, y, scale, width):
+    players = quickmenu.status.read().get("controllers", [])
+    if len(players) < 2:
+        return position, x, y, scale
+    # Reserve a column per connected pad, including gaps in player numbers.
+    numbers = sorted({c["player"] for c in players} | {window.player})
+    sw = screen.availableGeometry().width() if screen else 1920
+    scale = min(scale, (sw / len(numbers) - 12) / width)
+    left = (numbers.index(window.player) + .5) * sw / len(numbers) - width * scale / 2
+    return "custom", left / max(1, sw - width * scale), y, scale
+
+
 class Panel(QWidget):
+    player = 1
     def __init__(self) -> None:
         super().__init__()
         _floating(self)
@@ -280,7 +295,7 @@ class Panel(QWidget):
             self.previewing = False
             self.preview_end.stop()
         if self.menu is None:
-            self.menu = quickmenu.Menu()
+            self.menu = quickmenu.Menu(quickmenu.page_path(self.player), self.player)
         else:
             self.menu.reload()
         look = self.menu.look
@@ -288,10 +303,13 @@ class Panel(QWidget):
         set_accent(look.menu_accent)
         self.scale = quickmenu.tuning.MENU_SIZES.get(look.menu_size, 1.0)
         self.first = 0
-        self.fit()
         screen = target_screen()
+        position, x, y, self.scale = player_position(
+            self, screen, look.menu_position, look.menu_x, look.menu_y, self.scale, WIDTH)
+        self.reach = 0
+        self.fit()
         g = screen.availableGeometry() if screen else None
-        anchors, margins, point = menu_spot(look.menu_position, look.menu_x, look.menu_y,
+        anchors, margins, point = menu_spot(position, x, y,
                                             (g.width(), g.height()) if g else (1920, 1080),
                                             (self.width(), self.height()))
         # how much height that leaves, from the edge it's held to
@@ -369,13 +387,18 @@ class Panel(QWidget):
         if not self.menu or not self.isVisible():
             return
         page = self.menu.page
+        voice = self.menu.cfg.voice
         self.menu.press(button)
         if self.menu.page != page:
             self.first = 0
             self.fit()
         self.follow()
         if self.menu.dirty:
-            self.saver.start()
+            if self.menu.cfg.voice != voice:
+                self.saver.stop()
+                self.save()  # don't wait for the slider debounce on a preset switch
+            else:
+                self.saver.start()
         self.update()
 
     def save(self) -> None:
@@ -384,7 +407,7 @@ class Panel(QWidget):
 
     def refresh(self) -> None:
         if self.menu and self.isVisible():
-            self.menu.note = quickmenu.status.read() | {
+            self.menu.note = self.menu.player_note() | {
                 k: v for k, v in self.menu.note.items() if k == "profile_name"}
             self.menu.read_sound()
             self.update()
@@ -417,6 +440,7 @@ class Panel(QWidget):
         p.drawRoundedRect(QRectF(22, 24, 6, 20), 3, 3)
         p.setPen(FG)
         title = "Buff" if m.page == "main" else quickmenu.PAGE_TITLES[m.page]
+        title = f"P{self.player}  {title}"
         title_font = QFont(f)
         f.setBold(False)
         f.setPointSizeF(10)
@@ -531,14 +555,14 @@ class Panel(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(22, H - 34, WIDTH - 22, H - 34)
         hints = [("✥", "move"), ("Ⓐ", "open · use"), ("Ⓑ", "back" if m.page != "main" else "close")]
-        own = short_button(m.look.menu_button)
+        own = short_button(getattr(self, "shortcut", "") or m.look.menu_button)
         if own:  # its own button closes it from any page
             hints.append((own, "close"))
         x = 22.0
         fm = QFontMetrics(f)
         for glyph, word in hints:
             p.setPen(FG)
-            p.drawText(QRectF(x, H - 30, 30, 24), Qt.AlignmentFlag.AlignVCenter, glyph)
+            p.drawText(QRectF(x, H - 30, fm.horizontalAdvance(glyph) + 2, 24), Qt.AlignmentFlag.AlignVCenter, glyph)
             x += fm.horizontalAdvance(glyph) + 6
             p.setPen(DIM)
             p.drawText(QRectF(x, H - 30, 160, 24), Qt.AlignmentFlag.AlignVCenter, word)
@@ -650,6 +674,7 @@ CHIP_COLOURS = {"A": QColor(96, 200, 96), "B": QColor(235, 87, 87), "X": QColor(
 
 
 class History(QWidget):
+    player = 1
     """The buttons you press, newest at the bottom, older ones rising and fading away,
     with the time between presses, for practising combos and timing. How many rows, how
     long they stay, where, how big and how solid: the settings' [quick_menu] history_*."""
@@ -686,11 +711,13 @@ class History(QWidget):
         screen = target_screen()
         g = screen.availableGeometry() if screen else None
         sh = g.height() if g else 1080
+        position, x, y, self.scale = player_position(
+            self, screen, self.look.history_position, self.look.history_x,
+            self.look.history_y, self.scale, self.WIDE)
         rows = min(rows, int((sh / self.scale - 120 - 76) // self.ROW))  # always fits
         self.rows = self.rows[-rows:]
         self.setFixedSize(round(self.WIDE * self.scale), round((76 + self.ROW * rows) * self.scale))
-        anchors, margins, point = menu_spot(self.look.history_position, self.look.history_x,
-                                            self.look.history_y,
+        anchors, margins, point = menu_spot(position, x, y,
                                             (g.width(), sh) if g else (1920, 1080),
                                             (self.width(), self.height()))
         self.hide()
@@ -790,9 +817,9 @@ class History(QWidget):
         f.setBold(True)
         p.setFont(f)
         p.setPen(FG)
-        title = "Button history" + ("  (preview)" if not self.live else "")
+        title = f"P{self.player}  Button history" + ("  (preview)" if not self.live else "")
         p.drawText(QRectF(16, 10, W - 30, 24), Qt.AlignmentFlag.AlignVCenter, title)
-        own = short_button(self.look.history_button)
+        own = short_button(getattr(self, "shortcut", "") or self.look.history_button)
         if own:  # its own button hides it again
             f.setBold(False)
             f.setPointSizeF(9)
@@ -838,6 +865,7 @@ class Overlay:
         self.popup = Popup()
         self.badge = Badge()
         self.history = History()
+        self.windows = {1: (self.panel, self.history)}
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         path = str(quickmenu.SOCKET)
         try:
@@ -884,26 +912,44 @@ class Overlay:
             traceback.print_exc()  # into the tray's log, for a report
 
     def handle(self, m: dict) -> None:
+        player = m.get("player", 1)
+        if type(player) is not int or not 1 <= player <= 4:
+            return
+        if player not in self.windows:
+            panel, history = Panel(), History()
+            panel.player = history.player = player
+            self.windows[player] = panel, history
+        panel, history = self.windows[player]
         if m.get("history") == "on":
-            self.history.on()
+            history.shortcut = str(m.get("shortcut") or "")[:32]
+            history.on()
         elif m.get("history") == "off":
-            self.history.off()
+            history.off()
         elif m.get("history") == "input":
             new, held = m.get("new"), m.get("held")
             if isinstance(new, list) and isinstance(held, list):
-                self.history.add([str(k)[:8] for k in new][:12], [str(k)[:8] for k in held][:12])
+                history.add([str(k)[:8] for k in new][:12], [str(k)[:8] for k in held][:12])
         elif m.get("menu") == "open":
-            self.panel.open()
+            panel.shortcut = str(m.get("shortcut") or "")[:32]
+            panel.open()
         elif m.get("menu") == "preview" and isinstance(m.get("look"), dict):
-            self.panel.preview(m["look"])
+            panel.preview(m["look"])
         elif m.get("history") == "preview" and isinstance(m.get("look"), dict):
-            self.history.preview(m["look"])
+            history.preview(m["look"])
         elif m.get("menu") == "close":
-            self.panel.close_menu()
+            panel.close_menu()
         elif m.get("menu") == "nav":
-            self.panel.press(str(m.get("button")))
+            # Commit pending edits before another player edits the same profile.
+            for other, _ in self.windows.values():
+                if other is not panel and other.menu and other.menu.dirty:
+                    other.save()
+            if panel.menu and not panel.menu.dirty:
+                panel.menu.cfg = quickmenu.tuning.load(panel.menu.path)
+            panel.press(str(m.get("button")))
         elif m.get("osd") == "volume" and isinstance(m.get("value"), int):
-            self.popup.flash(f"Headset volume {m['value']}%", m["value"] / 100)
+            value = max(0, min(tuning.PLAYBACK_MAX, m["value"]))
+            suffix = " (boost)" if value > 100 else ""
+            self.popup.flash(f"Volume {value}%{suffix}", value / tuning.PLAYBACK_MAX)
         elif m.get("osd") == "mic" and m.get("ptt"):
             if m.get("muted"):
                 self.popup.hide()
@@ -918,7 +964,8 @@ class Overlay:
             self.badge.show_level(level if isinstance(level, int) else None)
 
     def close(self) -> None:
-        self.panel.save()
+        for panel, _ in self.windows.values():
+            panel.save()
         try:
             os.unlink(str(quickmenu.SOCKET))
         except OSError:
