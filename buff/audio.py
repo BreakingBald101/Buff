@@ -126,12 +126,19 @@ def wakes_follow(line: str) -> bool:
                 or re.match(r"Event 'change' on server", line))
 
 
+def concerns_mics(line: str) -> bool:
+    """Whether a `pactl subscribe` line says a mic came or went, or a program started or
+    stopped recording."""
+    return bool(re.match(r"Event '(new|remove)' on source(-output)? #", line))
+
+
 class SoundWatch:
     """Told by the sound system the moment an output comes or goes or the default
     changes (`pactl subscribe`), instead of asking every couple of seconds."""
 
     def __init__(self) -> None:
         self.changed = threading.Event()
+        self.mics = threading.Event()  # (the same, for what records and from where)
         self.alive = False
 
     def start(self) -> bool:
@@ -150,10 +157,13 @@ class SoundWatch:
                 self.alive = False
                 return
             self.alive = True
+            self.mics.set()
             self.changed.set()  # (anything could have changed while it wasn't listening)
             for line in proc.stdout:
                 if wakes_follow(line):
                     self.changed.set()
+                elif concerns_mics(line):
+                    self.mics.set()
             proc.wait()
             self.alive = False  # the sound system restarted: listen again shortly
             time.sleep(3)
@@ -192,9 +202,86 @@ def sink(node: str | None = None) -> str | None:
 
 
 def source(node: str | None = None) -> str | None:
-    """The controller's mic (never a sink's monitor)."""
-    return _pick("sources", [n for n in _names("sources") if n.startswith(SOURCE_PREFIX)
+    """The mic to use: the one picked in the app while it's there, else the controller's
+    (never a sink's monitor)."""
+    names = _names("sources")
+    if node is None and chosen_mic()[0] in names:
+        return chosen_mic()[0]
+    return _pick("sources", [n for n in names if n.startswith(SOURCE_PREFIX)
                              and not n.endswith(".monitor")], node)
+
+
+# The mic picked in the app instead of the controller's. In a file of its own, as a Bluetooth
+# mic's name holds its address: that stays out of exported profiles and backups.
+MIC_CHOICE = tuning.CONFIG_PATH.with_name("mic.json")
+
+
+def chosen_mic() -> tuple[str | None, str]:
+    """(its name in the sound system, its name for people); (None, "") for the controller's."""
+    from buff.files import read_json
+    data = read_json(MIC_CHOICE)
+    name, label = data.get("name"), data.get("label")
+    if not isinstance(name, str) or not name:
+        return None, ""
+    return name, label if isinstance(label, str) and label else name
+
+
+def choose_mic(name: str | None, label: str = "") -> None:
+    if not name:
+        MIC_CHOICE.unlink(missing_ok=True)
+        return
+    MIC_CHOICE.parent.mkdir(parents=True, exist_ok=True)
+    tuning.write_file(MIC_CHOICE, json.dumps({"name": name, "label": label}))
+
+
+def other_mics() -> list[tuple[str, str]]:
+    """(name, name for people) of every mic that isn't a SCUF's or Buff's own."""
+    found = []
+    for d in _list("sources"):
+        name = d.get("name") or ""
+        if name and not name.endswith(".monitor") and not is_ours(name):
+            props = d.get("properties") or {}
+            found.append((name, d.get("description") or props.get("device.description") or name))
+    return found
+
+
+def is_bluetooth(mic: str | None) -> bool:
+    return bool(mic) and mic.startswith("bluez_")
+
+
+def being_recorded(mic: str) -> bool:
+    """Whether a program (not Buff itself) records from this mic now."""
+    index = next((d.get("index") for d in _list("sources") if d.get("name") == mic), None)
+    return index is not None and any(
+        s.get("source") == index and (s.get("properties") or {}).get("media.name") not in OWN_STREAMS
+        for s in _list("source-outputs"))
+
+
+_WAKER: dict = {"mic": None, "proc": None}
+
+
+def keep_awake(mic: str | None) -> None:
+    """Hold a Bluetooth mic open (None: let go). Its headset switches its mic on only for an
+    ordinary recording, and the sound system doesn't count Buff's mic chain as one. Let go,
+    and the headset returns to full sound quality by itself."""
+    proc = _WAKER["proc"]
+    if mic and mic == _WAKER["mic"] and proc and proc.poll() is None:
+        return
+    if proc:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    _WAKER.update(mic=None, proc=None)
+    if mic:
+        try:
+            _WAKER.update(mic=mic, proc=subprocess.Popen(
+                ["parec", f"--device={mic}", "--raw", "--rate=8000", "--channels=1",
+                 f"--property=media.name={WAKER}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=plain_env()))
+        except OSError:
+            pass
 
 
 def defaults() -> tuple[str | None, str | None]:
@@ -249,10 +336,10 @@ def parse_list(text: str) -> list[dict]:
         if prop:
             items[-1]["properties"][prop.group(1)] = prop.group(2)
             continue
-        field = re.match(r"^\t(Name|Sink|Source): (.*)$", line)
+        field = re.match(r"^\t(Name|Description|Sink|Source): (.*)$", line)
         if field:
             key, value = field.group(1).lower(), field.group(2).strip()
-            items[-1][key] = int(value) if key != "name" and value.isdigit() else value
+            items[-1][key] = int(value) if key not in ("name", "description") and value.isdigit() else value
     return items
 
 
@@ -478,7 +565,8 @@ def switch_mic(old: str | None, new: str | None, sleep=time.sleep) -> None:
 # any boost) back into the headset. Clearer, with a short playback buffer.
 
 SOFT = "buff-sidetone"
-OWN_STREAMS = {SOFT, "Buff headset EQ", "Buff headset sound", "Buff sound",
+WAKER = "buff-mic-awake"
+OWN_STREAMS = {SOFT, WAKER, "Buff headset EQ", "Buff headset sound", "Buff sound",
                "Buff clean mic"}  # never moved
 
 
@@ -526,7 +614,10 @@ def _monitor_stream(mic: str, out: str) -> str | None:
 def start_soft_sidetone(percent: int, mic: str | None = None) -> bool:
     """Play the mic (or `mic`, such as Buff's filtered one) in the headset at `percent`
     volume. Preserve the loop when only the voice effect or level changes."""
-    mic, out = mic or source(), sink()
+    if is_bluetooth(chosen_mic()[0]) and is_bluetooth(source()):
+        mic = out = None  # Bluetooth's delay would make your own voice an echo
+    else:
+        mic, out = mic or source(), sink()
     level = f"{max(1, min(100, percent))}%"
     stream = _monitor_stream(mic, out) if mic and out else None
     if stream and _run("pactl", "set-sink-input-volume", stream, level) is not None:

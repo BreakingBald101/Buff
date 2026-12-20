@@ -186,9 +186,18 @@ def running() -> bool:
     return (eq._run("systemctl", "--user", "is-active", UNIT) or "").strip() == "active"
 
 
-def current(noise: bool = True, voice: str = "off", pitch: float = 1.0, monitor: bool = False, sensitivity: float = 0.5) -> bool:
+def current(noise: bool = True, voice: str = "off", pitch: float = 1.0, monitor: bool = False, sensitivity: float = 0.5, mic: str | None = None) -> bool:
+    """Whether the chain last started does this (and, given a mic, listens to that one)."""
     try:
-        return layout(noise, voice, pitch, monitor, sensitivity) in CONF.read_text().splitlines()
+        return (layout(noise, voice, pitch, monitor, sensitivity) in CONF.read_text().splitlines()
+                and (mic is None or listens_to(mic)))
+    except OSError:
+        return False
+
+
+def listens_to(mic: str | None) -> bool:
+    try:
+        return f'target.object = "{mic}"\n' in CONF.read_text()
     except OSError:
         return False
 

@@ -1610,6 +1610,16 @@ class AudioLive(QGroupBox):
                               "switch it on.")
         self.missing.setWordWrap(True)
         f.addRow(self.missing)
+        self.which = QComboBox()
+        self.which.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.which.setMinimumContentsLength(24)
+        self.which.activated.connect(self.pick_mic)
+        f.addRow(explain("Mic to use", "The mic behind Buff clean mic: the voice changer, the "
+                         "noise filter and the mic button work on it. While the one you pick "
+                         "isn't connected, the controller's is used. A Bluetooth headset plays "
+                         "at phone-call quality while a chat listens to its mic; that's "
+                         "Bluetooth's limit, and its USB dongle, if it has one, avoids it. "
+                         "Saved straight away."), self.which)
         self.volume = Slider(0.0, tuning.PLAYBACK_MAX / 100,
                              lambda v: pct(v) + (" (boost)" if v > 1 else ""))
         self.volume.s.valueChanged.connect(
@@ -1679,6 +1689,7 @@ class AudioLive(QGroupBox):
         if any(w.s.isSliderDown() or w.label.hasFocus() for w in (self.volume, self.mic_level)):
             return
         from buff import audio
+        self.list_mics()
         mic = audio.source()
         if mic != self.mic or (self.rec and self.rec.poll() is not None):
             self.stop_meter()  # the mic changed, or its recording ended: start it afresh
@@ -1732,6 +1743,31 @@ class AudioLive(QGroupBox):
                   "mute": lambda: audio.set_muted("sink", sink, value),
                   "mic_mute": lambda: audio.set_muted("source", mic, value)}[what]
         audio.background(action)
+
+    def list_mics(self) -> None:
+        """The controller's mic and every other; the one picked stays, connected or not."""
+        from buff import audio
+        if self.which.view().isVisible():
+            return
+        name, label = audio.chosen_mic()
+        items = [("The controller's headset", None), *((lb, n) for n, lb in audio.other_mics())]
+        if name and name not in [n for _l, n in items]:
+            items.append((f"{label} (not connected)", name))
+        if items != [(self.which.itemText(i), self.which.itemData(i)) for i in range(self.which.count())]:
+            self.which.clear()
+            for text, data in items:
+                self.which.addItem(text, data)
+        self.which.setCurrentIndex(next(i for i, (_l, n) in enumerate(items) if n == name))
+
+    def pick_mic(self, _i: int) -> None:
+        from buff import audio
+        label = self.which.currentText().removesuffix(" (not connected)")
+        try:
+            audio.choose_mic(self.which.currentData(), label)
+        except OSError as e:
+            self.default_note.setText(f"Couldn't save it: {e}")
+            return
+        self.read()
 
     def make_default(self) -> None:
         from buff import audio
