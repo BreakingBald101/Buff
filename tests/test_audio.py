@@ -223,8 +223,8 @@ def test_voice_switch_preserves_virtual_mic(monkeypatch, tmp_path):
     from buff import micfilter as m
     calls = []
     monkeypatch.setattr(m, "CONF", tmp_path / "filter.conf")
-    monkeypatch.setattr(m, "_modules", lambda: ["1", "2"])
-    monkeypatch.setattr(audio, "_names", lambda kind: [m.NODE, m.MIX])
+    monkeypatch.setattr(m, "mixer_ready", lambda: True)
+    monkeypatch.setattr(audio, "_names", lambda kind: [m.NODE])
     monkeypatch.setattr(m.eq, "_run", lambda *args: calls.append(args) or "")
     assert m.start("test", voice="high")
     assert m.start("test", voice="chipmunk")

@@ -51,12 +51,14 @@ def simulate(tmp):
             time.sleep(.4)
         assert set(audio._names("sinks")) <= {"auto_null"}
         assert all(n.endswith(".monitor") for n in audio._names("sources"))
-        for name in ("game_out", "test_input", m.MIX):
+        for name in ("game_out", "test_input"):
             module("null-sink", "sink_name=" + name)
-        for name, master in (("test_mic", "test_input"), (m.NODE, m.MIX)):
-            module("remap-source", "master=" + master + ".monitor", "source_name=" + name,
-                   "channel_map=mono")
+        module("remap-source", "master=test_input.monitor", "source_name=test_mic", "channel_map=mono")
+        assert m.load_mixer() and m.mixer_ready()
         time.sleep(.3)
+        # the mixer is no output anyone can pick, and Buff Mic has its whole name
+        assert m.MIX not in audio._names("sinks")
+        assert m.DESCRIPTION in [d.get("description") for d in audio._list("sources")]
         audio.set_defaults("game_out", "test_mic")
         captures = []
         for app in ("Discord", "Steam"):

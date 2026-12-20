@@ -1884,7 +1884,7 @@ def recover_mic(session, job):
     if not (effects or monitor) or not audio.source():
         return
     missing = effects and (not micfilter.running() or micfilter.NODE not in audio._names("sources")
-                           or micfilter.MIX not in audio._names("sinks"))
+                           or not micfilter.mixer_ready())
     if session.monitor_job is not job:
         return
     if missing:

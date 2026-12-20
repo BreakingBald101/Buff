@@ -29,3 +29,27 @@ def test_the_meter_ends_with_its_mic_and_is_never_moved(monkeypatch):
     moves = []
     monkeypatch.setattr(audio, "_run", lambda *a: moves.append(a))
     assert audio.move_streams(SCUF, micfilter.NODE, "source") == 0 and moves == []
+
+
+def test_an_older_buffs_visible_mixer_is_replaced(monkeypatch):
+    """Shown as an output called "Buff", the mixer could be picked, and swallowed all sound."""
+    modules, ran = ["1\tmodule-null-sink\tsink_name=buff_mic_mix channel_map=mono",
+                    "2\tmodule-remap-source\tmaster=buff_mic_mix.monitor source_name=buff_mic channel_map=mono"], []
+
+    def run(*a, **_k):
+        ran.append(a)
+        if a[:3] == ("pactl", "list", "modules"):
+            return "\n".join(modules)
+        if a[:2] == ("pactl", "unload-module"):
+            modules[:] = [m for m in modules if not m.startswith(a[2] + "\t")]
+        if a[:2] == ("pactl", "load-module"):
+            modules.append(f"{len(ran) + 9}\t{a[2]}\t{' '.join(a[3:])}")
+        return ""
+    monkeypatch.setattr(micfilter.eq, "_run", run)
+    monkeypatch.setattr(audio, "_names", lambda _kind: [micfilter.NODE])
+    assert not micfilter.mixer_ready()
+    assert micfilter.start(SCUF) and micfilter.mixer_ready()
+    assert len(modules) == 2 and micfilter.HIDDEN in modules[0]
+    loads = [a for a in ran if a[1] == "load-module"]
+    assert micfilter.start(SCUF, voice="deep")  # a new voice: the same mixer, chats stay on
+    assert [a for a in ran if a[1] == "load-module"] == loads

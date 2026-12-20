@@ -19,6 +19,7 @@ CONF = eq.CONF.with_name("buff-mic.conf")
 MARK = "# buff-mic layout 6"
 MIX = "buff_mic_mix"  # a hidden mixer the filtered mic plays into; "Buff Mic" (NODE)
                       # records from it, so chats keep their mic while the voice changes
+HIDDEN = "media.class=Audio/Sink/Internal"
 
 
 def threshold(sensitivity: float) -> int:
@@ -200,19 +201,35 @@ def _modules() -> list[str]:
             if f"sink_name={MIX}" in line or f"source_name={NODE} " in line + " "]
 
 
+def mixer_ready() -> bool:
+    """Whether the hidden mixer and Buff Mic are loaded (an older Buff's mixer, which the
+    sound settings showed as an output, doesn't count)."""
+    out = eq._run("pactl", "list", "modules", "short") or ""
+    return len(_modules()) == 2 and any(
+        f"sink_name={MIX}" in line and HIDDEN in line for line in out.splitlines())
+
+
+def load_mixer() -> bool:
+    """Load the hidden mixer and Buff Mic. The mixer is internal to the sound system: shown as
+    an output, it could be picked or become the default, and then everything played went into
+    the mic instead of the headphones. It also starts at full level, not a remembered one.
+    (The outer quotes are for the sound system, which otherwise cuts a name at its first space.)"""
+    return (eq._run("pactl", "load-module", "module-null-sink", f"sink_name={MIX}", "channel_map=mono",
+                    f"sink_properties='device.description=\"Buff mic mixer\" {HIDDEN} "
+                    "state.restore-props=false'") is not None
+            and eq._run("pactl", "load-module", "module-remap-source", f"master={MIX}.monitor",
+                        f"source_name={NODE}", "channel_map=mono",
+                        f"source_properties='device.description=\"{DESCRIPTION}\"'") is not None)
+
+
 def start(mic: str, noise: bool = True, voice: str = "off", pitch: float = 1.0, monitor: bool = False, sensitivity: float = 0.5) -> bool:
     from buff import audio
     # Keep the virtual mic and its mixer connected when changing effects mid-call.
-    if len(_modules()) == 2 and MIX in audio._names("sinks") and NODE in audio._names("sources"):
+    if mixer_ready() and NODE in audio._names("sources"):
         eq._run("systemctl", "--user", "stop", UNIT)
     else:
         stop()
-        if eq._run("pactl", "load-module", "module-null-sink", f"sink_name={MIX}", "channel_map=mono",
-                   'sink_properties=device.description="Buff mic mixer"') is None:
-            return False
-        if eq._run("pactl", "load-module", "module-remap-source", f"master={MIX}.monitor",
-                   f"source_name={NODE}", "channel_map=mono",
-                   f'source_properties=device.description="{DESCRIPTION}"') is None:
+        if not load_mixer():
             stop()
             return False
     CONF.write_text(config(mic, noise, voice, pitch, monitor, sensitivity))
