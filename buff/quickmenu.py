@@ -625,7 +625,7 @@ class Menu:
             i = order.index(c.voice) if c.voice in order else 0
             c.voice = order[(i + d) % len(order)]
             if c.voice != "off":
-                self.message = ("Use Buff clean mic in your game" if c.sidetone_via == "buff" and c.sidetone > 0
+                self.message = ("Use Buff Mic in your game" if c.sidetone_via == "buff" and c.sidetone > 0
                                 else "To hear it, choose Sound → Monitor through → Buff effects and raise your voice level")
             self.dirty = True
             return

@@ -1905,7 +1905,7 @@ def recover_mic(session, job):
 
 def look_after_mic(session, job) -> None:
     """The mic's chain, on the mic to use now; and a Bluetooth mic held open for as long as a
-    program listens to Buff clean mic. Runs on the sound jobs' thread."""
+    program listens to Buff Mic. Runs on the sound jobs' thread."""
     recover_mic(session, job)
     mic = audio.source()
     audio.keep_awake(mic if audio.is_bluetooth(mic) and micfilter.running()

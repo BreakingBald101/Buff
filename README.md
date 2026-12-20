@@ -77,12 +77,12 @@ the **rumble motors work** in games.
   controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
 - **Mic to use** (Settings → Headset and mic): the voice changer, noise filter and mic mute
   work on the controller's headset mic, or on another you pick: a USB or Bluetooth headset,
-  a desk mic. In the chat app choose **Buff clean mic** either way. A Bluetooth headset drops
+  a desk mic. In the chat app choose **Buff Mic** either way. A Bluetooth headset drops
   to phone-call sound while a chat listens to its mic, as it does without Buff.
 - **Mic sensitivity** in Settings → Headset and mic or Quick Menu → Sound adjusts the
   noise filter's speech detection. Start at 50%. Raise it if soft words get cut off or
   lower it if background sounds come through. Use Mic level for loudness. Select
-  **Buff clean mic** in games or chat and **Monitor through → Buff effects** in the
+  **Buff Mic** in games or chat and **Monitor through → Buff effects** in the
   Quick Menu to hear the changed voice yourself.
 - **Button History Overlay** (for practising combos: choose how many rows, how long they stay, where it sits or drag it, size, see-through, timing and the right stick, with a live preview), **the light as a signal** (mic muted, push to talk, recording)
 - **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): Automatic opens with
@@ -118,7 +118,7 @@ the **rumble motors work** in games.
   loud and quiet sounds. All of it runs in PipeWire's own filter-chain. Night mode needs
   the swh LADSPA plugins (`ladspa-swh-plugins` on Fedora, `swh-plugins` on Arch).
 - **Mic noise filter** (Settings → Headset and mic): takes fans, keyboards and hum off your
-  voice with RNNoise, as a "Buff clean mic". Needs `ladspa-noise-suppression-for-voice`
+  voice with RNNoise, as a "Buff Mic". Needs `ladspa-noise-suppression-for-voice`
   (Fedora) or `noise-suppression-for-voice` (Arch).
 - **Find my controller** (Tools): it buzzes at full strength and flashes for 10 seconds.
 - **Up to four controllers**, each with its own receiver or cable: each gets its own
@@ -161,12 +161,12 @@ controller. Buff is new: if something doesn't work for you, please
 ### Steam, Discord and in-game voice chat
 
 With a supported SCUF headset mic, open **Settings → Sound → Headset and mic**.
-Enable **Keep Buff clean mic available between voice changes** and save. It keeps
+Enable **Keep Buff Mic available between voice changes** and save. It keeps
 the virtual mic connected when switching back to your natural voice. Leave your
 chat input on **Default** to follow system mic changes, or explicitly select
-**Buff clean mic** to use its effects. Headset auto-switching is a separate setting.
+**Buff Mic** to use its effects. Headset auto-switching is a separate setting.
 
-Open the chat app's mic test and check that its input is Buff clean mic.
+Open the chat app's mic test and check that its input is Buff Mic.
 If your voice gets cut off, check voice activation, push to talk and the app's noise
 suppression in a mic test. The app controls what it sends to other people.
 

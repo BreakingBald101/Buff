@@ -567,7 +567,7 @@ def switch_mic(old: str | None, new: str | None, sleep=time.sleep) -> None:
 SOFT = "buff-sidetone"
 WAKER = "buff-mic-awake"
 OWN_STREAMS = {SOFT, WAKER, "Buff headset EQ", "Buff headset sound", "Buff sound",
-               "Buff clean mic"}  # never moved
+               "Buff Mic"}  # never moved
 
 
 def soft_sidetone_ids(text: str | None = None) -> list[str]:

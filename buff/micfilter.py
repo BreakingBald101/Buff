@@ -3,7 +3,7 @@ filter-chain.
 
 When it's on, Buff runs a small PipeWire process (systemd user unit "buff-mic") that
 takes the controller's mic, removes steady background noise (fans, keyboards, hum), and
-offers the result as a new mic, "Buff clean mic", which becomes the default. It needs
+offers the result as a new mic, "Buff Mic", which becomes the default. It needs
 the noise-suppression-for-voice plugin (eq.install_hint() says how to get it).
 """
 
@@ -14,10 +14,10 @@ from buff import eq
 
 UNIT = "buff-mic"
 NODE = "buff_mic"
-DESCRIPTION = "Buff clean mic"
+DESCRIPTION = "Buff Mic"
 CONF = eq.CONF.with_name("buff-mic.conf")
 MARK = "# buff-mic layout 6"
-MIX = "buff_mic_mix"  # a hidden mixer the filtered mic plays into; "Buff clean mic" (NODE)
+MIX = "buff_mic_mix"  # a hidden mixer the filtered mic plays into; "Buff Mic" (NODE)
                       # records from it, so chats keep their mic while the voice changes
 
 

@@ -1,7 +1,7 @@
 """Does the voice changer reach voice chats? Run with dbus-run-session.
 
 A private PipeWire graph, no real audio devices or calls: a tone goes into a pretend mic,
-two pretend chat apps record Buff clean mic, and the pitch they get is measured."""
+two pretend chat apps record Buff Mic, and the pitch they get is measured."""
 import array
 import math
 import os

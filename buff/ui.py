@@ -1614,7 +1614,7 @@ class AudioLive(QGroupBox):
         self.which.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.which.setMinimumContentsLength(24)
         self.which.activated.connect(self.pick_mic)
-        f.addRow(explain("Mic to use", "The mic behind Buff clean mic: the voice changer, the "
+        f.addRow(explain("Mic to use", "The mic behind Buff Mic: the voice changer, the "
                          "noise filter and the mic button work on it. While the one you pick "
                          "isn't connected, the controller's is used. A Bluetooth headset plays "
                          "at phone-call quality while a chat listens to its mic; that's "
@@ -2845,14 +2845,14 @@ class SettingsPage(QWidget):
         self.keep_levels.toggled.connect(keep)
         f.addRow(self.keep_levels)
         from buff import micfilter
-        self.chat_mic = QCheckBox("Keep Buff clean mic available between voice changes")
+        self.chat_mic = QCheckBox("Keep Buff Mic available between voice changes")
         f.addRow(explain("Voice chat", "For Steam, Discord and game chat. Keeps the controller mic "
-                         "connected through Buff even with effects off. Choose Buff clean mic in "
+                         "connected through Buff even with effects off. Choose Buff Mic in "
                          "the chat app, or Default to follow automatic device changes."), self.chat_mic)
         self.noise_filter = QCheckBox("Clean up background noise on the mic")
         f.addRow(explain("Noise filter", "Takes fans, keyboards and hum off your voice before "
-                                         "anyone hears it. Programs then use \"Buff clean "
-                                         "mic\"."), self.noise_filter)
+                                         "anyone hears it. Programs then use "
+                                         "\"Buff Mic\"."), self.noise_filter)
         if not micfilter.available():
             self.noise_filter.setEnabled(False)
             f.addRow(self.plugin_note("The noise filter needs a sound plugin that isn't "
@@ -2867,7 +2867,7 @@ class SettingsPage(QWidget):
         for key, (name, _fx) in micfilter.VOICES.items():
             self.voice.addItem(name, key)
         f.addRow(explain("Voice changer", "Changes how you sound to others: Discord, games and "
-                         "anything else using \"Buff clean mic\". Fun effects, not a different "
+                         "anything else using \"Buff Mic\". Fun effects, not a different "
                          "person. To hear it yourself, set Hear your own voice to through Buff. "
                          "The Quick Menu Overlay can switch it mid-game."), self.voice)
         self.voice_route = QLabel()
@@ -2877,7 +2877,7 @@ class SettingsPage(QWidget):
         def show_voice_route():
             self.voice_route.setVisible(self.voice.currentData() != "off")
             self.voice_route.setText(
-                "Choose Buff clean mic in your game or chat app. " +
+                "Choose Buff Mic in your game or chat app. " +
                 ("Your headset plays the changed voice." if self.sidetone.currentData() == 2 else
                  "To hear the effect yourself, select On, through Buff under Hear your own voice."))
         self.voice.currentIndexChanged.connect(show_voice_route)
