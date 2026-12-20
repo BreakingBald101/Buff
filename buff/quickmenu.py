@@ -185,6 +185,8 @@ NAMES = {"profile": "Settings", "volume": "Volume", "mic": "Mic",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
          "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode", "assign": "Player slot",
          "find": "Find the other controllers"}
+# Sliders that speed up while held. Not the volumes in your own ears.
+FAST_ROWS = (*SLIDERS, "pitch", "mic_level")
 STICK_ROWS = tuple(presets.STICKS["default"])
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
@@ -261,6 +263,7 @@ class Menu:
         self.message = ""  # a word after A does something
         self.confirm_restart = False
         self.restarting = False
+        self.shortcut = ""  # the button that opened it, when the settings leave that to Buff
         self.reload()
 
     @property
@@ -377,13 +380,13 @@ class Menu:
             if row == "rumble" and v == 0:
                 return "Off"
             if row == "anti" and v == 0:
-                return "off"
+                return "Off"
             if row == "curve":
-                return "normal" if v == 1 else (f"finer ({v:g})" if v > 1 else f"quicker ({v:g})")
+                return "Normal" if v == 1 else (f"Finer ({v:g})" if v > 1 else f"Quicker ({v:g})")
             return _pct(v) if pct else f"{v:g}"
         if row.startswith("btn:"):
             b = row[4:]
-            if b == c.menu_button or b == tuning.load(tuning.CONFIG_PATH).menu_button:
+            if b in (self.shortcut, c.menu_button, tuning.load(tuning.CONFIG_PATH).menu_button):
                 return "opens this menu"
             target = c.buttons.get(b, "none")
             if target == "none":
@@ -396,7 +399,7 @@ class Menu:
                 return "start a game first"
             if appid in profiles.profiles():
                 return f"{name} has one"
-            return f"A: make one for {name}"
+            return "A: make one"
         if row == "hair":
             return "On" if c.hair else "Off"
         if row == "changer":
@@ -491,8 +494,9 @@ class Menu:
         return [(self.name(r), self.value(r), i == self.row) for i, r in enumerate(self.ROWS)]
 
     # -- pressing
-    def press(self, button: str) -> None:
-        """up / down / left / right / a / b (closing from the first page is the driver's)."""
+    def press(self, button: str, steps: int = 1) -> None:
+        """up / down / left / right / a / b (closing from the first page is the driver's).
+        steps: how far a setting's slider goes, more while left or right stays held."""
         self.message = ""
         self.row = min(self.row, len(self.ROWS) - 1)  # (rows can go when a controller does)
         row = self.ROWS[self.row]
@@ -541,7 +545,9 @@ class Menu:
                 elif button == "left" and row == "back":
                     self.go("main")
                 return
-            self.change(row, -1 if button == "left" else 1)
+            if row not in FAST_ROWS or button == "a":
+                steps = 1
+            self.change(row, -steps if button == "left" else steps)
 
     def use_preset(self, row: str) -> None:
         key, label = PRESETS[row][self.picks.get(row, 0) % len(PRESETS[row])]
@@ -626,7 +632,7 @@ class Menu:
             c.voice = order[(i + d) % len(order)]
             if c.voice != "off":
                 self.message = ("Use Buff Mic in your game" if c.sidetone_via == "buff" and c.sidetone > 0
-                                else "To hear it, choose Sound → Monitor through → Buff effects and raise your voice level")
+                                else "To hear it: Sound → Monitor through → Buff effects")
             self.dirty = True
             return
         if row == "pitch":
@@ -669,6 +675,9 @@ class Menu:
                 c.eq_bands = [float(b) for b in eq.PRESETS[pick]]
             self.dirty = True
         elif row in ("surround", "night", "noise"):
+            if self.value(row) not in ("On", "Off"):
+                self.message = "Buff's app can install it: Settings → Sound"
+                return
             key = {"surround": "surround", "night": "night", "noise": "noise_filter"}[row]
             setattr(c, key, not getattr(c, key))
             self.dirty = True

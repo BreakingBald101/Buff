@@ -104,7 +104,7 @@ def test_menu_makes_a_profile_for_the_running_game(monkeypatch, tmp_path):
     monkeypatch.setattr(quickmenu.status, "choose", lambda pick: None)
     assert m.value("make_profile") == "start a game first"
     m.note["game"] = "1091500"
-    assert m.value("make_profile") == "A: make one for Cyberpunk 2077"
+    assert m.value("make_profile") == "A: make one"
     m.row = m.ROWS.index("make_profile")
     m.press("a")
     assert made == {"1091500": "Cyberpunk 2077"} and "Cyberpunk" in m.message
@@ -575,3 +575,58 @@ def test_split_preset_and_controller_settings(monkeypatch):
     m.change("swap_sticks", 1)
     m.change("min_ms", 1)
     assert cfg.swap_sticks and m.value("min_ms") == "1 ms"
+
+
+def test_sliders_go_faster_while_held_but_not_your_own_volume(monkeypatch):
+    s, sent, _shown, press = _menu_session(monkeypatch)
+    press({"G1"}, 0.0)
+    press(set(), 0.1)
+    for i in range(34):
+        press({"DRIGHT"}, 0.2 + i * 0.13)
+    steps = [m.get("steps", 1) for m in sent if m.get("button") == "right"]
+    assert steps[0] == 1 and steps == sorted(steps) and set(steps) == {1, 5, 10}
+    press(set(), 5.0)
+    press({"DRIGHT"}, 5.1)  # let go and pressed again: one step
+    assert "steps" not in sent[-1]
+
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    moved = []
+    monkeypatch.setattr(quickmenu.audio, "nudge_volume", moved.append)
+    m.row = m.ROWS.index("volume")
+    m.press("right", 10)
+    assert moved == [1]
+    _open(m, "controller")
+    m.row = m.ROWS.index("rumble")
+    m.press("right", 10)
+    assert cfg.rumble == 1.1
+    cfg.rumble = 4.97
+    m.press("right", 10)
+    assert cfg.rumble == 5.0  # stops at the end
+    m.row = m.ROWS.index("btn:PADDLE_L1")
+    m.press("right", 10)  # a choice goes one at a time
+    first = cfg.buttons["PADDLE_L1"]
+    assert first == [t for t, _ in tuning.TARGET_NAMES][1]
+
+
+def test_the_button_that_opens_the_menu_cant_be_given_away(monkeypatch):
+    cfg = tuning.Config()  # "auto": the driver says which button it chose
+    m = _menu(monkeypatch, cfg)
+    m.shortcut = "G1"
+    _open(m, "controller")
+    assert m.value("btn:G1") == "opens this menu"
+    m.row = m.ROWS.index("btn:G1")
+    m.press("right")
+    assert cfg.buttons.get("G1", "none") == "none" and not m.dirty
+
+
+def test_a_missing_plugin_is_said_not_switched_on(monkeypatch):
+    cfg = tuning.Config()
+    m = _menu(monkeypatch, cfg)
+    monkeypatch.setattr(quickmenu.eq, "plugin", lambda _name: None)
+    _open(m, "sound")
+    for row in ("noise", "night"):
+        m.row = m.ROWS.index(row)
+        m.press("a")
+        assert "install" in m.message and not m.dirty
+    assert not cfg.noise_filter and not cfg.night

@@ -281,6 +281,8 @@ class Panel(QWidget):
         self.layered = False
         self.scale = 1.0
         self.visible_rows = 99  # how many rows fit on the screen
+        self.tall = 0  # the height of the screen it's on (0: not shown yet)
+        self.held_to: tuple | None = None  # without layer shell: how it's pinned (settle)
         self.reach = 0  # the height it may take from the edge it's held to (0: the screen)
         self.previewing = False  # shown by the app while its look is being changed
         self.shown_look: dict = {}
@@ -298,6 +300,7 @@ class Panel(QWidget):
             self.menu = quickmenu.Menu(quickmenu.page_path(self.player), self.player)
         else:
             self.menu.reload()
+        self.menu.shortcut = getattr(self, "shortcut", "")
         look = self.menu.look
         apply_look(look, look_over or {})
         set_accent(look.menu_accent)
@@ -307,8 +310,9 @@ class Panel(QWidget):
         position, x, y, self.scale = player_position(
             self, screen, look.menu_position, look.menu_x, look.menu_y, self.scale, WIDTH)
         self.reach = 0
-        self.fit()
         g = screen.availableGeometry() if screen else None
+        self.tall = g.height() if g else 1080
+        self.fit()
         anchors, margins, point = menu_spot(position, x, y,
                                             (g.width(), g.height()) if g else (1920, 1080),
                                             (self.width(), self.height()))
@@ -319,23 +323,36 @@ class Panel(QWidget):
         self.fit()
         # (each time, while it's hidden: the position may have changed)
         self.layered = make_layer(self, anchors, margins, screen)
+        self.held_to = None
         if not self.layered and g:
+            self.held_to = (anchors, g.top(), g.height(), margins[3])
             self.move(g.left() + point[0], g.top() + point[1])
+            self.settle()
         self.show()
         self.raise_()
         self.ticker.start(3000)
         self.update()
 
+    def settle(self) -> None:
+        """Without layer shell nothing keeps a page of another height in its place: hold it
+        by its bottom edge, or its middle, as the layer shell would."""
+        if self.held_to:
+            anchors, top, tall, below = self.held_to
+            if anchors & ANCHOR_BOTTOM:
+                self.move(self.x(), top + tall - below - self.height())
+            elif not anchors & ANCHOR_TOP:
+                self.move(self.x(), top + (tall - self.height()) // 2)
+
     def fit(self) -> None:
-        """As tall as the page's rows."""
+        """As tall as the page's rows, on the screen it's on."""
         if self.menu:
-            screen = QApplication.primaryScreen()
-            tall = screen.availableGeometry().height() if screen else 1080
+            tall = self.tall or 1080
             room = min(tall - 120, self.reach or tall) / self.scale - 20
             self.visible_rows = max(4, int((room - 142) // ROW))
             h = 72 + ROW * min(len(self.menu.ROWS), self.visible_rows) + 70
             self.setFixedSize(round(WIDTH * self.scale), round(h * self.scale))
             self.follow()
+            self.settle()
 
     def follow(self) -> None:
         """Scroll a long page so the chosen row is on show."""
@@ -383,12 +400,12 @@ class Panel(QWidget):
         self.ticker.stop()
         self.hide()
 
-    def press(self, button: str) -> None:
+    def press(self, button: str, steps: int = 1) -> None:
         if not self.menu or not self.isVisible():
             return
         page = self.menu.page
         voice = self.menu.cfg.voice
-        self.menu.press(button)
+        self.menu.press(button, steps)
         if self.menu.page != page:
             self.first = 0
             self.fit()
@@ -407,9 +424,15 @@ class Panel(QWidget):
 
     def refresh(self) -> None:
         if self.menu and self.isVisible():
-            self.menu.note = self.menu.player_note() | {
-                k: v for k, v in self.menu.note.items() if k == "profile_name"}
-            self.menu.read_sound()
+            m = self.menu
+            before = m.ROWS
+            m.note = m.player_note() | {k: v for k, v in m.note.items() if k == "profile_name"}
+            m.read_sound()
+            rows = m.ROWS
+            if rows != before:  # a controller came or went: stay on the same row
+                row = before[min(m.row, len(before) - 1)]
+                m.row = rows.index(row) if row in rows else min(m.row, len(rows) - 1)
+                self.fit()
             self.update()
 
     @safe_paint
@@ -532,8 +555,8 @@ class Panel(QWidget):
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, fit(value, 122))
             elif kind != "back":
                 text = value.replace("  (A to use)", "")
-                if kind == "action" and selected and "(A to use)" in value:
-                    text = text + "   Ⓐ"
+                if row in quickmenu.PRESETS:  # what it would set, not what's set now
+                    text = f"‹ {text} ›   Ⓐ" if selected else "choose"
                 p.setPen(ACCENT if (selected and kind == "action") else (FG if selected else DIM))
                 shown = ("‹ " + text + " ›") if selected and kind == "choice" else text
                 p.drawText(vr, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, fit(shown))
@@ -551,7 +574,8 @@ class Panel(QWidget):
         y = H - 58
         if m.message:
             p.setPen(ACCENT)
-            p.drawText(QRectF(22, y, WIDTH - 44, 22), Qt.AlignmentFlag.AlignVCenter, m.message)
+            p.drawText(QRectF(22, y, WIDTH - 44, 22), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(m.message, Qt.TextElideMode.ElideRight, WIDTH - 44))
         p.setPen(QPen(QColor(255, 255, 255, 22), 1))
         p.drawLine(22, H - 34, WIDTH - 22, H - 34)
         hints = [("✥", "move"), ("Ⓐ", "open · use"), ("Ⓑ", "back" if m.page != "main" else "close")]
@@ -945,7 +969,8 @@ class Overlay:
                     other.save()
             if panel.menu and not panel.menu.dirty:
                 panel.menu.cfg = quickmenu.tuning.load(panel.menu.path)
-            panel.press(str(m.get("button")))
+            steps = m.get("steps")
+            panel.press(str(m.get("button")), steps if type(steps) is int and 1 <= steps <= 10 else 1)
         elif m.get("osd") == "volume" and isinstance(m.get("value"), int):
             value = max(0, min(tuning.PLAYBACK_MAX, m["value"]))
             suffix = " (boost)" if value > 100 else ""

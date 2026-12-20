@@ -1077,6 +1077,7 @@ class Session:
         self.apply_lights()
         self.nav_down = {self.NAV[b] for b in self.NAV if b in st.pressed}  # not pressed anew
         self.nav_next: dict[str, float] = {}
+        self.nav_since: dict[str, float] = {}
 
     def menu_close(self) -> None:
         if getattr(self, "menu_open", False):
@@ -1097,6 +1098,7 @@ class Session:
         for name in sorted(held):
             if name not in self.nav_down:
                 self.nav_next[name] = now + 0.4
+                self.nav_since[name] = now
             elif name in ("up", "down", "left", "right") and now >= self.nav_next.get(name, now + 1):
                 self.nav_next[name] = now + 0.12
             else:
@@ -1106,7 +1108,11 @@ class Session:
                 self.nav_down = held
                 self.menu_close()
                 return True
-            self.send_overlay({"menu": "nav", "button": name})
+            message = {"menu": "nav", "button": name}
+            long = now - self.nav_since.get(name, now)
+            if name in ("left", "right") and long >= 1.5:  # a long slider, end to end
+                message["steps"] = 10 if long >= 3 else 5
+            self.send_overlay(message)
         self.nav_down = held
         if now - getattr(self, "menu_ping", 0.0) >= 1.0:
             self.menu_ping = now
