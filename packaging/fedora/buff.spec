@@ -1,5 +1,5 @@
 Name:           buff
-Version:        0.14.0
+Version:        0.13.8
 Release:        1%{?dist}
 Summary:        Linux driver and app for SCUF Envision Pro controllers
 License:        MIT
@@ -75,9 +75,6 @@ fi
 %config(noreplace) %{_sysconfdir}/xdg/autostart/buff-tray.desktop
 
 %changelog
-* Sat Dec 19 2026 Buff contributors - 0.14.0-1
-- See https://github.com/BreakingBald101/Buff/releases/tag/v0.14.0
-
 * Mon Dec 14 2026 Buff contributors - 0.13.8-1
 - See https://github.com/BreakingBald101/Buff/releases/tag/v0.13.8
 

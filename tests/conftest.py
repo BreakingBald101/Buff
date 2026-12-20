@@ -33,3 +33,11 @@ def _no_desktop_notifications(monkeypatch):
     """Tests never pop up real notifications on the desktop running them."""
     from buff import status
     monkeypatch.setattr(status, "_notify", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _logged_in(monkeypatch):
+    """The driver may make its pad, as for someone logged in at the screen. Without this,
+    tests of its main loop wait for a login on a computer where nobody is (CI's: for ever)."""
+    from buff import driver
+    monkeypatch.setattr(driver, "may_create", lambda: True)
