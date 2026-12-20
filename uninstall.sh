@@ -16,13 +16,14 @@ rm -f "$HOME/.local/bin/buff-setup" "$HOME/.local/bin/buff" "$HOME/.local/bin/bu
 if [[ -f /etc/udev/rules.d/70-buff.rules || -f /etc/udev/rules.d/71-buff-hide.rules || -f /etc/udev/rules.d/72-buff-pads.rules ]]; then
     echo "Removing the permission rules (needs your password)"
     sudo rm -f /etc/udev/rules.d/70-buff.rules /etc/udev/rules.d/71-buff-hide.rules /etc/udev/rules.d/72-buff-pads.rules
-    sudo udevadm control --reload
+    sudo udevadm control --reload || true  # (then they go at the next restart)
     # Give the controller's own gamepad back to the person at the screen now, not at its
     # next reconnect: until then games would see no controller at all.
     sudo udevadm trigger --subsystem-match=input --subsystem-match=hidraw || true
 fi
 if [[ "${1:-}" == "--purge" ]]; then
-    rm -rf "$CONF/buff"
+    rm -rf "$CONF/buff" "${XDG_STATE_HOME:-$HOME/.local/state}/buff"
+    rm -rf "$DATA/buff-source"  # the one-line installer's copy
 fi
 echo "Buff removed. The controller is back to how Linux sees it on its own (if a game"
 echo "doesn't see it, switch it off and on, or replug the receiver)."
