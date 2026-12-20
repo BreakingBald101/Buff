@@ -1,4 +1,4 @@
-"""The README's screenshots (docs/test.png, docs/settings.png), made afresh offscreen
+"""The README's screenshots (docs/test.png, docs/settings.png, docs/quick-menu.png), made afresh offscreen
 with example settings and a pretend controller: nothing real is read or changed.
 
     python3 docs/make-screenshots.py          (needs PySide6)
@@ -63,4 +63,18 @@ for name, index in (("test", 0), ("settings", 1)):
     for _ in range(10):
         app.processEvents()
     w.grab().save(os.path.join(out, f"{name}.png"))
+
+# The Quick Menu, with pretend sound levels
+from buff import audio, micfilter, overlay  # noqa: E402
+
+audio.output_in_use, audio.source = lambda: "headset", lambda: "mic"
+audio.volume = lambda kind, _name: 80 if kind == "sink" else 120
+audio.muted = lambda _kind, _name: False
+micfilter.voices_available = lambda: True
+overlay.target_screen = app.primaryScreen
+panel = overlay.Panel()
+panel.shortcut = "G1"
+panel.open()
+panel.menu.row = panel.menu.ROWS.index("volume")
+panel.grab().save(os.path.join(out, "quick-menu.png"))
 print("saved", out)

@@ -1,189 +1,58 @@
 # Buff
 
-**A Linux driver for the SCUF Envision Pro V2 wireless controller.** It buffs out the scuffs.
+**Makes the SCUF Envision Pro V2 controller work properly on Linux.**
 
-On Linux, the Envision Pro V2's wireless receiver half-works. The kernel reads the
-controller's message using its built-in description, and that description:
-
-- numbers the buttons in an order games don't expect, so X, Y and the bumpers land on the wrong buttons;
-- puts the right stick where games look for the triggers, and the triggers where they look for the right stick;
-- leaves out the four back paddles and the two side buttons entirely.
-
-So depending on the game you get wrong buttons, a dead right stick, two controllers,
-or no paddles. Steam papers over some of it, but only in games it manages.
-
-Buff reads the receiver's raw message itself and gives every game **one standard
-Xbox 360 pad**, with every button in the right place. Then it lets you put the
-paddles, side buttons and G-keys to use, tune the sticks and triggers, and it makes
-the **rumble motors work** in games.
+Without it, games get the wrong buttons, a dead right stick or two controllers, and the back
+paddles do nothing. Buff gives every game one standard Xbox controller with everything in
+the right place, working paddles and rumble, and an app to set it all up.
 
 ![The Test tab: a live picture of the controller](docs/test.png)
 
-## What works
+## Does it work with mine?
 
-- Wireless through the USB receiver (`1b1c:3a08` / `3a09`), and wired over a USB cable (`1b1c:3a05`).
-- Sticks, triggers (full 10-bit), d-pad and every face, shoulder and menu button, laid out as an Xbox 360 pad.
-- Back paddles P1-P4, side buttons S1 and S2, G1-G5 and the Player button, each assignable to any
-  pad button **or any keyboard key** (quick-save, map, push-to-talk...). Each can also do
-  something else when **held**: tap to reload, hold to switch weapons.
-- **Starter setups** for a kind of game (shooter, racing, action / Souls-like, platformer,
-  keyboard and mouse), offered when you make a game profile. Plus one-click presets for
-  the sticks (precise aiming, fast turning, competitive, worn stick), triggers (normal,
-  short pull, hair trigger), rumble (subtle, normal, strong) and the back paddles (face
-  buttons, stick clicks). Each one just fills in the settings, so you can see and change
-  everything it did.
-- **Per-game profiles** for any game: Steam games, and games from Heroic, Lutris or an
-  emulator (start the game, then pick it under "Running now"). Buff spots the game you
-  start and switches to its settings, and back when you quit.
-- **Main buttons can be changed too**, with one-click layouts (Nintendo-style A/B and
-  X/Y, swapped bumpers) and an option to swap the sticks.
-- **Shift**: hold a chosen button (a paddle works well) for a second layout, so every
-  button can do two things.
-- **Sniper mode**: hold a button to slow the aiming stick down for precise shots.
-- Stick dead zone, outer edge, response curve, separate left/right and up/down speed,
-  and an **anti-dead zone** that skips the game's own dead zone so the slightest aim
-  registers. Sliders and aim presets affect both sticks by default. Turn off **Link both sticks**
-  to start with matching values and tune each independently. In the quick menu, use
-  **Adjust** to choose a stick. Linking again uses the left stick settings for both.
-  Trigger start and end points are adjustable too.
-- **Keyboard and mouse mode** for games without controller support: the left stick
-  presses W A S D, the right stick looks around with the mouse, the triggers click, and
-  one click sets the buttons to common game keys.
-- **Lights**: a colour and brightness for the G-key strip, or off, per game if you like.
-  To save battery they can dim when idle and when the battery is low.
-- **Battery** in the app's top bar, the tray and the Quick Menu Overlay: charging, full, draining
-  (with time left) and charging problems, with a warning at 15% and 5%, a reminder to charge
-  when a game closes on a low battery, and a note when it's fully charged.
-- **Wireless signal bars** (from how quickly the controller answers, since it doesn't report
-  its signal), a pop-up if it turns weak mid-game, and a tip if the connection keeps dropping.
-- **Sleep timer** (Settings → Rumble, lights and sleep): choose when the controller switches itself off (1 minute to 1 hour, or
-  never), instead of its fixed 10 minutes.
-- **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
-- **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
-  (a series of presses, built step by step or recorded from the controller) for any
-  extra button.
-- **Shortcuts:** hold the Player button and press G1 to follow the running game's
-  profile, G2 / G3 for the previous / next profile, G4 for **desktop mode** (the left
-  stick moves the mouse, A clicks, the d-pad is the arrow keys; also in the Quick Menu
-  Overlay, the tray menu and the app). Desktop mode stays on
-  through a driver restart. Settings picked by hand during a game go back to following
-  the game when it closes.
-- **Headset and mic** (Settings → Headset and mic): headset volume, mic level and a live mic
-  test. Playback goes up to 150% in the app, Quick Menu and Buff volume shortcuts.
-  Above 100% uses software gain and may distort. Mute the mic from any button (a short buzz and a notification say which), or hold
-  Player and press d-pad up/down for volume and d-pad left for the mic. Tap a Buff volume
-  button for 1% or hold for continuous adjustment after 0.4 seconds. Hear your own
-  voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer; push to talk; use the headset and its mic as the computer's default while the
-  controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
-- **Mic sensitivity** in Settings → Headset and mic or Quick Menu → Sound adjusts the
-  noise filter's speech detection. Start at 50%. Raise it if soft words get cut off or
-  lower it if background sounds come through. Use Mic level for loudness. Select
-  **Buff Mic** in games or chat and **Monitor through → Buff effects** in the
-  Quick Menu to hear the changed voice yourself.
-- **Button History Overlay** (for practising combos: choose how many rows, how long they stay, where it sits or drag it, size, see-through, timing and the right stick, with a live preview), **the light as a signal** (mic muted, push to talk, recording)
-- **Quick Menu Overlay** (Settings → Overlay → Quick Menu Overlay): Automatic opens with
-  one tap of **G1**. Tap again to close. Button History has no button until you choose
-  one (a paddle or a G key works well). Each overlay can use a tap,
-  a half-second hold (short taps reach the game), or No button. A selected shortcut
-  missing on a controller falls back to G1.
-  The Quick Menu includes the settings in use, volume, mic,
-  starter setups, and sections for sound, sticks and triggers (presets, sliders and
-  sniper speed), and buttons, rumble and light. It can also make a profile for the game
-  you're in. Arrange its rows in your own order, hide the ones you don't use, and choose
-  where it sits (any corner, the middle of any side, the centre, or drag it to your own
-  spot), its size, highlight colour, how see-through it is and when it closes. The menu
-  shows on screen while you change how it looks, so you can see the result. The d-pad moves, A opens or uses, B goes back and
-  closes; the game doesn't see the controller meanwhile, and the controller's light
-  turns amber. On KDE, Sway and Hyprland it's a true overlay (layer shell) on the
-  monitor you're playing on.
-- **News over the game**: low battery, the settings switching with a game, and the
-  controller connecting show briefly at the bottom of the screen, with a small battery
-  mark in the corner at 15% or less. Volume and mic changes flash a small bar.
-- **Per-game volume**: a profile can keep its own headset volume and mic level.
-- **Finding your way**: settings are grouped with a search box, each setting explains
-  itself in a (?) pop-up, a dot marks pages changed from the defaults (with Reset this
-  page), and a welcome guide walks new users through the basics.
-- **Back up and restore** (Tools): all settings, profiles, controller choices, macros and learned layouts in
-  one file.
-- **Restart and quit** from the app or the tray icon, for when something is stuck. Only
-  one copy of each part of Buff runs; opening the app again brings its window forward.
-- **Headset sound** (Settings → Equalizer and effects): a 10-band equalizer (31 Hz to 16 kHz) with
-  presets (Flat, Bass boost, Footsteps, Voice and chat, Music, Movies, Treble boost) that
-  changes live and is kept per game profile; **virtual surround**, which places a game's
-  7.1 speakers around your head in the headphones; and **night mode**, which evens out
-  loud and quiet sounds. All of it runs in PipeWire's own filter-chain. Night mode needs
-  the swh LADSPA plugins (`ladspa-swh-plugins` on Fedora, `swh-plugins` on Arch).
-- **Mic noise filter** (Settings → Headset and mic): takes fans, keyboards and hum off your
-  voice with RNNoise, as a "Buff Mic". Needs `ladspa-noise-suppression-for-voice`
-  (Fedora) or `noise-suppression-for-voice` (Arch).
-- **Find my controller** (Tools): it buzzes at full strength and flashes for 10 seconds.
-- **Up to four controllers**, each with its own receiver or cable: each gets its own
-  virtual Xbox pad (player 1-4, in the order they switch on), rumble, sleep timer and
-  battery estimate, also with two of the same model. The computer uses one headset and
-  mic: the lowest-numbered player's. The light strip can show the player number. A cable plugged in while the controller's
-  switch is on wireless only charges it (it shows up as 1b1c:3a06, with no gamepad), so
-  it stays one player.
-- **Switch controllers mid-game** from the replacement controller’s Quick Menu.
-  Highlight **Player slot**, choose P1–P4 with left/right, then confirm with A.
-  An occupied slot swaps the controllers. An empty slot
-  moves just yours. You can also select a controller in **Test → Assign player**.
-  Swapping keeps both virtual pads connected. Games that only detect pads at launch
-  may ignore a newly created slot. Player numbers in Buff can differ from a game's.
-- **Stick check** (of the controller picked on the Test tab) that measures drift at rest and how far each stick reaches round its
-  edge, then suggests a dead zone and a full-push point.
-- **Live preview**: the Test tab shows what you do and, next to it, what the game gets
-  after your dead zones, curves, trigger points and sniper mode.
-- **Export and import** settings, to share a game's profile.
-- Hides the receiver's own scrambled gamepad from games while it runs, so games see one controller.
-- **Rumble**: games' rumble reaches both motors, with a strength boost (up to 500%), a separate strength for each motor (turn down the heavy thud, keep the light buzz), and a minimum length that makes short rumbles like gunshots easier to feel.
-- Copes with the controller sleeping and waking, and keeps the same virtual pad when
-  the driver restarts, so games and Steam never lose the controller.
+| Controller | Status |
+|---|---|
+| SCUF Envision Pro **V2**, wireless or cable | **Yes**, tested |
+| SCUF Envision Pro (the first one) | **Untested.** It may work after a guided setup: [how](#other-models-and-firmware) |
+| Other SCUF controllers | Not yet. Buff leaves them alone; [a report](#other-models-and-firmware) helps add them |
+| Other makes | No |
 
-Tested on Nobara (Fedora) with Far Cry 4 and Cyberpunk 2077 under Proton, with one
-controller. Buff is new: if something doesn't work for you, please
-[report it](#reporting-a-problem).
+You need a Linux desktop with systemd and Python 3.10 or newer. Buff is used daily on Nobara
+(Fedora) with KDE. The installer has been checked on clean Fedora, Debian, Ubuntu and Arch
+systems, but without a controller, and it hasn't been tried on a real Steam Deck yet. Buff is
+new, so [reports](#reporting-a-problem) are very welcome.
 
-### Button assignments and controller choices
+## What you get
 
-- Click a button in **Test** to open its assignment in the selected Settings profile.
-  **Review assignments** flags overlapping shortcuts. Extra buttons support tap, hold
-  and double tap. Only a button with a double tap assigned waits 250 ms for another tap.
-- Under **Tools → Settings for each controller**, choose a profile for a model or for one
-  connected player. Buff uses a locally keyed identifier when the controller supplies a
-  stable ID. The key and individual choices stay out of exported backups. Controllers
-  without a stable ID share model preferences. Switching between the cable and the
-  receiver may change the ID. During a driver session a reconnecting pad can reclaim its previous free player slot.
+- **The right buttons, sticks and triggers** in every game, in and out of Steam.
+- **Back paddles, side buttons and G-keys** that can be any button, key or macro.
+- **Rumble**, with adjustable strength.
+- **Settings for each game**, switched for you when it starts.
+- **Stick and trigger tuning**: dead zones, aim curves, hair triggers, a drift check.
+- **Battery, signal and sleep timer** in the app and the panel.
+- **Headset extras**, if you use the controller's jack: volume, mic level, equalizer and more.
+- **A Quick Menu over the game**: press G1 to change any of this without leaving it.
 
-### Steam, Discord and in-game voice chat
+<img src="docs/quick-menu.png" width="380" alt="The Quick Menu">
 
-With a supported SCUF headset mic, open **Settings → Sound → Headset and mic**.
-Enable **Keep Buff Mic available between voice changes** and save. It keeps
-the virtual mic connected when switching back to your natural voice. Leave your
-chat input on **Default** to follow system mic changes, or explicitly select
-**Buff Mic** to use its effects. Headset auto-switching is a separate setting.
-
-Open the chat app's mic test and check that its input is Buff Mic.
-If your voice gets cut off, check voice activation, push to talk and the app's noise
-suppression in a mic test. The app controls what it sends to other people.
-
-### No rumble? Eco mode
-
-The controller has a battery-saving **eco mode that silences the rumble motors**, and a
-hardware press of **G5 toggles it**. A controller can arrive with it switched on. Buff
-checks when the controller connects and after every G5 press, and switches eco mode back
-off (the "Keep eco mode off" setting). Turn that setting off if you'd rather keep eco
-mode for battery life.
+[Everything Buff does](docs/features.md)
 
 ## Install
 
-**Quickest:** one line, as your normal user. It fetches the latest release and runs its
-installer, which explains each step and asks for your password once:
+One line, as your normal user. It fetches the latest release and runs its installer, which
+explains each step and asks for your password once, to add two permission rules:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BreakingBald101/Buff/main/get-buff.sh | sh
 ```
 
-(Prefer to read it first? Download `get-buff.sh`, look it over, then `sh get-buff.sh`.)
+Prefer to read it first? Download `get-buff.sh`, look it over, then `sh get-buff.sh`. What
+Buff can do on your computer is in [SECURITY.md](SECURITY.md).
+
+Then switch the controller on and open **Buff** from your menu. A short guide walks you
+through the rest, and the **Test** tab shows every button as you press it.
+
+### Other ways to install
 
 **As a package:** `packaging/` holds an Arch `PKGBUILD` and a Fedora `buff.spec`, which
 install Buff system-wide so it updates with the rest of your system. The driver then
@@ -234,6 +103,20 @@ the controller's own, wrongly decoded gamepad away from Steam and games.
 That's the only change outside your home folder. The driver then runs as a user
 service, `buff`, and starts at login.
 
+### Updating and removing
+
+To remove Buff: `./uninstall.sh`, or `~/.local/share/buff-source/uninstall.sh` if you used the
+one-line install (add `--purge` to delete your settings too).
+
+To update: run the one-line installer again, or `git pull` and `./install.sh`. Or tick
+**Update Buff automatically** under Help and reports: it installs new releases by itself,
+only while you aren't playing, and tells you when it has. Your settings
+and profiles are kept.
+
+## The app
+
+![The Settings tab](docs/settings.png)
+
 Open **Buff** from your menu (or run `buff`). It has these tabs:
 
 - **Test** lights up buttons as you press them. Compare raw stick and trigger readings
@@ -250,8 +133,6 @@ Open **Buff** from your menu (or run `buff`). It has these tabs:
 The **Driver** menu contains start, stop, restart and quit. In Settings, open
 **Manage** to import, export or delete a game profile.
 
-![The Settings tab](docs/settings.png)
-
 The settings live in `~/.config/buff/config.toml`, and each game's profile in
 `~/.config/buff/profiles/<steam app id>.toml`: commented text files you can also edit
 by hand.
@@ -260,20 +141,42 @@ by hand.
 "New game profile…" straight away. A game you added to Steam yourself ("Add a Non-Steam
 Game") isn't in those files, but while it's running it's offered at the top of the list.
 
-To remove everything: `./uninstall.sh` (add `--purge` to delete your settings too).
+## Troubleshooting
 
-To update: run the one-line installer again, or `git pull` and `./install.sh`. Or tick
-**Update Buff automatically** under Help and reports: it installs new releases by itself,
-only while you aren't playing, and tells you when it has. Your settings
-and profiles are kept.
+- **Games see no controller at all.** Buff hides the controller's own, scrambled gamepad, so
+  while its driver isn't running there is nothing for games to see. Start it again with
+  `systemctl --user restart buff`. To use the controller without Buff, uninstall it: that
+  gives the controller back the way Linux sees it, and keeps your settings.
+- **The app says the controller is off, but it's on.** Check the cable or receiver is
+  plugged in, then run `./install.sh` again and log out and back in: the permission rule
+  only applies to new logins on some systems.
+- **No rumble.** The controller's eco mode silences the motors. Check that **Keep eco mode off**
+  is ticked under Settings → Rumble, lights and sleep ([more](docs/features.md#no-rumble-eco-mode)). The driver's log
+  (`journalctl --user -u buff`) shows a line each time a game starts rumble, which tells
+  you whether the game is sending any.
+- **Steam shows an extra controller or input stops after restarting Buff by hand.**
+  Steam keeps its own copy of every pad. Quit Steam fully (Steam menu > Exit) and start it
+  again. Buff's own restarts keep the same pad, so this only follows a stop and start.
+- **Something else.** Open an issue with the output of
+  `journalctl --user -u buff -n 50` and, from the app's Tools tab, a hidden-button
+  recording.
+
+## Reporting a problem
+
+Buff never sends anything about you on its own. When something goes wrong, it can
+gather what's needed for a fix, for you to attach:
+
+- **Help and reports → Record the problem:** press it, make the problem happen within 30
+  seconds, and Buff saves one file (`~/buff-problem-….zip`) with what the controller
+  sent, what Buff passed to games and what it decided, plus the report below, your Buff
+  settings and recent logs. Your home folder and user name are taken out.
+- **Help and reports → Copy a report:** a shorter text version to paste.
+
+Then [open an issue](../../issues/new/choose) and drag the file in. The only thing Buff
+fetches from the internet is a once-a-day look at whether a newer version is out; turn
+that off under Help and reports.
 
 ## Other models and firmware
-
-| Controller | Status |
-|---|---|
-| SCUF Envision Pro V2, wireless and wired | Supported and tested |
-| SCUF Envision Pro (the first one) | Should work once taught (see below). Same commands as V2 (as [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) drives them), but not yet tried on real hardware |
-| Other or future SCUF controllers | Found and left alone until taught |
 
 Buff is for SCUF controllers only. Other makes of gamepad are left to Linux and Steam,
 untouched.
@@ -294,36 +197,6 @@ sample messages, nothing personal. With that, the model can be built in.
 Back paddles and other buttons a controller doesn't declare to Linux (like the V2's
 paddles and side buttons) can't be taught this way yet; a report lets them be added.
 
-## Reporting a problem
-
-Buff never sends anything about you on its own. When something goes wrong, it can
-gather what's needed for a fix, for you to attach:
-
-- **Help and reports → Record the problem:** press it, make the problem happen within 30
-  seconds, and Buff saves one file (`~/buff-problem-….zip`) with what the controller
-  sent, what Buff passed to games and what it decided, plus the report below, your Buff
-  settings and recent logs. Your home folder and user name are taken out.
-- **Help and reports → Copy a report:** a shorter text version to paste.
-
-Then [open an issue](../../issues/new/choose) and drag the file in. The only thing Buff
-fetches from the internet is a once-a-day look at whether a newer version is out; turn
-that off under Help and reports.
-
-## Troubleshooting
-
-- **The app says the controller is off, but it's on.** Check the cable or receiver is
-  plugged in, then run `./install.sh` again and log out and back in: the permission rule
-  only applies to new logins on some systems.
-- **No rumble.** See *No rumble? Eco mode* above. The driver's log
-  (`journalctl --user -u buff`) shows a line each time a game starts rumble, which tells
-  you whether the game is sending any.
-- **Steam shows an extra controller or input stops after restarting Buff by hand.**
-  Steam keeps its own copy of every pad. Quit Steam fully (Steam menu > Exit) and start it
-  again. Buff's own restarts keep the same pad, so this only follows a stop and start.
-- **Something else.** Open an issue with the output of
-  `journalctl --user -u buff -n 50` and, from the app's Tools tab, a hidden-button
-  recording.
-
 ## Commands
 
 ```sh
@@ -331,82 +204,10 @@ buff                              # open the app
 buff status                       # controllers, battery, settings in use
 buff profile next                 # next profile (also: prev, auto, default, or a name)
 systemctl --user status buff      # is the driver running?
-systemctl --user stop buff        # give the controller back to Linux as it is
+systemctl --user restart buff     # if something is stuck
+systemctl --user stop buff        # stop it: games then see NO controller (see Troubleshooting)
 journalctl --user -u buff -f      # the driver's log
 ```
-
-## How it works
-
-The receiver's gamepad message (report `0x06`, 16 bytes), from its own HID
-description, with bit offsets after the report id:
-
-| Bits | Contents |
-|---|---|
-| 0-63 | left X, left Y, right X, right Y: signed 16-bit |
-| 64-73, 74-83 | left and right trigger, 0-1023 |
-| 84-87 | d-pad as a hat (0 = up, clockwise; 8 = centred) |
-| 88-106 | buttons 1-19: A B X Y LB RB View Menu LS RS SCUF G1 G2 G3 G4 G5 Player, 2 unknown |
-| 107-119 | an undescribed vendor field: bits 0-3 back paddles P1-P4, bit 4 side button S1, bit 5 side button S2 |
-
-**Rumble** is the controller's output report `0x09`, an Xbox-style rumble command:
-`09 00 6a 09 00 03 00 00 <heavy> <light> 10 00 eb` (motors 0-255). Its built-in duration
-is short, so Buff repeats it every 100 ms while a game's effect plays.
-
-**Eco mode** is property `0x0b` on the controller's command channel (Corsair's protocol,
-vendor page `0xff42`, report `0x02` out / `0x01` in). The controller refuses to change it
-in its normal hardware mode, so Buff switches to software mode for a moment
-(property `0x03` = 2), sets eco off, and switches straight back (`0x03` = 1). The
-setting then sticks. Thanks to the [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
-and [ZeroCue](https://github.com/N7Steve/ZeroCue) projects, whose code showed the rumble
-command and the session settings.
-
-Depending on the profile stored in the controller, the side buttons and paddles may also
-press a copy of another button (on the one Buff was built on: A, B and the d-pad). Buff
-spots the copy arriving with the extra button and hides it, so the extra button can do
-its own job.
-
-G2, G3 and G4 also have the controller's own jobs: headset volume down, up and mute. Give
-one of them another job and Buff takes over the controller's light so that job stops
-(the controller does it by itself otherwise); its own lighting is then copied as a
-fading rainbow. While Buff runs the light, the controller sends G1-G5, the paddles and
-the side buttons on its command channel instead, and Buff reads them there.
-
-The driver (`buff/driver.py`) reads the raw message from `/dev/hidraw*` and writes a virtual Xbox 360 pad
-through `/dev/uinput`, laid out like the kernel's `xpad` driver, plus a virtual keyboard
-for buttons set to keys. Both are handed to systemd's file-descriptor store, so a driver
-restart picks the same devices back up instead of making new ones (a vanished and
-reappeared pad leaves Steam holding a stuck "ghost" controller).
-
-The kernel's own, wrongly decoded gamepad has to stay out of sight. `71-buff-hide.rules`
-stops anyone at the screen opening it: without that, Steam can open it in the instant the
-controller wakes up, read sticks and triggers mixed up, and keep a virtual pad stuck on
-those values (looking at the floor, walking in circles). Where the rule isn't installed,
-or the user is in the `input` group, the driver grabs the device instead, which hides it
-from everything opened after that moment.
-
-The running Steam game is found from Steam's launcher, whose command line carries
-`SteamLaunch AppId=<id>` for native and Proton games alike. Any other game is found by
-its program's file name (for Windows games under Wine, the `.exe`), once it has a profile;
-only your own programs are looked at.
-
-## System updates
-
-Buff is built to ride through updates:
-
-- **Kernel updates:** Buff only uses Linux interfaces that are promised never to break
-  for programs (uinput, evdev and hidraw). If a future kernel attaches the controller
-  differently, Buff still finds the gamepad to hide on the same USB device.
-- **Python updates:** the driver uses only Python's own library. If a big update leaves
-  the app's downloaded PySide6 behind, the app falls back to the system's PySide6, or
-  says to run `./install.sh` again (settings are kept).
-- **Your settings, profiles and the permission rule** live outside the system's own
-  files, so updates leave them alone.
-- **Buff's automatic tests** run every week against the newest Python and PySide6, so a
-  change that breaks Buff shows up before you do.
-
-One thing to watch for: if Steam ever starts supporting this controller itself, a game
-might see both Steam's version and Buff's. Turning Steam Input off for the controller
-fixes that.
 
 ## Other projects
 
@@ -415,20 +216,10 @@ supports many Corsair devices, this one included, and [padctl](https://github.co
 is a general controller remapper with a config for it. Buff's focus is narrower: one
 controller, a simple app, the hidden buttons, and rumble in games.
 
-## Tests
+## More
 
-For a longer simulated play session, run
-`BUFF_STRESS_FRAMES=500000 BUFF_MENU_CHANGES=10000 BUFF_STRESS_CYCLES=100 python3 -m pytest tests/test_heavy_use.py`.
-On PipeWire with WirePlumber's policy profile, run
-`dbus-run-session -- python3 scripts/chat-smoke.py` to test two simulated
-voice clients and game/chat balance on private virtual devices.
-
-Run `python3 scripts/distro-smoke.py IMAGE ...` with cached Podman images to check
-package staging offline. This does not exercise device access or a desktop session.
-
-```sh
-python3 -m pytest
-```
+- [How Buff works](docs/how-it-works.md): the controller's messages, and what Buff does with them
+- [Running the tests](docs/testing.md)
 
 ## Security
 
