@@ -1497,7 +1497,6 @@ class Session:
                 audio.stop_soft_sidetone()  # nothing to play into once the headset's gone
                 if eq.running():
                     eq.stop()
-                audio.keep_awake(None)
                 if micfilter.running():
                     micfilter.stop()
             audio.serial(tidy, wait=10 if wait else 0)
@@ -1874,14 +1873,6 @@ def follow_sound(cfg: tuning.Config | None = None) -> None:
     audio.remember((want, None))  # (not the controller's headset: what to put back)
 
 
-def file_stamp(path: Path) -> tuple | None:
-    try:
-        st = path.stat()
-        return st.st_mtime_ns, st.st_ino
-    except OSError:
-        return None
-
-
 def recover_mic(session, job):
     """Repair a lost mic chain after a sound server restart. Leave output selection alone."""
     if not job or session.monitor_job is not job or not session.sound_lead():
@@ -1893,23 +1884,13 @@ def recover_mic(session, job):
     if not (effects or monitor) or not audio.source():
         return
     missing = effects and (not micfilter.running() or micfilter.NODE not in audio._names("sources")
-                           or micfilter.MIX not in audio._names("sinks")
-                           or not micfilter.listens_to(audio.source()))  # another was picked
+                           or micfilter.MIX not in audio._names("sinks"))
     if session.monitor_job is not job:
         return
     if missing:
         apply_mic_filter(cfg, repair=True)
     if monitor and (missing or not audio._soft_input()) and session.monitor_job is job:
         audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, micfilter.NODE if micfilter.running() else None)
-
-
-def look_after_mic(session, job) -> None:
-    """The mic's chain, on the mic to use now; and a Bluetooth mic held open for as long as a
-    program listens to Buff Mic. Runs on the sound jobs' thread."""
-    recover_mic(session, job)
-    mic = audio.source()
-    audio.keep_awake(mic if audio.is_bluetooth(mic) and micfilter.running()
-                     and audio.being_recorded(micfilter.NODE) else None)
 
 
 def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
@@ -1920,7 +1901,7 @@ def apply_mic_filter(cfg: tuning.Config, repair=False) -> None:
     voice = cfg.voice if micfilter.voices_available() else "off"
     if (noise or voice != "off" or cfg.chat_mic) and mic:
         monitor = cfg.sidetone_via == "buff" and cfg.sidetone > 0
-        if repair or not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity, mic)):
+        if repair or not (micfilter.running() and micfilter.current(noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity)):
             if not micfilter.start(mic, noise, voice, cfg.voice_pitch, monitor, cfg.mic_sensitivity):
                 log.warning("could not start the microphone effects")
                 return
@@ -2132,8 +2113,7 @@ def main() -> int:
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_remember = 0.0
-    next_sound = sound_soon = mic_soon = 0.0
-    mic_stamp = None
+    next_sound = sound_soon = 0.0
     sound_watch = audio.SoundWatch()
     sound_watch.start()
     next_check = 0.0
@@ -2261,16 +2241,9 @@ def main() -> int:
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))
-                        sound_watch.mics.set()
-                    if file_stamp(audio.MIC_CHOICE) != mic_stamp:  # another picked in the app
-                        mic_stamp = file_stamp(audio.MIC_CHOICE)
-                        sound_watch.mics.set()
-                    if sound_watch.mics.is_set() and now >= mic_soon:
-                        mic_soon = now + 0.5  # (several changes at once: one look, or two)
-                        sound_watch.mics.clear()
                         for se in sessions():
                             if se.sound_lead():
-                                audio.serial(lambda s=se, job=getattr(se, "monitor_job", None): look_after_mic(s, job))
+                                audio.serial(lambda s=se, job=getattr(se, "monitor_job", None): recover_mic(s, job))
                     if now >= next_look:  # a controller switched on or plugged in?
                         next_look = now + 1
                         open_nodes = {se.node for se in sessions()}

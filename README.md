@@ -75,10 +75,6 @@ the **rumble motors work** in games.
   button for 1% or hold for continuous adjustment after 0.4 seconds. Hear your own
   voice (sidetone, from the controller or, for quiet mics, through Buff); a voice changer; push to talk; use the headset and its mic as the computer's default while the
   controller is on (and switch back to your speakers when the headset is unplugged); and full headset volume (Linux's 100% otherwise reaches about half).
-- **Mic to use** (Settings → Headset and mic): the voice changer, noise filter and mic mute
-  work on the controller's headset mic, or on another you pick: a USB or Bluetooth headset,
-  a desk mic. In the chat app choose **Buff Mic** either way. A Bluetooth headset drops
-  to phone-call sound while a chat listens to its mic, as it does without Buff.
 - **Mic sensitivity** in Settings → Headset and mic or Quick Menu → Sound adjusts the
   noise filter's speech detection. Start at 50%. Raise it if soft words get cut off or
   lower it if background sounds come through. Use Mic level for loudness. Select

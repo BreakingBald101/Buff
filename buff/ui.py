@@ -1610,16 +1610,6 @@ class AudioLive(QGroupBox):
                               "switch it on.")
         self.missing.setWordWrap(True)
         f.addRow(self.missing)
-        self.which = QComboBox()
-        self.which.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.which.setMinimumContentsLength(24)
-        self.which.activated.connect(self.pick_mic)
-        f.addRow(explain("Mic to use", "The mic behind Buff Mic: the voice changer, the "
-                         "noise filter and the mic button work on it. While the one you pick "
-                         "isn't connected, the controller's is used. A Bluetooth headset plays "
-                         "at phone-call quality while a chat listens to its mic; that's "
-                         "Bluetooth's limit, and its USB dongle, if it has one, avoids it. "
-                         "Saved straight away."), self.which)
         self.volume = Slider(0.0, tuning.PLAYBACK_MAX / 100,
                              lambda v: pct(v) + (" (boost)" if v > 1 else ""))
         self.volume.s.valueChanged.connect(
@@ -1642,9 +1632,7 @@ class AudioLive(QGroupBox):
                                       "straight away."), self.mic_level)
         f.addRow(self.mic_mute)
         f.addRow(explain("Mic test", "Talk: the bar should move. If it doesn't, check "
-                                     "the mic isn't muted. A Bluetooth mic is only "
-                                     "measured while you check it (below), as listening to "
-                                     "it lowers the headset's sound quality."), self.meter)
+                                     "the mic isn't muted."), self.meter)
         check_row = QHBoxLayout()
         self.check_button = QPushButton("Check my mic")
         self.check_button.clicked.connect(self.start_check)
@@ -1691,7 +1679,6 @@ class AudioLive(QGroupBox):
         if any(w.s.isSliderDown() or w.label.hasFocus() for w in (self.volume, self.mic_level)):
             return
         from buff import audio
-        self.list_mics()
         mic = audio.source()
         if mic != self.mic or (self.rec and self.rec.poll() is not None):
             self.stop_meter()  # the mic changed, or its recording ended: start it afresh
@@ -1746,31 +1733,6 @@ class AudioLive(QGroupBox):
                   "mic_mute": lambda: audio.set_muted("source", mic, value)}[what]
         audio.background(action)
 
-    def list_mics(self) -> None:
-        """The controller's mic and every other; the one picked stays, connected or not."""
-        from buff import audio
-        if self.which.view().isVisible():
-            return
-        name, label = audio.chosen_mic()
-        items = [("The controller's headset", None), *((lb, n) for n, lb in audio.other_mics())]
-        if name and name not in [n for _l, n in items]:
-            items.append((f"{label} (not connected)", name))
-        if items != [(self.which.itemText(i), self.which.itemData(i)) for i in range(self.which.count())]:
-            self.which.clear()
-            for text, data in items:
-                self.which.addItem(text, data)
-        self.which.setCurrentIndex(next(i for i, (_l, n) in enumerate(items) if n == name))
-
-    def pick_mic(self, _i: int) -> None:
-        from buff import audio
-        label = self.which.currentText().removesuffix(" (not connected)")
-        try:
-            audio.choose_mic(self.which.currentData(), label)
-        except OSError as e:
-            self.default_note.setText(f"Couldn't save it: {e}")
-            return
-        self.read()
-
     def make_default(self) -> None:
         from buff import audio
         from buff import micfilter
@@ -1779,7 +1741,7 @@ class AudioLive(QGroupBox):
 
     def start_meter(self) -> None:
         from buff import audio
-        if self.rec or not self.mic or (audio.is_bluetooth(self.mic) and self.check is None):
+        if self.rec or not self.mic:
             return
         self.rec = audio.level_meter(self.mic)
         if self.rec and self.rec.stdout:
@@ -1812,7 +1774,6 @@ class AudioLive(QGroupBox):
         self.check = {"start": time.monotonic(), "quiet": [], "talk": [],
                       "level": audio.volume("source", self.mic) or 100}
         self.check_button.setEnabled(False)
-        self.start_meter()
 
     def check_tick(self) -> None:
         from buff import audio
@@ -1829,8 +1790,6 @@ class AudioLive(QGroupBox):
         else:
             self.check = None
             self.check_button.setEnabled(True)
-            if audio.is_bluetooth(self.mic):
-                self.stop_meter()
             new, noisy = audio.suggest_mic(c["quiet"], c["talk"], c["level"])
             if not c["talk"] or max(c["talk"]) < 0.01:
                 self.check_note.setText("Didn't hear you. Is the mic muted, or flipped up?")
