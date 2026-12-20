@@ -1,6 +1,8 @@
 """status.read() tidies the driver's note, so a damaged one can't break the app or tray."""
 import json
 
+import pytest
+
 from buff import status
 
 REAL = {  # what the driver writes (see driver.main), two controllers
@@ -49,6 +51,7 @@ def test_not_a_note_at_all():
 
 def test_waiting_to_find_and_last_seen(monkeypatch, tmp_path):
     import time
+    pytest.importorskip("PySide6")
     from buff import status, ui
     monkeypatch.setattr(status, "LAST_SEEN_PATH", tmp_path / "last-seen.json")
     status.wait_to_find(60)
@@ -97,6 +100,7 @@ def test_stop_after_its_found_doesnt_start_a_new_wait(monkeypatch):
     The click must not start looking again (it did: the next one on buzzed too)."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
     from PySide6.QtWidgets import QApplication
     from buff import status, ui
     app = QApplication.instance() or QApplication([])
