@@ -566,7 +566,8 @@ def switch_mic(old: str | None, new: str | None, sleep=time.sleep) -> None:
 
 SOFT = "buff-sidetone"
 WAKER = "buff-mic-awake"
-OWN_STREAMS = {SOFT, WAKER, "Buff headset EQ", "Buff headset sound", "Buff sound",
+METER = "buff-mic-meter"
+OWN_STREAMS = {SOFT, WAKER, METER, "Buff headset EQ", "Buff headset sound", "Buff sound",
                "Buff Mic"}  # never moved
 
 
@@ -652,12 +653,17 @@ def apply_sidetone(percent: int, via: str, mic: str | None = None) -> None:
 # ---- mic level, for the app's meter --------------------------------------------------
 
 def level_meter(name: str | None) -> subprocess.Popen | None:
-    """A raw 8 kHz mono recording of the mic, read by the app to show a level meter."""
+    """A raw 8 kHz mono recording of the mic, read by the app to show a level meter. It ends
+    with its mic: sent on to another, it could hold a Bluetooth headset in call mode, which
+    silences the mic of the same headset's USB dongle."""
     if not name:
         return None
     try:
         return subprocess.Popen(["parec", f"--device={name}", "--raw", "--format=s16le",
-                                 "--rate=8000", "--channels=1", "--latency-msec=50"],
+                                 "--rate=8000", "--channels=1", "--latency-msec=50",
+                                 f"--property=media.name={METER}",
+                                 "--property=node.dont-reconnect=true",
+                                 "--property=node.dont-fallback=true"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return None

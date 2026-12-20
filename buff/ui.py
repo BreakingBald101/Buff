@@ -1642,7 +1642,9 @@ class AudioLive(QGroupBox):
                                       "straight away."), self.mic_level)
         f.addRow(self.mic_mute)
         f.addRow(explain("Mic test", "Talk: the bar should move. If it doesn't, check "
-                                     "the mic isn't muted."), self.meter)
+                                     "the mic isn't muted. A Bluetooth mic is only "
+                                     "measured while you check it (below), as listening to "
+                                     "it lowers the headset's sound quality."), self.meter)
         check_row = QHBoxLayout()
         self.check_button = QPushButton("Check my mic")
         self.check_button.clicked.connect(self.start_check)
@@ -1777,7 +1779,7 @@ class AudioLive(QGroupBox):
 
     def start_meter(self) -> None:
         from buff import audio
-        if self.rec or not self.mic:
+        if self.rec or not self.mic or (audio.is_bluetooth(self.mic) and self.check is None):
             return
         self.rec = audio.level_meter(self.mic)
         if self.rec and self.rec.stdout:
@@ -1810,6 +1812,7 @@ class AudioLive(QGroupBox):
         self.check = {"start": time.monotonic(), "quiet": [], "talk": [],
                       "level": audio.volume("source", self.mic) or 100}
         self.check_button.setEnabled(False)
+        self.start_meter()
 
     def check_tick(self) -> None:
         from buff import audio
@@ -1826,6 +1829,8 @@ class AudioLive(QGroupBox):
         else:
             self.check = None
             self.check_button.setEnabled(True)
+            if audio.is_bluetooth(self.mic):
+                self.stop_meter()
             new, noisy = audio.suggest_mic(c["quiet"], c["talk"], c["level"])
             if not c["talk"] or max(c["talk"]) < 0.01:
                 self.check_note.setText("Didn't hear you. Is the mic muted, or flipped up?")

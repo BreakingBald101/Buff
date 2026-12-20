@@ -131,3 +131,44 @@ def test_picking_it_in_the_app(mics, monkeypatch):
     box.pick_mic(0)
     assert audio.chosen_mic()[0] is None
     del app
+
+
+def test_the_meter_is_never_moved_or_taken_for_a_chat(mics, monkeypatch):
+    """Moved onto Buff Mic, the app's meter fell onto a Bluetooth mic when the controller
+    went off, and held that headset in call mode: its dongle's mic then sent silence."""
+    ran = []
+    monkeypatch.setattr(audio.subprocess, "Popen", lambda args, **_k: ran.append(args))
+    audio.level_meter(CAM)
+    assert f"--property=media.name={audio.METER}" in ran[0]
+    assert "--property=node.dont-reconnect=true" in ran[0]
+    mics.outputs[:] = [{"index": 7, "source": mics.here.index(CAM),
+                        "properties": {"media.name": audio.METER}}]
+    moves = []
+    monkeypatch.setattr(audio, "_run", lambda *a: moves.append(a))
+    assert audio.move_streams(CAM, micfilter.NODE, "source") == 0 and moves == []
+    assert not audio.being_recorded(CAM)
+
+
+def test_a_bluetooth_mic_is_measured_only_during_a_check(mics, monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from buff import ui
+    app = QApplication.instance() or QApplication([])
+    opened = []
+    monkeypatch.setattr(audio, "level_meter", opened.append)
+    monkeypatch.setattr(audio, "volume", lambda *a: 100)
+    box = ui.AudioLive()
+    box.mic = CAM
+    box.start_meter()
+    box.mic = RIG
+    box.start_meter()
+    assert opened == [CAM]
+    box.start_check()
+    assert opened == [CAM, RIG]
+    stopped = []
+    monkeypatch.setattr(box, "stop_meter", lambda: stopped.append(True))
+    box.check["start"] -= 11
+    box.check_tick()
+    assert box.check is None and stopped
+    del app
