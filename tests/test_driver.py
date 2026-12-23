@@ -214,8 +214,9 @@ def test_turning_eco_off_leaves_software_mode_alone():
     assert fake.log == [(0x0B, 0, True)]
 
 
-def test_motors_repeat_while_running_and_stop_once():
-    from buff.rumble import Motors
+def test_motors_repeat_while_running_and_repeat_a_stop_a_few_times():
+    """A stop lost over the wireless link left the controller vibrating for good."""
+    from buff.rumble import STOP_REPEATS, Motors
     t, sent = [0.0], []
     m = Motors("", clock=lambda: t[0], write=lambda fd, b: sent.append((b[8], b[9])))
     m.set(200, 100)
@@ -223,9 +224,16 @@ def test_motors_repeat_while_running_and_stop_once():
     t[0] += 0.11
     m.set(200, 100)  # repeat
     m.set(0, 0)
-    t[0] += 1
-    m.set(0, 0)  # stopped: no repeats
-    assert sent == [(200, 100), (200, 100), (0, 0)]
+    m.set(0, 0)  # too soon to repeat the stop
+    for _ in range(10):
+        t[0] += 0.11
+        m.set(0, 0)  # repeated, then quiet
+    assert sent == [(200, 100), (200, 100)] + [(0, 0)] * STOP_REPEATS
+    m.set(50, 0)  # running again, then a new stop: repeated again
+    for _ in range(10):
+        t[0] += 0.11
+        m.set(0, 0)
+    assert sent[-(STOP_REPEATS + 1):] == [(50, 0)] + [(0, 0)] * STOP_REPEATS
 
 
 def test_boost_caps_at_full():
@@ -534,6 +542,7 @@ def run_players(monkeypatch, schedule, look_at, stop_at, bugs=(), waits=None, st
         def apply_sleep(self): pass
         def apply_audio(self): self.sound.append("take")
         def restore_audio(self): self.sound.append("let go")
+        def sound_lead(self): return self.player_no == 1
         def find_tick(self, now): pass
         def find(self, now): pass
         def apply_lights(self): pass
@@ -1472,6 +1481,7 @@ def _charging_session(code=2):
     s.battery, s.charge = None, 0  # as a session starts
     s.busy = lambda: False
     s.player_no = 2  # (player 1 also learns the drain rate: not what's tested here)
+    s.last_input = -100.0  # put down: not mid-play
     s.poll_battery(0.0)  # the first read, on connecting
     return s
 
@@ -1504,6 +1514,35 @@ def test_charging_check_stays_out_of_the_way():
     s.commands.code = None  # no answer in time (a weak signal): nothing changes
     s.watch_charge(9.0)
     assert s.commands.reads == 1 and s.charge == 2
+
+
+def test_mid_play_the_controller_is_asked_nothing_that_can_wait():
+    """Each question stalls the input until the answer comes: 65-100 ms through the
+    wireless receiver, felt as a stick hitch every 3 s. They wait for a pause in play."""
+    s = _charging_session(code=2)  # (the first read, on connecting, isn't held back)
+    assert s.commands.reads == 1
+    s.last_input = 60.9  # sticks moving
+    s.watch_charge(61.0)
+    assert s.commands.asked == []
+    assert s.poll_battery(61.0) is False and s.commands.reads == 1  # due, but not mid-play
+    s.last_input = 62.0  # put down at 62 s
+    s.watch_charge(63.0)  # only 1 s still: not yet a pause
+    assert s.commands.asked == []
+    s.commands.code = 1  # charging
+    s.watch_charge(64.5)  # a pause: asked at once, not 3 s later
+    assert s.commands.asked == [driver.Session.CHARGE_WAIT] and s.charge == 1
+    assert s.commands.reads == 2  # and the full read with it
+
+
+def test_an_overdue_battery_read_happens_even_mid_play():
+    """Hours of play without a pause mustn't hide a flat battery."""
+    s = _charging_session(code=2)
+    s.last_input = 10_000.0  # never put down
+    assert s.poll_battery(300.0) is False and s.commands.reads == 1
+    s.poll_battery(0.0 + driver.Session.BATTERY_OVERDUE)  # ten minutes since the last read
+    assert s.commands.reads == 2
+    s.poll_battery(0.0 + driver.Session.BATTERY_OVERDUE + 61)  # and the clock starts again
+    assert s.commands.reads == 2
 
 
 def test_background_work_runs_50_times_a_second_not_on_every_message(monkeypatch):

@@ -154,6 +154,9 @@ Game") isn't in those files, but while it's running it's offered at the top of t
   is ticked under Settings → Rumble, lights and sleep ([more](docs/features.md#no-rumble-eco-mode)). The driver's log
   (`journalctl --user -u buff`) shows a line each time a game starts rumble, which tells
   you whether the game is sending any.
+- **No sound in the headset, or friends can't hear you.** Quick Menu → Sound → **Fix my sound**
+  resets the headset and puts the game, the voice chat and the mic back on it. In the chat app,
+  the mic to choose is **Buff Mic** (if it's listed) or the default one.
 - **Steam shows an extra controller or input stops after restarting Buff by hand.**
   Steam keeps its own copy of every pad. Quit Steam fully (Steam menu > Exit) and start it
   again. Buff's own restarts keep the same pad, so this only follows a stop and start.

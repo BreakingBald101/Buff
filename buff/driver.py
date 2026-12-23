@@ -22,7 +22,7 @@ import threading
 import time
 
 from buff import __version__
-from buff import audio, battery, caps, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, pins, status, tuning
+from buff import audio, awake, battery, caps, control, eq, micfilter, quickmenu, device, extras, profiles, report, sdnotify, linkwatch, pins, soundfix, status, tuning
 from buff.capture import CAPTURE, LogToCapture
 from buff.pad import VirtualKeyboard, VirtualPad
 from buff.rumble import Mixer, Motors
@@ -370,15 +370,66 @@ class Session:
         self.next_battery = 0.0
 
     CHARGE_EVERY = 3.0  # seconds between quick "charging?" checks, wireless
-    CHARGE_WAIT = 0.06  # at most this long: it answers in a few ms; never hold up the input
+    CHARGE_WAIT = 0.06  # at most this long (wireless answers take 65-100 ms: see mid_play)
+    # Every question to the controller holds up the input until it's answered: measured
+    # through the wireless receiver, 65-100 ms, a stick hitch a player feels. So the
+    # questions that can wait, wait for a pause in play (sticks still, nothing pressed).
+    PLAY_PAUSE = 2.0  # seconds without input that count as a pause
+    BATTERY_OVERDUE = 600.0  # read the battery mid-play anyway when it's been this long
+
+    def mid_play(self, now: float) -> bool:
+        """In use right now: a question to the controller would stall the sticks."""
+        return now - getattr(self, "last_input", 0.0) < self.PLAY_PAUSE
+
+    def keep_awake(self, now: float) -> None:
+        """[power] awake_with_sound: no sleeping while the headset is in use (see awake.py).
+        The timer is changed only in a pause in play (each change stalls the input)."""
+        holding = getattr(self, "awake_hold", False)
+        wanted = (self.commands and getattr(self, "kind", "") == "wireless"
+                  and self.cfg.awake_with_sound and self.cfg.sleep > 0 and self.sound_lead()
+                  and not getattr(self, "off_until", 0.0))  # (a Switch off has its own timer)
+        watch = getattr(self, "headset_watch", None)
+        if not wanted:
+            if watch:
+                watch.stop()
+                self.headset_watch = None
+            if holding and not getattr(self, "off_until", 0.0) and not self.mid_play(now):
+                self.release_awake("its settings changed")
+            return
+        if watch is None:
+            watch = self.headset_watch = awake.HeadsetWatch()
+        watch.tick(now, getattr(self, "node", None))
+        if self.mid_play(now):
+            return
+        if not holding and watch.in_use(now):
+            try:
+                self.commands.set_sleep(None, soft=self.soft)
+            except (OSError, control.CommandError) as e:
+                log.debug("couldn't keep the controller awake: %s", e)
+                return
+            self.awake_hold, self.sleep_now = True, None
+            log.info("the headset is in use: the controller stays awake")
+        elif holding and watch.unused_for(now) >= self.cfg.sleep * 60:
+            self.release_awake(f"the headset unused for {self.cfg.sleep} min")
+
+    def release_awake(self, why: str) -> None:
+        """Put the setting's sleep timer back after keep_awake. Never raises."""
+        want = None if self.cfg.sleep == 0 else self.cfg.sleep if self.cfg.sleep > 0 else 15
+        try:
+            self.commands.set_sleep(want, soft=self.soft)
+        except (OSError, control.CommandError) as e:
+            log.debug("couldn't put the sleep timer back: %s", e)
+            return
+        self.awake_hold, self.sleep_now = False, want
+        log.info("%s: the sleep timer is back (%s)", why, "never" if want is None else f"{want} min")
 
     def watch_charge(self, now: float) -> None:
         """A cable plugged in (or out) while wireless doesn't reconnect the controller, so
         the once-a-minute battery read was slow to show it. Ask just "charging?" every few
         seconds, and read the whole battery at once when that changes."""
         if not self.commands or getattr(self, "kind", "") != "wireless" \
-                or now < getattr(self, "next_charge", 0.0) or self.busy():
-            return
+                or now < getattr(self, "next_charge", 0.0) or self.busy() or self.mid_play(now):
+            return  # (mid-play: asked at the next pause; the battery read sees it too)
         self.next_charge = now + self.CHARGE_EVERY
         try:
             code = self.commands.charge_state(self.CHARGE_WAIT)
@@ -391,10 +442,15 @@ class Session:
             self.poll_battery(now)
 
     def poll_battery(self, now: float) -> bool:
-        """Read the battery once a minute; True if it changed. Warns when it runs low."""
+        """Read the battery once a minute, in a pause in play (see mid_play), or mid-play
+        if it's overdue; True if it changed. Warns when it runs low."""
         if not self.commands or now < self.next_battery:
             return False
+        if self.battery is not None and self.mid_play(now) \
+                and now - getattr(self, "battery_read", now) < self.BATTERY_OVERDUE:
+            return False
         self.next_battery = now + 60
+        self.battery_read = now
         if not hasattr(self, "charge_watch"):
             self.charge_watch = battery.ChargeWatch()
         try:
@@ -473,8 +529,8 @@ class Session:
         it in software mode with nobody driving its light. Put it right."""
         if not self.commands or (not resumed and now < getattr(self, "next_mode", 0.0)):
             return
-        if not resumed and now - getattr(self, "last_input", 0.0) < 2.0:
-            return  # mid-play: a slow answer (weak signal) mustn't stall the input; soon
+        if not resumed and self.mid_play(now):
+            return  # a slow answer mustn't stall the input; asked at the next pause
         self.next_mode = now + self.MODE_EVERY
         if now < getattr(self, "finding_until", 0.0):
             return  # flashing for "find my controller": it's ours on purpose
@@ -581,7 +637,7 @@ class Session:
             self.sleep_now = now
             if self.cfg.sleep < 0:
                 return
-            want = None if self.cfg.sleep == 0 else self.cfg.sleep
+            want = None if self.cfg.sleep == 0 or getattr(self, "awake_hold", False) else self.cfg.sleep
             if want != now:
                 self.commands.set_sleep(want, soft=self.soft)
                 self.sleep_now = want
@@ -1485,6 +1541,10 @@ class Session:
         if getattr(self, "history_on", False):
             step("close history", lambda: self.send_overlay({"history": "off"}))
         step("put the sound back", lambda: self._close_sound(wait))
+        if getattr(self, "headset_watch", None):
+            step("stop watching the headset", self.headset_watch.stop)
+        if getattr(self, "awake_hold", False) and self.commands:  # never left awake for good
+            step("put the sleep timer back", lambda: self.release_awake("letting go"))
         if self.motors:
             step("stop the rumble", self.motors.close)
         if self.commands:
@@ -1879,6 +1939,56 @@ def follow_sound(cfg: tuning.Config | None = None) -> None:
     audio.remember((want, None))  # (not the controller's headset: what to put back)
 
 
+REPAIR = soundfix.Repair()
+
+
+def tell(message: str) -> None:
+    """On screen over the game, or as a notification without the overlay."""
+    if not popup(message):
+        status.notify("Buff", message)
+
+
+def wants_mic(cfg: tuning.Config) -> bool:
+    """Are any of Buff's mic features on?"""
+    return bool(cfg.noise_filter and micfilter.available() or cfg.chat_mic
+                or cfg.voice != "off" and micfilter.voices_available()
+                or cfg.sidetone > 0 and cfg.sidetone_via in ("buff", "raw"))
+
+
+def recover_sound(session, job) -> None:
+    """Bring back a headset the sound system lost, then what Buff runs on its mic."""
+    if not job or session.monitor_job is not job or not session.sound_lead():
+        return
+    if session.headset_there():
+        if REPAIR.check(wants_mic(session.cfg), tell):
+            follow_sound()
+    recover_mic(session, job)
+
+
+def fix_sound(session) -> None:
+    """The Quick Menu's Fix my sound. Runs on the sound jobs' thread."""
+    if not session or not session.headset_there():
+        tell("Plug your headset into the controller first" if session else "Turn the controller on first")
+        return
+    log.info("fixing the sound, as asked")
+    before = audio.defaults()
+    cfg = session.cfg
+
+    def rebuild() -> None:
+        apply_mic_filter(cfg, repair=True)
+        audio.apply_sidetone(cfg.sidetone, cfg.sidetone_via, micfilter.NODE if micfilter.running() else None)
+    worked, message = soundfix.fix(rebuild)
+    if worked:
+        REPAIR.reset()
+        if not getattr(session, "audio_before", None):
+            session.audio_before = before  # to put back when the headset or controller goes
+            audio.remember(before)
+        follow_sound()
+        apply_levels(cfg, ACTIVE.get("path") or tuning.CONFIG_PATH, force=True)  # a volume they keep
+    log.info("fix my sound: %s", message)
+    tell(message)
+
+
 def recover_mic(session, job):
     """Repair a lost mic chain after a sound server restart. Leave output selection alone."""
     if not job or session.monitor_job is not job or not session.sound_lead():
@@ -1891,6 +2001,12 @@ def recover_mic(session, job):
         return
     missing = effects and (not micfilter.running() or micfilter.NODE not in audio._names("sources")
                            or not micfilter.mixer_ready())
+    if effects and not missing and not micfilter.connected(audio.source()):
+        time.sleep(1)  # (it may only now be connecting)
+        mic = audio.source()
+        missing = bool(mic) and not micfilter.connected(mic)
+        if missing:
+            log.warning("Buff Mic had lost the headset's mic: connecting it again")
     if session.monitor_job is not job:
         return
     if missing:
@@ -2119,11 +2235,12 @@ def main() -> int:
         tune_mixer(sl.mixer, cfg)
     next_look = 0.0
     next_remember = 0.0
-    next_sound = sound_soon = 0.0
+    next_sound = sound_soon = next_repair = 0.0
     sound_watch = audio.SoundWatch()
     sound_watch.start()
     next_check = 0.0
-    next_find = 0.0
+    next_find = next_fix = 0.0
+    status.FIX_SOUND_PATH.unlink(missing_ok=True)  # asked while no driver ran: too late now
     waiting_said = False
     denied = 0
     announced: set[tuple] = set()
@@ -2247,9 +2364,20 @@ def main() -> int:
                     if now >= next_remember:  # the speakers and mic the person uses without the headset
                         next_remember = now + 15
                         audio.background(lambda: audio.remember(audio.defaults()))
+                    if sound_watch.devices.is_set():  # a mic or output came or went: look soon
+                        sound_watch.devices.clear()
+                        next_repair = min(next_repair, now + 1.5)
+                    if now >= next_repair:
+                        next_repair = now + 15
                         for se in sessions():
                             if se.sound_lead():
-                                audio.serial(lambda s=se, job=getattr(se, "monitor_job", None): recover_mic(s, job))
+                                audio.serial(lambda s=se, job=getattr(se, "monitor_job", None): recover_sound(s, job))
+                    if now >= next_fix:
+                        next_fix = now + 0.5
+                        if status.FIX_SOUND_PATH.exists():
+                            status.FIX_SOUND_PATH.unlink(missing_ok=True)
+                            lead = min(sessions(), key=lambda se: getattr(se, "player_no", 1), default=None)
+                            audio.serial(lambda s=lead: fix_sound(s))
                     if now >= next_look:  # a controller switched on or plugged in?
                         next_look = now + 1
                         open_nodes = {se.node for se in sessions()}
@@ -2410,6 +2538,7 @@ def main() -> int:
                             except Exception:  # noqa: BLE001
                                 trouble(f"player {getattr(se, 'player_no', 1)}'s check_mode")
                         for job in (se.poll_battery, getattr(se, "watch_charge", lambda now: None),
+                                    getattr(se, "keep_awake", lambda now: None),
                                     se.check_signal, se.idle_check,
                                     getattr(se, "off_check", lambda now: None)):
                             try:  # one failing check mustn't stop the others, or the input

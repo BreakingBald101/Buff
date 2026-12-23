@@ -1,3 +1,5 @@
+import pytest
+
 from buff import audio
 
 
@@ -275,3 +277,43 @@ def test_switching_mics_goes_back_for_an_app_left_behind(monkeypatch):
     done.clear()
     audio.switch_mic(None, "buff_mic")
     assert not done
+
+
+def _stream(index, percent=100, mute=False, **props):
+    return {"index": index, "mute": mute, "volume": {"front-left": {"value_percent": f"{percent}%"}},
+            "properties": {k.replace("_", "."): v for k, v in props.items()}}
+
+
+@pytest.mark.parametrize("props,kind", [
+    ({"application.name": "WEBRTC VoiceEngine", "application.process.binary": "Discord"}, "chat"),
+    ({"application.name": "Chromium", "application.process.binary": "vesktop"}, "chat"),
+    ({"application.name": "Aliens: Fireteam Elite", "application.process.binary": "wine64-preloader"}, "game"),
+    ({"application.name": "Chromium", "application.process.binary": "SomeGame"}, "game"),
+    ({"application.name": "Discordia"}, "game"), ({"application.name": "Zoombinis"}, "game"),
+    ({"application.name": "Firefox", "application.process.binary": "firefox-bin"}, None),
+    ({"application.name": "Spotify"}, None), ({"application.name": "x", "media.role": "event"}, None),
+    ({"media.name": "buff-sidetone", "node.name": "output.loopback-2460-14"}, None),
+    ({"application.name": "pipewire", "node.name": "buff_eq_out"}, None), ({}, None)])
+def test_which_streams_are_the_game_and_the_chat(props, kind):
+    assert audio.app_kind({"properties": props}) == kind
+
+
+def test_game_and_chat_volumes(monkeypatch):
+    streams = [_stream(1, 99, application_name="A Game"), _stream(2, 40, True, application_name="Mumble"),
+               _stream(3, 70, application_name="Spotify"), _stream(4, 120, application_name="A Game")]
+    ran = []
+    monkeypatch.setattr(audio, "_list", lambda kind: streams)
+    monkeypatch.setattr(audio, "_run", lambda *a, **k: ran.append(a[1:]))
+    assert audio.app_volumes() == {"game": (120, False), "chat": (40, True)}
+    audio.nudge_app_volume("game", 5)  # up to 100%, but one that's louder isn't pulled down
+    assert ran == [("set-sink-input-volume", "1", "100%"), ("set-sink-input-volume", "4", "120%")]
+    ran.clear()
+    audio.nudge_app_volume("chat", -50)
+    assert ran == [("set-sink-input-volume", "2", "0%"), ("set-sink-input-mute", "2", "0")]
+
+
+def test_app_volumes_from_plain_text():
+    text = ("Sink Input #7\n\tSink: 41\n\tMute: yes\n\tVolume: front-left: 32768 /  50% / -18.06 dB,"
+            "   front-right: 39322 /  60% / -13.31 dB\n\tProperties:\n\t\tapplication.name = \"A Game\"\n")
+    s = audio.parse_list(text)[0]
+    assert audio.stream_volume(s) == 60 and s["mute"] is True and audio.app_kind(s) == "game"

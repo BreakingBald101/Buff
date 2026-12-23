@@ -70,6 +70,7 @@ from buff import audio, micfilter, overlay  # noqa: E402
 audio.output_in_use, audio.source = lambda: "headset", lambda: "mic"
 audio.volume = lambda kind, _name: 80 if kind == "sink" else 120
 audio.muted = lambda _kind, _name: False
+audio.app_volumes = lambda: {"game": (100, False), "chat": (60, False)}
 micfilter.voices_available = lambda: True
 overlay.target_screen = app.primaryScreen
 panel = overlay.Panel()

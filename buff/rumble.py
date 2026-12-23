@@ -90,23 +90,29 @@ class Mixer:
 
 
 REFRESH = 0.1  # seconds between repeats while the motors should keep running
+STOP_REPEATS = 3  # a stop is sent this many times, REFRESH apart: one lost over the
+# wireless link left the motors running with nothing to correct it
 
 
 class Motors:
-    """Sends motor commands: on every change, and repeated while running."""
+    """Sends motor commands: on every change, repeated while running, and a stop
+    repeated a few times."""
 
     def __init__(self, node: str, clock=time.monotonic, write=os.write):
         self.fd = os.open(node, os.O_WRONLY | os.O_NONBLOCK) if node else -1
         self.clock, self.write = clock, write
         self.last: tuple[int, int] | None = None
         self.sent_at = 0.0
+        self.stops = 0  # stops sent since the motors last ran
 
     def set(self, heavy: int, light: int) -> None:
         now = self.clock()
         running = heavy > 0 or light > 0
-        if (heavy, light) == self.last and not (running and now - self.sent_at >= REFRESH):
+        again = now - self.sent_at >= REFRESH and (running or self.stops < STOP_REPEATS)
+        if (heavy, light) == self.last and not again:
             return
         self.write(self.fd, packet(heavy, light))
+        self.stops = 0 if running else (self.stops + 1 if (heavy, light) == self.last else 1)
         self.last, self.sent_at = (heavy, light), now
 
     def close(self) -> None:

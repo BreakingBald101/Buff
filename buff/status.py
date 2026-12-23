@@ -44,6 +44,7 @@ STATUS_PATH = RUNTIME / "buff-status.json"
 CHOICE_PATH = RUNTIME / "buff-choice"
 FIND_PATH = RUNTIME / "buff-find"  # the app asks the driver to buzz and flash the controllers
 POWER_OFF_PATH = RUNTIME / "buff-power-off"  # the app asks the driver to switch the controllers off
+FIX_SOUND_PATH = RUNTIME / "buff-fix-sound"  # the menu asks the driver to put the headset's sound right
 DESKTOP_ASK_PATH = RUNTIME / "buff-desktop-ask"  # the menu, app or tray asks to switch desktop mode
 
 
@@ -58,6 +59,14 @@ def ask_find(others: bool = False) -> None:
     one whose Quick Menu is open, the one in someone's hand)."""
     try:
         FIND_PATH.write_text("others" if others else "all")
+    except OSError:
+        pass
+
+
+def ask_fix_sound() -> None:
+    """Ask the driver to put the headset's sound and mic right (it says how it went)."""
+    try:
+        FIX_SOUND_PATH.touch()
     except OSError:
         pass
 

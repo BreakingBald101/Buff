@@ -130,10 +130,10 @@ def eq_name(cfg: tuning.Config) -> str:
 
 
 PAGES = {
-    "main": ("profile", "desktop", "assign", "find", "volume", "mic", "changer", "starter", "go:sound", "go:sticks",
+    "main": ("profile", "desktop", "assign", "find", "volume", "game_volume", "chat_volume", "mic", "changer", "starter", "go:sound", "go:sticks",
              "go:controller", "make_profile", "restart"),
     "sound": ("back", "mic_level", "noise", "mic_sensitivity", "changer", "pitch", "eq", "surround", "night",
-              "voice", "sidetone_via"),
+              "voice", "sidetone_via", "fix_sound"),
     "sticks": ("back", "right_same", "stick_side", "aim_preset", "deadzone", "outer", "curve", "x_speed", "y_speed", "anti",
                "swap_sticks", "sniper", "trigger_preset", "t_start", "t_end", "hair"),
     "controller": ("back", "paddle_preset", *(f"btn:{b}" for b in tuning.EXTRA_BUTTONS
@@ -168,7 +168,8 @@ SLIDERS = {
     "light_motor": ("rumble_light", 0.01, 0.0, 2.0, True),
     "sniper": ("sniper_speed", 0.01, 0.1, 0.9, True), "light": ("light_brightness", 0.01, 0.0, 1.0, True),
 }
-NAMES = {"profile": "Settings", "volume": "Volume", "mic": "Mic",
+NAMES = {"profile": "Settings", "volume": "Volume", "game_volume": "Game volume",
+         "chat_volume": "Chat volume", "mic": "Mic",
          "starter": "Starter setup", "go:sound": "Sound", "go:sticks": "Sticks and triggers",
          "go:controller": "Buttons, rumble and light",
          "make_profile": "Profile for this game", "back": "Back",
@@ -184,10 +185,11 @@ NAMES = {"profile": "Settings", "volume": "Volume", "mic": "Mic",
          "rumble": "Rumble strength", "heavy": "Heavy motor", "light_motor": "Light motor",
          "sniper": "Sniper speed", "light": "Light brightness", "changer": "Voice changer",
          "pitch": "Own pitch", "restart": "Restart Buff", "desktop": "Desktop mode", "assign": "Player slot",
-         "find": "Find the other controllers"}
+         "find": "Find the other controllers", "fix_sound": "Fix my sound"}
 # Sliders that speed up while held. Not the volumes in your own ears.
 FAST_ROWS = (*SLIDERS, "pitch", "mic_level")
 STICK_ROWS = tuple(presets.STICKS["default"])
+APP_VOLUMES = {"game_volume": "game", "chat_volume": "chat"}
 PAGE_FILE = status.RUNTIME / "buff-menu-page"  # the driver reads it: B goes back or closes
 
 
@@ -219,7 +221,7 @@ def page_rows(page: str, order: dict, hidden: list) -> tuple[str, ...]:
 
 # What a row needs from the controller (see caps); rows not listed work with any.
 ROW_NEEDS = {**{r: "headset" for r in ("mic", "changer", "mic_level", "noise", "mic_sensitivity", "pitch",
-                                       "voice", "sidetone_via")},  # (volume, eq, surround, night: any output)
+                                       "voice", "sidetone_via", "fix_sound")},  # (volume, eq, surround, night: any output)
              **{r: "rumble" for r in ("rumble_preset", "rumble", "min_ms", "heavy", "light_motor")},
              "light": "lights"}
 PADDLES = ("PADDLE_L1", "PADDLE_L2", "PADDLE_R1", "PADDLE_R2")
@@ -323,7 +325,7 @@ class Menu:
         self.sound = {"out": out, "mic": mic,
                       "volume": audio.volume("sink", out), "muted": audio.muted("sink", out),
                       "mic_level": audio.volume("source", mic),
-                      "mic_muted": audio.muted("source", mic)}
+                      "mic_muted": audio.muted("source", mic), "apps": audio.app_volumes()}
 
     # -- showing
     def switch_desktop(self) -> None:
@@ -410,6 +412,8 @@ class Menu:
             return f"{c.voice_pitch:.2f}×"
         if row == "restart":
             return "A twice: restart" if not self.confirm_restart else "A again to restart"
+        if row == "fix_sound":
+            return "A: reset the headset"
         if row == "find":
             return "A: buzz and flash them"
         if row == "assign":
@@ -426,6 +430,9 @@ class Menu:
                 return "no sound output"
             suffix = " (boost)" if s["volume"] > 100 else ""
             return f"{s['volume']}%" + (" (muted)" if s.get("muted") else suffix)
+        if row in APP_VOLUMES:
+            now = (s.get("apps") or {}).get(APP_VOLUMES[row])
+            return f"{now[0]}%" + (" (muted)" if now[1] else "") if now else "not playing"
         if row == "mic":
             if self.note.get("ptt"):
                 return "Push to talk"
@@ -468,7 +475,7 @@ class Menu:
             return "nav", None
         if row == "back":
             return "back", None
-        if row in PRESETS or row in ("make_profile", "restart"):
+        if row in PRESETS or row in ("make_profile", "restart", "fix_sound"):
             return "action", None
         if row in ("surround", "night", "noise", "hair", "desktop", *CONFIG_TOGGLES):
             v = self.value(row)
@@ -482,6 +489,8 @@ class Menu:
             return "slider", (v - lo) / (hi - lo) if hi > lo else 0.0
         if row == "volume" and self.sound.get("volume") is not None:
             return "slider", min(1.0, self.sound["volume"] / tuning.PLAYBACK_MAX)
+        if row in APP_VOLUMES and (now := (self.sound.get("apps") or {}).get(APP_VOLUMES[row])):
+            return "slider", min(1.0, now[0] / 100)
         if row == "mic_level" and self.sound.get("mic_level") is not None:
             return "slider", self.sound["mic_level"] / 300
         if row == "voice" and c.sidetone >= 0:
@@ -528,6 +537,10 @@ class Menu:
         elif button == "a" and row == "find":
             status.ask_find(others=True)
             self.message = "Buzzing and flashing the other controllers for 10 seconds"
+        elif button == "a" and row == "fix_sound":
+            self.save_now()
+            status.ask_fix_sound()
+            self.message = "Fixing your sound: a few seconds of silence…"
         elif button == "a" and row == "restart":
             if self.confirm_restart:
                 self.save_now()
@@ -641,7 +654,7 @@ class Menu:
                 c.voice = "custom"
             self.dirty = True
             return
-        if row in ("restart", "find"):
+        if row in ("restart", "find", "fix_sound"):
             return
         if row == "make_profile":
             return
@@ -659,6 +672,10 @@ class Menu:
             return
         if row == "volume":
             audio.nudge_volume(d)
+        elif row in APP_VOLUMES:
+            if not (s.get("apps") or {}).get(APP_VOLUMES[row]):
+                self.message = f"No {APP_VOLUMES[row]} is playing sound right now"
+            audio.nudge_app_volume(APP_VOLUMES[row], d)
         elif row == "mic":
             if not status.read().get("ptt"):
                 audio.toggle_mic()

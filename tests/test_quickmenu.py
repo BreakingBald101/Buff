@@ -24,6 +24,7 @@ def _menu(monkeypatch, cfg, tmp_path=None):
     monkeypatch.setattr(quickmenu.tuning, "load", lambda path: cfg)
     monkeypatch.setattr(quickmenu.audio, "sink", lambda: None)
     monkeypatch.setattr(quickmenu.audio, "source", lambda: None)
+    monkeypatch.setattr(quickmenu.audio, "app_volumes", lambda: {"game": None, "chat": None})
     page = Path(tempfile.mkdtemp()) / "page"
     # never write the real settings, whatever a test presses
     monkeypatch.setattr(quickmenu, "save_settings", lambda c, p: None)
@@ -630,3 +631,25 @@ def test_a_missing_plugin_is_said_not_switched_on(monkeypatch):
         m.press("a")
         assert "install" in m.message and not m.dirty
     assert not cfg.noise_filter and not cfg.night
+
+
+def test_game_and_chat_volumes_move_on_their_own(monkeypatch):
+    cfg = tuning.Config(volume=80)
+    m = _menu(monkeypatch, cfg)
+    now, moved = {"game": (100, False), "chat": (60, True)}, []
+    monkeypatch.setattr(quickmenu.audio, "app_volumes", lambda: now)
+    monkeypatch.setattr(quickmenu.audio, "nudge_app_volume", lambda kind, d: moved.append((kind, d)))
+    monkeypatch.setattr(quickmenu.audio, "nudge_volume", lambda d: pytest.fail("moved the main volume"))
+    m.read_sound()
+    assert m.value("game_volume") == "100%" and m.kind("game_volume") == ("slider", 1.0)
+    assert m.value("chat_volume") == "60% (muted)" and m.kind("chat_volume") == ("slider", 0.6)
+    m.row = m.ROWS.index("chat_volume")
+    m.press("left", 10)  # one step at a time, as the main volume
+    m.row = m.ROWS.index("game_volume")
+    m.press("right")
+    assert moved == [("chat", -1), ("game", 1)] and not m.message and not m.dirty
+    now = {"game": None, "chat": None}
+    m.read_sound()
+    assert m.value("game_volume") == "not playing"
+    m.press("right")
+    assert "No game" in m.message

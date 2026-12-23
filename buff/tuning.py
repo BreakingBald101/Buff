@@ -241,6 +241,7 @@ history_timing = true # show the time between presses
 [power]
 # The controller's own sleep timer: wireless, it switches itself off after this long unused.
 sleep = -1           # -1 = leave it as the controller has it; 0 = never; 1-60 minutes
+awake_with_sound = true # true = with sleep 1-60, it stays awake while its headset is in use (a call, a video, music), not only while played
 
 [turbo]
 # Pad buttons that repeat while you hold them, e.g. ["RT", "A"].
@@ -370,6 +371,7 @@ class Config:
     dim_low_battery: bool = True
     indicators: bool = True
     sleep: int = -1
+    awake_with_sound: bool = True
     menu_button: str = AUTO_MENU
     history_button: str = AUTO_MENU
     popups: bool = True
@@ -527,6 +529,11 @@ def _from_raw(raw: dict) -> Config:
     c.light_brightness = _num(lt, "brightness", 1.0, 0.0, 1.0, c.problems)
     c.dim_idle = _num(lt, "dim_idle", 0.0, 0.0, 9.0, c.problems)
     c.sleep = int(_num(raw.get("power", {}), "sleep", -1, -1, 60, c.problems))
+    aw = raw.get("power", {}).get("awake_with_sound", True)
+    if isinstance(aw, bool):
+        c.awake_with_sound = aw
+    else:
+        c.problems.append(f"awake_with_sound = {aw!r} must be true or false; using true")
     hb = raw.get("quick_menu", {}).get("history_button", AUTO_MENU)
     if hb in MENU_BUTTONS:
         c.history_button = hb
@@ -976,6 +983,7 @@ def render(c: Config) -> str:
     text = _swap(text, "[lights]", "dim_low_battery", "true" if c.dim_low_battery else "false")
     text = _swap(text, "[lights]", "indicators", "true" if c.indicators else "false")
     text = _swap(text, "[power]", "sleep", str(c.sleep))
+    text = _swap(text, "[power]", "awake_with_sound", "true" if c.awake_with_sound else "false")
     text = _swap(text, "[quick_menu]", "button", f'"{c.menu_button}"')
     text = _swap(text, "[quick_menu]", "history_button", f'"{c.history_button}"')
     for key in ("popups", "menu_light"):

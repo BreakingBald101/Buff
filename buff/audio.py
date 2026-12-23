@@ -126,12 +126,19 @@ def wakes_follow(line: str) -> bool:
                 or re.match(r"Event 'change' on server", line))
 
 
+def wakes_repair(line: str) -> bool:
+    """Whether a `pactl subscribe` line may mean the headset or its mic was lost."""
+    return bool(re.match(r"Event '(new|remove)' on (sink|source) #", line)
+                or re.match(r"Event '(new|change)' on card #", line))
+
+
 class SoundWatch:
     """Told by the sound system the moment an output comes or goes or the default
     changes (`pactl subscribe`), instead of asking every couple of seconds."""
 
     def __init__(self) -> None:
         self.changed = threading.Event()
+        self.devices = threading.Event()  # an output, mic or sound card came, went or changed
         self.alive = False
 
     def start(self) -> bool:
@@ -154,6 +161,8 @@ class SoundWatch:
             for line in proc.stdout:
                 if wakes_follow(line):
                     self.changed.set()
+                if wakes_repair(line):
+                    self.devices.set()
             proc.wait()
             self.alive = False  # the sound system restarted: listen again shortly
             time.sleep(3)
@@ -248,6 +257,12 @@ def parse_list(text: str) -> list[dict]:
         prop = re.match(r'^\t\t([\w.\-]+) = "(.*)"$', line)
         if prop:
             items[-1]["properties"][prop.group(1)] = prop.group(2)
+            continue
+        if line.startswith("\tMute: "):
+            items[-1]["mute"] = line.split(": ", 1)[1].strip() == "yes"
+            continue
+        if line.startswith("\tVolume: "):
+            items[-1]["volume"] = line.split(": ", 1)[1]
             continue
         field = re.match(r"^\t(Name|Sink|Source): (.*)$", line)
         if field:
@@ -387,6 +402,72 @@ def output_in_use() -> str | None:
         from buff import eq
         return eq.target() or sink()
     return default or sink()
+
+
+# ---- the game's and the voice chat's own volumes ---------------------------------------
+# Voice chat apps, by the start of the name or program they play sound under. Discord's
+# calls are "WEBRTC VoiceEngine".
+CHAT_APPS = re.compile(
+    r"(discord(canary|ptb)?|webrtc voiceengine|vesktop|equibop|webcord|legcord|armcord|teamspeak\d?"
+    r"|ts3client\w*|mumble|steam|steamwebhelper|zoom|skype(forlinux)?|slack|teams-for-linux"
+    r"|telegram-desktop|signal-desktop|element-desktop)(?![a-z0-9])", re.I)
+# Neither a game nor (as far as Buff can tell) a chat: browsers, players, the desktop.
+OTHER_APPS = re.compile(
+    r"(firefox|librewolf|zen|chrome|chromium|google-chrome|google chrome|brave|vivaldi|opera|msedge"
+    r"|microsoft-edge|microsoft edge|spotify|vlc|mpv|haruna|elisa|strawberry|rhythmbox|audacious|totem"
+    r"|obs|plasmashell|kwin\w*|gnome-shell|speech-dispatcher\w*|libcanberra|canberra-gtk-play|paplay|pacat"
+    r"|pw-play|pw-cat|pipewire|easyeffects|systemsettings|xdg-desktop-portal\w*)(?![a-z0-9])", re.I)
+
+
+def app_kind(stream: dict) -> str | None:
+    """"chat", "game", or None for a playback stream that's neither."""
+    props = stream.get("properties") or {}
+    name, program = (str(props.get(k) or "") for k in ("application.name", "application.process.binary"))
+    if not (name or program) or any(str(props.get(k) or "").startswith(("buff", "output.buff", "output.loopback"))
+                                    for k in ("node.name", "media.name")):
+        return None  # Buff's own sound chain and voice playback
+    role = str(props.get("media.role") or "").lower()
+    if CHAT_APPS.match(name) or CHAT_APPS.match(program) or role in ("phone", "communication"):
+        return "chat"
+    # (by the program where it's known: some games are built on Chromium and say so)
+    if OTHER_APPS.match(program or name) or role in ("event", "notification", "music", "video", "movie", "a11y"):
+        return None
+    return "game"
+
+
+def stream_volume(stream: dict) -> int | None:
+    """Percent, the louder side, from pactl's JSON or its plain text."""
+    v = stream.get("volume")
+    text = " ".join(f"/ {c.get('value_percent')}" for c in v.values() if isinstance(c, dict)) \
+        if isinstance(v, dict) else str(v or "")
+    found = [int(n) for n in re.findall(r"/\s*(\d+)%", text)]
+    return max(found) if found else None
+
+
+def app_streams() -> dict[str, list[tuple[int, int, bool]]]:
+    """What games and voice chats are playing now: (stream, volume %, muted) for each."""
+    out: dict[str, list[tuple[int, int, bool]]] = {"game": [], "chat": []}
+    for s in _list("sink-inputs"):
+        kind, percent = app_kind(s), stream_volume(s)
+        if kind and percent is not None and "index" in s:
+            out[kind].append((s["index"], percent, bool(s.get("mute"))))
+    return out
+
+
+def app_volumes() -> dict[str, tuple[int, bool] | None]:
+    """The game's and the chat's volume and whether it's muted (the loudest of several)."""
+    return {kind: (max(p for _i, p, _m in found), all(m for _i, _p, m in found)) if found else None
+            for kind, found in app_streams().items()}
+
+
+def nudge_app_volume(kind: str, step: int) -> None:
+    """The "game" or "chat" volume up or down by `step` percent, and unmute it. Up to 100%:
+    turn the other one down for more. The sound system remembers it for each app."""
+    for index, percent, mute in app_streams()[kind]:
+        _run("pactl", "set-sink-input-volume", str(index),
+             f"{max(0, min(max(100, percent), percent + step))}%")
+        if mute:
+            _run("pactl", "set-sink-input-mute", str(index), "0")
 
 
 def nudge_volume(step: int) -> int | None:
@@ -590,6 +671,53 @@ def suggest_mic(quiet: list[float], talking: list[float], level: int) -> tuple[i
     new = round(level * 0.5 / speech / 5) * 5  # speech peaking around half way
     new = max(25, min(MIC_BOOST_MAX, new))
     return new, noise * new / max(1, level) > 0.06
+
+
+# ---- is the headset in use? (keeps a wireless controller awake: see awake.py) -----------
+
+WATCH = "buff-sound-watch"
+OWN_STREAMS.add(WATCH)
+
+
+def _own(stream: dict) -> bool:
+    """Buff's own sound chain, sidetone and voice playback."""
+    props = stream.get("properties") or {}
+    return props.get("media.name") in OWN_STREAMS or any(
+        str(props.get(k) or "").startswith(("buff", "output.buff", "output.loopback"))
+        for k in ("node.name", "media.name"))
+
+
+def headset_use(headset: str) -> tuple[bool, bool]:
+    """Apps playing to the headset (or into Buff's equalizer in front of it), not paused:
+    (a voice chat among them, anything else among them)."""
+    from buff import eq
+    names = {d.get("index"): d.get("name", "") for d in _list("sinks")}
+    chat = other = False
+    for s in _list("sink-inputs"):
+        if s.get("corked") or _own(s) or names.get(s.get("sink")) not in (headset, eq.NODE):
+            continue
+        props = s.get("properties") or {}
+        name, program = (str(props.get(k) or "") for k in ("application.name", "application.process.binary"))
+        role = str(props.get("media.role") or "").lower()
+        if CHAT_APPS.match(name) or CHAT_APPS.match(program) or role in ("phone", "communication"):
+            chat = True
+        else:
+            other = True
+    return chat, other
+
+
+def sound_recorder(headset: str) -> subprocess.Popen | None:
+    """What the headset is playing, as raw 8 kHz mono, to tell real sound from silence.
+    Only while an app plays to it: a recording keeps the headset's sound running."""
+    try:
+        return subprocess.Popen(["parec", f"--device={headset}.monitor", "--raw", "--format=s16le",
+                                 "--rate=8000", "--channels=1", "--latency-msec=100",
+                                 f"--property=media.name={WATCH}",
+                                 "--property=node.dont-reconnect=true",
+                                 "--property=node.dont-fallback=true"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=plain_env())
+    except OSError:
+        return None
 
 
 def peak(chunk: bytes) -> float:

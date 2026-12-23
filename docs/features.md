@@ -38,7 +38,9 @@ The short version is in the [README](../README.md).
 - **Wireless signal bars** (from how quickly the controller answers, since it doesn't report
   its signal), a pop-up if it turns weak mid-game, and a tip if the connection keeps dropping.
 - **Sleep timer** (Settings → Rumble, lights and sleep): choose when the controller switches itself off (1 minute to 1 hour, or
-  never), instead of its fixed 10 minutes.
+  never), instead of its fixed 10 minutes. While its headset is in use (a call, a video, music) it stays awake
+  even with the controller put down, and the timer counts again once the headset has gone unused that long
+  (`awake_with_sound` under `[power]`; a call counts even when nobody talks, other sound only when something plays).
 - **Toggle buttons**: press once to hold, again to let go (sprint, aim...).
 - **Hair triggers**, **turbo** (chosen buttons repeat while held) and three **macros**
   (a series of presses, built step by step or recorded from the controller) for any
@@ -80,6 +82,13 @@ The short version is in the [README](../README.md).
 - **News over the game**: low battery, the settings switching with a game, and the
   controller connecting show briefly at the bottom of the screen, with a small battery
   mark in the corner at 15% or less. Volume and mic changes flash a small bar.
+- **Game volume and Chat volume** (Quick Menu): turn the game or the voice chat (Discord, Steam,
+  TeamSpeak, Mumble and others) up or down on its own. Sound from a web browser or a music
+  player is left alone, so a chat in a browser needs the desktop's volume settings.
+- **A lost headset comes back**: if the sound system drops the headset's output or mic (it can when
+  the headset's mode is changed while in use), Buff brings it back and says so. It never changes an
+  output or mode you picked. **Fix my sound** (Quick Menu → Sound) does more: it resets the headset and
+  its mic and puts the game and voice chat on them. It leaves a muted mic muted.
 - **Per-game volume**: a profile can keep its own headset volume and mic level.
 - **Finding your way**: settings are grouped with a search box, each setting explains
   itself in a (?) pop-up, a dot marks pages changed from the defaults (with Reset this

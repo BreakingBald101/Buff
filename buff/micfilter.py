@@ -187,6 +187,16 @@ def running() -> bool:
     return (eq._run("systemctl", "--user", "is-active", UNIT) or "").strip() == "active"
 
 
+def connected(mic: str | None) -> bool:
+    """Whether the chain is listening to this mic. When its mic goes, even for a moment, the
+    chain keeps running with nothing to listen to, and Buff Mic is silent."""
+    from buff import audio
+    index = next((s.get("index") for s in audio._list("sources") if mic and s.get("name") == mic), None)
+    return index is not None and any(
+        (s.get("properties") or {}).get("node.name") == f"{NODE}_in" and s.get("source") == index
+        for s in audio._list("source-outputs"))
+
+
 def current(noise: bool = True, voice: str = "off", pitch: float = 1.0, monitor: bool = False, sensitivity: float = 0.5) -> bool:
     try:
         return layout(noise, voice, pitch, monitor, sensitivity) in CONF.read_text().splitlines()
