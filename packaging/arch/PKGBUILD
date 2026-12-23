@@ -18,7 +18,7 @@ optdepends=('pyside6: the settings app and tray icon'
             'layer-shell-qt: the quick menu over fullscreen games on KDE, Sway and Hyprland')
 install=buff.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('66767d2ccf6be7c28aa77ce40c9b8be1fad654f63199b7cff902d1cfe76670c7')
 
 package() {
     cd "Buff-$pkgver"
